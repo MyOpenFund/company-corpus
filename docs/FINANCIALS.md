@@ -18,8 +18,12 @@ own period rather than the report's fiscal year. Duration facts (income, cash fl
 define the periods; instant facts (balance sheet) attach by matching end date.
 Restatements resolve to the latest `filed`; `publication_date` is the earliest
 `filed` for the period, on the SEC path among filings made once the period had ended: a filing
-can already hold a fact about a later period, such as a declared dividend. A period only seen
-before it ended has no SEC summary. Each value also records its source XBRL **tag** as
+can already hold a fact about a later period, such as a declared dividend. On the SEC path the
+period's flows (duration facts, derived quarters included) date it; its balances (instants) only
+when no flow was filed once it had ended (since 0.3.1), so an interim report repeating the year-end balance
+sheet does not date the year before its annual report. The store reader without vintages still
+dates by every selected row, balances included, so its date can be early as well as late. A
+period only seen before it ended has no SEC summary. Each value also records its source XBRL **tag** as
 provenance.
 
 **Per-period tag resolution.** On the SEC path the value of a concept for a period follows the
@@ -317,7 +321,8 @@ as for a filed row. A summary's publication date and accession take a derived va
 its two inputs' **first** filings (the `fundamentals` vintages on the store path, the
 companyfacts points on F1), so a derived Q4 is dated by the 10-K, and a period whose duration
 values are all derived is dated by them alone (an earlier filing that only holds the period's
-balances does not date it). With an `as_of`, run the selection on the vintages and positions
+balances does not date it, nor, since 0.3.1, does it date any period with a flow filed once it
+ended: see Period model). With an `as_of`, run the selection on the vintages and positions
 known at that instant and derive from that selection: the day before a 10-Q is accepted its
 quarter does not exist, the day after it does (`tests/live/test_derived_quarters_real.py`, on
 Alphabet's Q3 2024). A summary's publication date is the period's **first** publication, not a
