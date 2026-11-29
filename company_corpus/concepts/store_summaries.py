@@ -81,14 +81,16 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
     """One summary per allowed duration period of one issuer's selection ``rows``, newest first.
 
     ``vintages`` are the issuer's ``fundamentals`` rows the selection ran on. The publication
-    date is, as in F1, the earliest filing of any of the period's dictionary-tag vintages made
-    once the period had ended (its ``known_at`` read as a date in ``publication_tz``), the
-    accession that filing's. Without ``vintages`` only the selected rows are at hand: the
-    selection keeps the latest vintage per tag and period, so the date is then the first filing
-    of a selected row, later than the real first publication whenever a later filing re-reported
-    the period (next year's comparatives do). A period with no such filing (only seen before it
-    ended) has no summary, as in F1. ``sector_known=False`` (no SIC in the store) leaves every
-    ``sector_relevant`` None.
+    date is, as in F1, the earliest filing of the period's dictionary-tag duration vintages (and
+    derived values) made once the period had ended (its ``known_at`` read as a date in
+    ``publication_tz``), the accession that filing's; its instant vintages date it only when no
+    duration one was filed once it had ended. Without ``vintages`` only the selected rows are at
+    hand, the latest vintage per tag and period, instants included: the date is then the first
+    filing of a selected row, which can be later than the real first publication (a later filing
+    re-reported every row) or earlier (selected balances from an interim report's comparative:
+    jbs FY2024 is dated by the 2025-11-13 6-K, not the 2026-03-25 20-F). A period with no such
+    filing (only seen before it ended) has no summary, as in F1. ``sector_known=False`` (no SIC
+    in the store) leaves every ``sector_relevant`` None.
     """
     d = dictionary or load_dictionary()
     zone = ZoneInfo(publication_tz)
@@ -139,8 +141,11 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
         if len(derived) == len(per_concept):
             candidates = derived
         elif vintages is not None:
-            candidates = [*filed_at.get((end, freq), ()), *filed_at.get((end, "instant"), ()),
-                          *derived]
+            # As in F1: the flows date the period, its balances only when no flow was filed
+            # once it had ended.
+            candidates = [*filed_at.get((end, freq), ()), *derived]
+            if not any(day(r["known_at"]) >= end for r in candidates):
+                candidates = filed_at.get((end, "instant"), [])
         else:
             candidates = list(merged.values())
         reported = [r for r in candidates if day(r["known_at"]) >= end]

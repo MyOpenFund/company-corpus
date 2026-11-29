@@ -693,7 +693,7 @@ class PeriodSummary:
 
     period_end: date | None
     frequency: str                 # annual | quarterly | semi-annual
-    publication_date: date | None  # earliest `filed` for this period; SEC: once it had ended
+    publication_date: date | None  # earliest `filed`; SEC: of its flows, once the period ended
     sec_form: str                  # form of the first report (10-K / 10-Q / ...)
     accession: str
     company: str                   # point-in-time name

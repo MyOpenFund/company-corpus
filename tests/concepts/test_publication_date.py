@@ -38,11 +38,23 @@ def test_a_period_only_seen_before_it_ended_is_no_summary():
     assert (date(2014, 3, 31), "quarterly") not in _summaries(_DIVIDEND)
 
 
-def test_a_period_dated_by_a_balance_sheet_filed_after_it_ended():
-    cash_early = ("CashAndCashEquivalentsAtCarryingValue", "USD", None, "2014-03-31", 9, "0-K", "10-K", "2014-02-20")
-    cash_late = ("CashAndCashEquivalentsAtCarryingValue", "USD", None, "2014-03-31", 10, "0-E", "8-K", "2014-04-20")
-    s = _summaries(_REVENUE, cash_early, cash_late)[(date(2014, 3, 31), "quarterly")]
-    assert (s.publication_date, s.accession) == (date(2014, 4, 20), "0-E")
+_CASH_EARLY = ("CashAndCashEquivalentsAtCarryingValue", "USD", None, "2014-03-31", 9, "0-K", "10-K", "2014-02-20")
+_CASH_LATE = ("CashAndCashEquivalentsAtCarryingValue", "USD", None, "2014-03-31", 10, "0-E", "8-K", "2014-04-20")
+
+
+def test_a_balance_sheet_filed_before_the_flows_does_not_date_the_period():
+    """A period is dated by its flows: a filing holding only its balances (an interim report's
+    comparative balance sheet, here an 8-K) does not date it, nor does an early balance."""
+    s = _summaries(_REVENUE, _CASH_EARLY, _CASH_LATE)[(date(2014, 3, 31), "quarterly")]
+    assert (s.publication_date, s.accession, s.sec_form) == (date(2014, 5, 1), "0-Q1", "10-Q")
+    assert s.values["cash"]["value"] == 10                   # the balance stays, only its date no longer counts
+
+
+def test_a_period_without_a_flow_filed_after_it_ended_is_dated_by_its_balances():
+    """The fallback: every duration value was filed before the period ended, so its balances
+    filed once it had ended date it (the early balance still does not)."""
+    s = _summaries(_DIVIDEND, _CASH_EARLY, _CASH_LATE)[(date(2014, 3, 31), "quarterly")]
+    assert (s.publication_date, s.accession, s.sec_form) == (date(2014, 4, 20), "0-E", "8-K")
 
 
 def test_a_semi_annual_issuer_is_dated_the_same_way():

@@ -183,12 +183,58 @@ def test_a_period_only_seen_before_it_ended_has_no_summary():
 
 
 def test_mixed_naive_and_aware_known_at_do_not_clash():
-    """A naive known_at is UTC: comparable with aware ones, earliest filing wins."""
+    """A naive known_at is UTC: comparable with aware ones, earliest filing wins. Two duration
+    rows, since with vintages a balance no longer dates a period that has flows."""
     end = date(2024, 12, 31)
     rows = [_row("revenue", end, "annual", datetime(2025, 2, 14, 21, tzinfo=timezone.utc)),
-            {**_row("assets", end, "instant", datetime(2025, 2, 13, 21)), "filing_ref": "B"}]
+            {**_row("net_income", end, "annual", datetime(2025, 2, 13, 21)), "filing_ref": "B"}]
     (s,) = summaries_from_rows(rows, company="x")
     assert (s.publication_date, s.accession) == (date(2025, 2, 13), "B")
+    vins = [_vintage(r, tag) for r, tag in zip(rows, ("us-gaap:Revenues", "us-gaap:NetIncomeLoss"))]
+    (s,) = summaries_from_rows(rows, company="x", vintages=vins)
+    assert (s.publication_date, s.accession) == (date(2025, 2, 13), "B")
+
+
+def _vintage(row: dict, tag: str) -> dict:
+    return {"original_tag": tag, "valid_date": row["valid_date"], "frequency": row["frequency"],
+            "known_at": row["known_at"], "filing_ref": row["filing_ref"]}
+
+
+_FY = date(2024, 12, 31)
+_FLOWS = {**_row("revenue", _FY, "annual", datetime(2025, 3, 1, 21, tzinfo=timezone.utc)),
+          "filing_ref": "K"}
+_EARLY_BALANCES = {**_row("assets", _FY, "instant", datetime(2025, 2, 1, 21, tzinfo=timezone.utc)),
+                   "filing_ref": "Q"}
+_LATE_BALANCES = {**_EARLY_BALANCES, "known_at": datetime(2025, 3, 1, 21, tzinfo=timezone.utc),
+                  "filing_ref": "K"}
+
+
+def test_a_balance_sheet_filed_before_the_flows_does_not_date_the_period():
+    """With vintages, as in F1: an interim report repeating the year-end balance sheet before the
+    annual report exists does not date the year; its flows' first filing does."""
+    rows = [_FLOWS, _LATE_BALANCES]
+    vins = [_vintage(_FLOWS, "us-gaap:Revenues"), _vintage(_EARLY_BALANCES, "us-gaap:Assets"),
+            _vintage(_LATE_BALANCES, "us-gaap:Assets")]
+    (s,) = summaries_from_rows(rows, company="x", vintages=vins)
+    assert (s.publication_date, s.accession) == (date(2025, 3, 1), "K")
+
+
+def test_without_vintages_a_balance_sheet_still_dates_the_period():
+    """Unchanged without vintages: the selected rows are dated as they are, balances included."""
+    (s,) = summaries_from_rows([_FLOWS, _EARLY_BALANCES], company="x")
+    assert (s.publication_date, s.accession) == (date(2025, 2, 1), "Q")
+
+
+def test_a_period_without_a_flow_filed_after_it_ended_is_dated_by_its_balances():
+    """The fallback, with vintages: the only duration vintage (a dividend declared in advance) was
+    filed before the period ended, so the balances filed once it had ended date it."""
+    dividend = {**_row("dividends_per_share", _FY, "annual",
+                       datetime(2024, 11, 1, 21, tzinfo=timezone.utc)), "filing_ref": "D"}
+    rows = [dividend, _EARLY_BALANCES]
+    vins = [_vintage(dividend, "us-gaap:CommonStockDividendsPerShareDeclared"),
+            _vintage(_EARLY_BALANCES, "us-gaap:Assets"), _vintage(_LATE_BALANCES, "us-gaap:Assets")]
+    (s,) = summaries_from_rows(rows, company="x", vintages=vins)
+    assert (s.publication_date, s.accession) == (date(2025, 2, 1), "Q")
 
 
 # ---- chantier 12: derived quarters in both summary paths (spec rules 7, 8, 9, D4) ----
@@ -340,6 +386,29 @@ def test_all_derived_period_is_dated_by_its_derived_values_only():
         assert (q4.publication_date, q4.accession) == JBS_20F, path
         flows = [v for v in q4.values.values() if v["derived"] is not None]
         assert flows and all(v["derived"] == "FY - 9M" for v in flows), path
+
+
+JBS_6K = (date(2025, 11, 13), "0001213900-25-110148")
+
+
+@pytest.mark.parametrize("year_end", [date(2023, 12, 31), JBS_Q4])
+@pytest.mark.parametrize("path", ["f1", "store"])
+def test_annual_dated_by_its_flows_not_an_interim_comparative_balance_sheet(path, year_end):
+    """jbs: the 2025-11-13 6-K repeats the 2023-12-31 and 2024-12-31 balances (instants) as
+    comparatives, but the FY2023 and FY2024 flows are first filed in the 2026-03-25 20-F, which
+    dates both years (before 0.3.1 the 6-K did)."""
+    summaries = _f1("jbs") if path == "f1" else store_summaries("jbs")
+    fy = by_period(summaries)[(year_end, "annual")]
+    assert (fy.publication_date, fy.accession) == JBS_20F
+    if path == "f1":
+        assert fy.sec_form == "20-F"
+
+
+def test_without_vintages_jbs_fy2024_is_still_dated_by_the_6k():
+    """Unchanged without vintages: its selected 2024-12-31 balances are the 6-K's, so the year is
+    dated too early there (the documented caveat of that path)."""
+    fy = by_period(summaries_from_rows(store_rows("jbs"), company="x"))[(JBS_Q4, "annual")]
+    assert (fy.publication_date, fy.accession) == JBS_6K
 
 
 def test_derived_value_dated_by_the_first_filing_of_its_later_input():
