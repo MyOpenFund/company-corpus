@@ -264,14 +264,16 @@ def build_summaries(facts: dict, *, company: str, company_current: str, name_for
                     dictionary: Dictionary | None = None) -> list[PeriodSummary]:
     """One summary per reporting period as the company reports it: annual, plus quarterly, or
     semi-annual when the issuer has no quarters. The publication date is the earliest filing of
-    any of the period's facts made once the period had ended: a filing can already hold a fact about
-    a later period, such as a declared dividend. A period only seen before it ended has no summary.
+    the period's flows (its duration facts) made once the period had ended: a filing can already
+    hold a fact about a later period, such as a declared dividend. Its balances (instants) date it
+    only when no flow was filed once it had ended: an interim report repeating the last year-end
+    balance sheet as a comparative must not date that year before its annual report. A period
+    only seen before it ended has no summary.
     The values are the selection's, plus the derived quarters (chantier 12): a derived value is
     a publication-date candidate of its period too, dated by the later of its two inputs' first
     filings (usually the 6M, 9M or FY point), so a derived Q4 gets a quarterly summary dated and
     accessioned by the 10-K. When every duration value of a period is derived, only those
-    candidates date it: an earlier filing holding the period's instants must not date values not
-    yet public."""
+    candidates date it."""
     d = dictionary or load_dictionary()
     selected = select_for_f1(facts, statements, d)
     specs = d.tag_specs()
@@ -312,10 +314,13 @@ def build_summaries(facts: dict, *, company: str, company_current: str, name_for
         values = {key: _value(merged[key], d, namespaces) for key in d.concepts if key in merged}
         # Filed points first: on a tie the earliest filed point wins, as before chantier 12.
         derived = [first_filing(r, end) for r in per_concept.values() if r.get("derived")]
-        others = [] if len(derived) == len(per_concept) else [
-            (p.filed, p.accn, p.form)
-            for p in (*points_at.get((end, freq), ()), *points_at.get((end, "instant"), ()))]
-        reported = [c for c in (*others, *derived) if c[0] >= end]
+        all_derived = len(derived) == len(per_concept)
+        flows = [] if all_derived else [(p.filed, p.accn, p.form)
+                                        for p in points_at.get((end, freq), ())]
+        reported = [c for c in (*flows, *derived) if c[0] >= end]
+        if not reported and not all_derived:  # no flow filed once it had ended: its balances
+            reported = [(p.filed, p.accn, p.form) for p in points_at.get((end, "instant"), ())
+                        if p.filed >= end]
         if not reported:
             continue
         filed, accn, form = min(reported, key=lambda c: c[0])

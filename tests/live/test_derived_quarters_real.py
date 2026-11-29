@@ -49,6 +49,12 @@ _M = Decimal(1_000_000)
 #: Without vintages only the selected (latest) vintages date a period: Alphabet's Q4 2024 is then
 #: dated by the FY2025 10-K, which re-reports its FY and 9M figures and balances.
 NO_VINTAGES_ACCESSION = {(GOOGL, date(2024, 12, 31)): "0001652044-26-000018"}
+#: Periods a derived quarter dates earlier than the filed rows alone (0.3.1: balances no longer
+#: date a period that has flows): Amazon's Q4 2009 flows are first filed as the FY2010 10-K's
+#: comparatives (2011-01-27), its derived Q4 (FY - 9M) with the FY2009 10-K, which dated it on
+#: 0.3.0 through its balances, with or without derivation. (key) -> (without, with derivation).
+DERIVED_DATES_EARLIER = {(AMZN, date(2009, 12, 31), "quarterly"): (
+    "0001193125-11-016253", "0001193125-10-016098")}
 
 #: issuer -> [(quarter end, formula, capex in USD millions, first filing of the later input,
 #: its publication date)].
@@ -138,7 +144,8 @@ def _without_derivation(rows, dictionary=None):
 @pytest.mark.parametrize("cik", [MSFT, AMZN])
 def test_standalone_filers_filed_rows_identical(cik, monkeypatch):
     """Spec §8: Microsoft and Amazon keep every filed row and value as on main; the additions are
-    derived rows only, a Q4 (FY - 9M) in every fiscal year from FY2022 (D4)."""
+    derived rows only, a Q4 (FY - 9M) in every fiscal year from FY2022 (D4). Publication dates
+    are unchanged except where a derived Q4 is public before any filed flow of its quarter."""
     rows, vintages = _select(cik)
     ext = with_quarters(rows)
     assert ext[:len(rows)] == rows
@@ -157,8 +164,12 @@ def test_standalone_filers_filed_rows_identical(cik, monkeypatch):
     assert set(main) <= set(branch)
     for key, before in main.items():
         after = branch[key]
-        assert (after.publication_date, after.accession) == (
-            before.publication_date, before.accession), key
+        if (cik, *key) in DERIVED_DATES_EARLIER:
+            assert (before.accession, after.accession) == DERIVED_DATES_EARLIER[(cik, *key)]
+            assert after.publication_date < before.publication_date, key
+        else:
+            assert (after.publication_date, after.accession) == (
+                before.publication_date, before.accession), key
         for k, v in after.values.items():
             if k in before.values:
                 assert v == before.values[k], (key, k)  # filed value, derived None
