@@ -18,10 +18,10 @@ own period rather than the report's fiscal year. Duration facts (income, cash fl
 define the periods; instant facts (balance sheet) attach by matching end date.
 Restatements resolve to the latest `filed`; `publication_date` is the earliest
 `filed` for the period, on the SEC path among filings made once the period had ended: a filing
-can already hold a fact about a later period, such as a declared dividend. On the SEC path the
+can already hold a fact about a later period, such as a declared dividend. Since 0.3.1 the
 period's flows (duration facts, derived quarters included) date it; its balances (instants) only
-when no flow was filed once it had ended (since 0.3.1), so an interim report repeating the year-end balance
-sheet does not date the year before its annual report. The store reader without vintages still
+when no flow was filed once it had ended. An interim report repeating the year-end balance sheet
+then no longer dates the year before its annual report. The store reader without vintages still
 dates by every selected row, balances included, so its date can be early as well as late. A
 period only seen before it ended has no SEC summary. Each value also records its source XBRL **tag** as
 provenance.
@@ -376,6 +376,16 @@ computed on them, and quarterly TTM at Q2/Q3 of year-to-date filers. Corpus rows
 `derived` key on reported rows (the formula) and derived-metric rows (`"derived input"`); read
 it with `.get` (older rows lack it). A consumer that treated every `quarterly` value as filed
 must read `derived`; one that rebuilt Q4 as FY - 9M itself can read the derived row instead.
+
+**Migration (0.3.1).** A period is no longer dated by its balance sheet when its flows were filed
+later (see Period model). Summaries of such periods get a later `publication_date` and a new
+accession: mostly the first XBRL years of an issuer, where a 10-Q's comparative balance sheet
+dated the prior years, and new foreign filers (a 6-K before the first 20-F). No value or metric
+changes. F1 records of those periods get a new `doc_id` and `filing_date`; `xbrl --write` prunes
+the old ones, but refuses an issuer whose stale records exceed `f1_prune_max_fraction` (a short
+history, such as a new foreign filer): rerun it with `--allow-shrink`. Copies already in the
+vault or a RAG index are not removed. A fiscal-year-end quarter with a filed quarterly flow but
+no derived Q4 is dated by that flow's filing. The store reader without vintages is unchanged.
 
 ## Trailing-twelve-month (TTM) ratios — Bloomberg-aligned
 
