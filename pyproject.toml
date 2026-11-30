@@ -41,11 +41,11 @@ eu-financials = ["arelle-release"]
 # open-data-store producer side (``store-batches``, chantier 8): the writer only, from PyPI,
 # capped below the next breaking 0.x. The CI job "store" also installs the publisher
 # (requirements-store.txt).
-store = ["myopenfund-open-data-store[writer]>=0.3.0,<0.4"]
+store = ["myopenfund-open-data-store[writer]>=0.4.0,<0.5"]
 # Live (no-store) mode: the contract schemas only (same range as [store], no writer), and
 # MarkItDown for filing documents.
 live = [
-    "myopenfund-open-data-store>=0.3.0,<0.4",
+    "myopenfund-open-data-store>=0.4.0,<0.5",
     "markitdown>=0.1,<1",
 ]
 

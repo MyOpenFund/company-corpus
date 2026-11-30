@@ -1,4 +1,4 @@
 # CI job "store": the unit suite plus open-data-store with its publisher, for the end-to-end
 # writer -> publisher test in tests/opendata. The exact release the [store] extra's range starts at.
 -r requirements-dev.txt
-myopenfund-open-data-store[publisher]==0.3.0
+myopenfund-open-data-store[publisher]==0.4.0
