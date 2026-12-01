@@ -58,8 +58,12 @@ older semi-annual years of a later quarterly filer get summaries and metrics; a 
 on a derived Q2/Q3 is marked like the point-in-time ones; and
 `company_corpus.concepts.view.fundamentals_rows` returns one issuer's fundamentals view (concept
 and metric rows, hidden 6-month rows left out, the period's publication on every concept row),
-for readers such as the MCP. **Migration: F1 regeneration adds semi-annual records, none pruned
-or re-dated; `derived_ttm` rows gain `derived`.** The surface other code may import is declared in
+for readers such as the MCP. Competing derivations of one quarter that give different values now
+give no derived quarter (counter `quarters:ambiguous`) instead of a row-order pick: on the local
+corpus this drops 26 derived quarters of Deckers, Kyndryl, Regions Financial and Viatris, with the
+metrics resting on them, and re-dates Viatris's Q4 2020 summary later. **Migration: F1
+regeneration adds semi-annual records and prunes or re-dates none, except those D4 quarters;
+`derived_ttm` rows gain `derived`.** The surface other code may import is declared in
 [`docs/PUBLIC_API.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/PUBLIC_API.md).
 Details: [`docs/FINANCIALS.md` — Derived quarters follow-ups
 (0.4.0)](https://github.com/MyOpenFund/company-corpus/blob/main/docs/FINANCIALS.md#derived-quarters-follow-ups-040).

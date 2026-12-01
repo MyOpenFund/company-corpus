@@ -438,8 +438,8 @@ narrower rule (filed quarters and derived Q2s only). Both are replaced by R1.
 - **annual**: unchanged.
 
 An older semi-annual year that also filed a 9M, of an issuer that later files quarters, has both its
-H1/H2 and its derived Q3/Q4 summaries: H2 overlaps Q3 + Q4, each series stays coherent. Summaries
-are only added, never removed or re-dated.
+H1/H2 and its derived Q3/Q4 summaries: H2 overlaps Q3 + Q4, each series stays coherent. R2 only
+adds summaries, never removes or re-dates one (D4, below, is the exception).
 
 **R3 — TTM marked when it rests on derived quarters.** A TTM metric is marked when its value moves
 or disappears once the derived Q2/Q3 are removed from the TTM flow series (the definition of
@@ -478,11 +478,12 @@ sorting, paging and size caps. Deterministic for a given input order; the input 
 
 **Migration (0.4.0).**
 
-- **F1 regeneration adds semi-annual records, prunes and re-dates none.** Scan of the local corpus
-  (672 issuers): 12 semi-annual summaries added on 8 issuers, 0 removed, 0 re-dated, 0 changed on
-  stable fields: Ally 2009-06-30 and 2009-12-31, Baidu 2019-06-30 and 2020-06-30, GM 2009-07-09 and
-  2009-12-31, Brixmor 2011-06-27 and 2011-12-31, American Homes 4 Rent 2011-12-31, Fortinet
-  2009-06-17, ServiceNow 2010-12-31, Royalty Pharma 2020-06-17.
+- **F1 regeneration adds semi-annual records (R2), prunes and re-dates none, except D4 (below).**
+  Scan of the local corpus before D4 (672 issuers): 12 semi-annual summaries added on 8 issuers,
+  0 removed, 0 re-dated, 0 changed on stable fields: Ally 2009-06-30 and 2009-12-31, Baidu
+  2019-06-30 and 2020-06-30, GM 2009-07-09 and 2009-12-31, Brixmor 2011-06-27 and 2011-12-31,
+  American Homes 4 Rent 2011-12-31, Fortinet 2009-06-17, ServiceNow 2010-12-31, Royalty Pharma
+  2020-06-17. The full scan with D4 adds the same 12.
 - **Several additions are stub or successor periods, not half-years**, spans that fall in the
   161–201-day band: GM 2009-07-09 (predecessor) and 2009-12-31 (successor, from 2009-07-10),
   Brixmor 2011-06-27 (predecessor, from 2011-01-01) and 2011-12-31 (successor, from 2011-06-28),
@@ -499,15 +500,18 @@ sorting, paging and size caps. Deterministic for a given input order; the input 
   publication, not the row's.
 - **F1 HTML** of summaries with a marked TTM changes, so their hashes change. Corpus `derived_ttm`
   rows gain a `derived` key (read it with `.get`; older rows lack it).
-- **Competing derivations (D4) change three issuers.** Before D4 these values depended on the
-  input row order. Deckers, Kyndryl and Viatris lose their ambiguous derived quarters, listed
-  below, and the quarterly metrics resting on them. Two consequences change a value or a date
+- **Competing derivations (D4) change four issuers.** Full-corpus scan of the D4 code (672
+  issuers, two runs byte-identical, 0 errors) against the scans before D4: Deckers, Kyndryl,
+  Regions Financial and Viatris lose their 26 ambiguous derived quarters, listed below, and the
+  quarterly metrics resting on them. No summary is removed, no hidden 6-month end changes, and no
+  other issuer changes. Regions was stable across runs before D4 (its row order always met the
+  same candidate), so only the full scan found it. Two consequences change a value or a date
   rather than removing it:
-  - Four Deckers `net_debt_to_ebitda_ttm` values change: 2013-12-31 −0.912014 to −0.912266,
-    2014-03-31 −0.961843 to −0.962111, 2014-06-30 −0.639443 to −0.639625, 2014-09-30 0.153950
-    to 0.153991. TTM saw the dropped `9M - 6M` quarter as an ordinary quarter. Without it, TTM's
-    own fiscal-year-end rule (`q4_rule="ytd9"`, Q4 = FY − 9M) supplies that quarter, as it did
-    before chantier 12.
+  - Four Deckers `net_debt_to_ebitda_ttm` values, which varied by run before D4, are now always
+    the second of each pair: 2013-12-31 −0.912014 / −0.912266, 2014-03-31 −0.961843 / −0.962111,
+    2014-06-30 −0.639443 / −0.639625, 2014-09-30 0.153950 / 0.153991. TTM saw the dropped
+    `9M - 6M` quarter as an ordinary quarter. Without it, TTM's own fiscal-year-end rule
+    (`q4_rule="ytd9"`, Q4 = FY − 9M) supplies that quarter, as it did before chantier 12.
   - The Viatris Q4 2020 quarterly summary is re-dated from 2021-03-01 to 2021-11-08. It loses
     `revenue`, `pretax_income`, `income_tax`, `interest_expense`, `cfo`, `cfi`, `cff` and
     `debt_proceeds`. It also loses 9 derived metrics: `capex_intensity`, `ebitda_margin`,
@@ -526,7 +530,8 @@ quarter (all formulas, all input pairs) before emitting. Candidates that disagre
 quarter, counted once per quarter in `quarters:ambiguous`. Candidates that agree give one row: the
 first by formula order (`6M - Q1`, `9M - 6M`, `FY - 9M`), then the earlier input's end and start,
 then the later input's filing and document. The derived quarters, hidden 6-month ends and summaries
-no longer depend on row order. On the local corpus, the quarters now ambiguous are:
+no longer depend on row order. On the local corpus (full scan, 26 quarters on four issuers), the
+quarters now ambiguous are:
 
 - Deckers (0000910521), fiscal-year change: Q 2013-12-31 `dep_amort`, `9M - 6M` 14,030,000 against
   `FY - 9M` 13,961,000. Its quarterly `dep_amort` and `ebitda` at 2013-12-31 disappear. Its
@@ -535,6 +540,9 @@ no longer depend on row order. On the local corpus, the quarters now ambiguous a
   before chantier 12.
 - Kyndryl (0001867072), fiscal-year change: Q 2021-12-31 `cff`, 1,040,000,000 against
   1,039,000,000, and `asset_sale_proceeds`, 5,000,000 against 6,000,000.
+- Regions Financial (0001281761): Q 2015-12-31 `buybacks`, `9M - 6M` 78,000,000 against
+  `FY - 9M` 79,000,000. Its quarterly `buybacks` at 2015-12-31 (79,000,000 in every run before
+  D4) disappears; no metric moves.
 - Viatris (0001792044), 2020 merger year with two sets of 6M/9M spans (Mylan predecessor to
   06-28/09-27, Viatris to 06-30/09-30): 22 quarters. `cfo`, `cfi` and `cff` at 2020-06-28,
   06-30, 09-27, 09-30 and 12-31; `debt_proceeds` at 09-27, 09-30 and 12-31; `revenue`,
