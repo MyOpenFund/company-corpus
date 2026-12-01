@@ -13,12 +13,12 @@ from company_corpus.concepts.summaries import (
 from company_corpus.config import Config
 from company_corpus.opendata.fundamentals import fundamentals_rows
 
-from .support import FIXTURES, fixture
+from .support import fixture, fixture_names
 
 NOW = datetime(2026, 11, 6, tzinfo=timezone.utc)
 #: Every trimmed real issuer in tests/fixtures/concepts (calendar and off-calendar year-ends,
 #: quarters and annual-only, banks, insurers, REITs).
-FIXTURE_NAMES = sorted(p.stem for p in FIXTURES.glob("*.json"))
+FIXTURE_NAMES = fixture_names()
 
 
 def vintages(name: str) -> list[dict]:
