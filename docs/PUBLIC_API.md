@@ -1,0 +1,68 @@
+# Public API
+
+The names below are the public surface of company-corpus: what other MyOpenFund code may import.
+Until now that was myopenfund-mcp only; the list is the surface as used by myopenfund-mcp
+`4ad0f28` (its 0.4.0 release, `git grep company_corpus` over `src/`), plus the fundamentals view
+of 0.4.0 (`company_corpus.concepts.view`), which the MCP adopts in its own chantier.
+
+**Promise.** Each name stays importable at the path below, and keeps accepting the calls listed in
+the table, within 0.x. A name is deprecated in one release before it is removed or its call
+changes. Everything else is internal: a module's `__all__` or a name without a leading underscore
+does not make it public.
+
+**Guard.** `tests/contract/test_public_api.py` imports every name of the table, checks that its
+signature still accepts the calls the MCP makes (the keyword names and the number of positional
+arguments, read from the MCP's call sites), and checks that its list equals this table. A refactor
+that would break the MCP fails company-corpus CI; adding a name to the surface means adding it to
+both.
+
+**Flag `review`.** These names look like implementation details (the concept selection, the
+statement and positions builders, the id helpers the MCP uses to rebuild what the producer
+writes). They are public because the MCP imports them today; freezing them is Marc's call.
+
+| module | name | kind | why the MCP uses it | flag |
+|---|---|---|---|---|
+| `company_corpus.config` | `Config` | class | the corpus rules its store and live sources read (`Config()`, `Config(contact="")`; reads `store_report_forms`) | |
+| `company_corpus.concepts.selection` | `run_selection` | function | the concept selection of one issuer's facts and positions (`run_selection(facts, positions)`), store and live sources | review |
+| `company_corpus.concepts` | `store_summaries` | module | imported once at source start so a missing extra fails early | |
+| `company_corpus.concepts.store_summaries` | `summaries_from_rows` | function | one issuer's period summaries from the selection (`company`, `sector_known`, `vintages`, `q4_rule`: `"ytd9"` or `"sum_of_quarters"`) | |
+| `company_corpus.concepts.store_summaries` | `concept_catalog` | function | the concept catalogue of `companies_fundamentals` (valid concept keys, labels) | |
+| `company_corpus.concepts.store_summaries` | `metric_catalog` | function | the metric catalogue of `companies_fundamentals` (valid metric keys) | |
+| `company_corpus.concepts.quarters` | `with_derived_quarters` | function | adds the derived quarters to the selection in `companies_fundamentals` | |
+| `company_corpus.concepts.quarters` | `hidden_semiannual` | function | the 6-month period ends hidden from `companies_fundamentals` | |
+| `company_corpus.concepts.quarters` | `metrics_from_derived` | function | marks the metrics resting on a derived quarter | |
+| `company_corpus.concepts.quarters` | `FORMULA_Q2` | constant | the MCP's own hiding rule keeps derived Q2s only (replaced by the view at adoption) | |
+| `company_corpus.concepts.view` | `fundamentals_rows` | function | 0.4.0: the fundamentals view (concept and metric rows), replaces the MCP's assembly at adoption | |
+| `company_corpus.concepts.view` | `DERIVED_INPUT` | constant | 0.4.0: the marker of a metric resting on a derived quarter in the view's rows | |
+| `company_corpus.concepts.view` | `KIND_CONCEPT` | constant | 0.4.0: the view's `kind` of a concept row | |
+| `company_corpus.concepts.view` | `KIND_METRIC` | constant | 0.4.0: the view's `kind` of a metric row | |
+| `company_corpus.live.sec` | `SecClient` | class | the SEC client of the no-vault mode (`SecClient(contact, max_rps=, timeout_s=, retries=)`) | |
+| `company_corpus.live.sec` | `SecGet` | protocol | the type of the SEC access; the MCP's disk cache implements `get_bytes(url, *, max_age_s)` | |
+| `company_corpus.live.sec` | `SecContactMissing` | exception | mapped to the MCP's `SEC_CONTACT_MISSING` error code | |
+| `company_corpus.live.sec` | `SecRefused` | exception | mapped to `SEC_REFUSED` | |
+| `company_corpus.live.sec` | `SecUnavailable` | exception | mapped to `SEC_UNAVAILABLE` | |
+| `company_corpus.live.sec` | `SecHttpError` | exception | mapped to `BACKEND_UNAVAILABLE`; its `status` is read by the filings indexer | |
+| `company_corpus.live.sec` | `SecNotFound` | exception | a 404: unknown CIK, or one filing left blind | |
+| `company_corpus.live.issuer` | `issuer_tables` | function | the issuer's tables built live from SEC (`IssuerTables`: `fundamentals`, `filing_statements`...) | review |
+| `company_corpus.live.issuer` | `POSITIONS_FORMS` | constant | the forms that carry statement positions | |
+| `company_corpus.live.filings` | `fetch_submissions` | function | the issuer's submissions archive | |
+| `company_corpus.live.filings` | `list_filings` | function | the issuer's filings (`FilingRef`), by form and report-date window | |
+| `company_corpus.live.filings` | `FilingRef` | class | one filing; the store source builds it from the `filings` dataset by keyword | |
+| `company_corpus.live.filings` | `ARCHIVES` | constant | the EDGAR archive URL template, to rebuild a `FilingRef.url` from the store | review |
+| `company_corpus.live.filings` | `cik_to_path_int` | function | the CIK as EDGAR writes it in archive URLs, same purpose | review |
+| `company_corpus.live.filings` | `source_doc_id` | function | the producer's `doc_id` of a filing, when the store row has none (5 positional arguments) | review |
+| `company_corpus.live.positions` | `filing_positions` | function | the statement positions of one filing, fetched for the requested period only | review |
+| `company_corpus.opendata.statements` | `statement_rows` | function | turns those positions into `filing_statements` rows, as the producer does | review |
+| `company_corpus.opendata.submissions` | `acceptance_times` | function | the acceptance instants `statement_rows` needs | review |
+| `company_corpus.live.resolver` | `resolver_rows` | function | the ticker and CIK resolver rows (SEC tickers file) | |
+| `company_corpus.live.resolver` | `former_name_rows` | function | an issuer's former names, from its submissions archive | |
+| `company_corpus.live.documents` | `filing_document` | function | a filing's primary document as Markdown with Item sections (the RAG indexer's loader) | |
+| `company_corpus.live.documents` | `FilingDocument` | class | the loader's return type; the indexer reads `sections` | |
+| `company_corpus.live.documents` | `priority_sections` | function | the Item sections indexed first for a form | |
+
+Not imported but relied on (no import, so outside the contract test): the `q4_rule` values
+`"ytd9"` and `"sum_of_quarters"` (`company_corpus.financials.Q4Rule`, written out in the MCP's
+config), the `IssuerTables` attributes, `FilingRef`'s fields, `PeriodSummary`'s fields
+(`period_end`, `frequency`, `publication_date`, `accession`, `derived`, `ttm`) and the selection
+row keys. The MCP pins `myopenfund-company-corpus[live]>=0.3.2,<0.4`. The live API's options are
+documented in [`LIVE.md`](LIVE.md).

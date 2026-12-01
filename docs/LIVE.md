@@ -16,6 +16,10 @@ the writer) and MarkItDown (filing documents). Both are imported on first use: w
 
 ## API
 
+The names below that myopenfund-mcp imports are part of the declared public surface
+([`PUBLIC_API.md`](PUBLIC_API.md)): stable within 0.x, deprecated before removal, and checked by a
+contract test.
+
 | Module | Entry points | Requests |
 |---|---|---|
 | `live.sec` | `SecClient(contact, *, max_rps=5.0, timeout_s=30.0, retries=4, retry_after_max_s=30.0)`, the `SecGet` protocol (`get_bytes(url, *, max_age_s)`), the error taxonomy below | — |

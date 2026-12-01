@@ -42,8 +42,9 @@ a unified per-period row schema (see [`docs/FINANCIALS.md`](https://github.com/M
 cash flows year to date (3, 6, 9 months, then the year) get standalone quarters computed from
 them: Q2 = 6M − Q1, Q3 = 9M − 6M, Q4 = FY − 9M (Q4 for every issuer). They are ordinary quarterly
 values marked `derived` with their formula, money flow concepts only, a filed quarter always wins,
-and a derived quarter exists only once both inputs are public (point in time). The 6-month YTD
-rows of a quarterly filer become derivation inputs (`hidden_semiannual`). Documents and rows
+and a derived quarter exists only once both inputs are public (point in time). A 6-month row
+redundant with a quarter becomes a derivation input (`hidden_semiannual`, decided per period
+since 0.4.0: a quarterly filer's H1/H2 are hidden, a semi-annual reporter keeps its own). Documents and rows
 never show a derived value as reported: the formula sits next to it (`(derived: FY - 9M)`), and
 a metric resting on one is marked `derived = "derived input"`. A derived value subtracts the
 latest vintages of its inputs (a restated FY minus an unrestated 9M is possible), and a summary's
@@ -51,6 +52,17 @@ publication date is the period's first publication: only `as_of` on the selectio
 time. **Migration: outputs gain derived rows; filed rows unchanged; read `derived` with
 `.get`.** Details: [`docs/FINANCIALS.md` — Derived
 quarters](https://github.com/MyOpenFund/company-corpus/blob/main/docs/FINANCIALS.md#derived-quarters).
+
+**Derived quarters follow-ups (0.4.0).** Semi-annual summaries are decided per period, so the
+older semi-annual years of a later quarterly filer get summaries and metrics; a TTM metric resting
+on a derived Q2/Q3 is marked like the point-in-time ones; and
+`company_corpus.concepts.view.fundamentals_rows` returns one issuer's fundamentals view (concept
+and metric rows, hidden 6-month rows left out, the period's publication on every concept row),
+for readers such as the MCP. **Migration: F1 regeneration adds semi-annual records, none pruned
+or re-dated; `derived_ttm` rows gain `derived`.** The surface other code may import is declared in
+[`docs/PUBLIC_API.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/PUBLIC_API.md).
+Details: [`docs/FINANCIALS.md` — Derived quarters follow-ups
+(0.4.0)](https://github.com/MyOpenFund/company-corpus/blob/main/docs/FINANCIALS.md#derived-quarters-follow-ups-040).
 
 The register pillar targets issuers that never file ESEF — bond obligors, private
 companies, bank counterparties. Output lands in `data/financials_register/` (never
