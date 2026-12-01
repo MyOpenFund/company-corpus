@@ -643,3 +643,103 @@ def test_semiannual_reporter_h2_kept():
         got = _summaries(rows)
         assert {e for e, f in got if f == "semi-annual"} == {"2019-06-30", "2019-12-31"}, parts
         assert got[("2019-12-31", "semi-annual")].derived, parts  # metrics exist
+
+
+# Spec 13 R3: a TTM metric resting on derived quarters is marked.
+_TTM_SCALE = {"revenue": 100, "net_income": 10, "cfo": 20, "capex": 5}
+_QUARTERS = (("01-01", "03-31", "05-01"), ("04-01", "06-30", "08-01"),
+             ("07-01", "09-30", "11-01"), ("10-01", "12-31", None))
+
+
+def _ttm_rows_for(years, *, quarters=(1,), ytd=("6M", "9M")):
+    """Filed rows of the four TTM flows: the given standalone quarters, the year-to-date totals
+    named in ``ytd`` and the FY, for each year."""
+    out = []
+    for c, k in _TTM_SCALE.items():
+        for y in years:
+            fy_known = f"{y + 1}-02-05"
+            for q in quarters:
+                start, end, known = _QUARTERS[q - 1]
+                out.append(row(c, "quarterly", f"{y}-{start}", f"{y}-{end}", (10 + q) * k + y,
+                               f"{y}-{known}" if known else fy_known, f"Q{q}{y}"))
+            if "6M" in ytd:
+                out.append(row(c, "semiannual", f"{y}-01-01", f"{y}-06-30", 25 * k + 2 * y,
+                               f"{y}-08-01", f"Q2{y}"))
+            if "9M" in ytd:
+                out.append(row(c, "ytd9", f"{y}-01-01", f"{y}-09-30", 38 * k + 3 * y,
+                               f"{y}-11-01", f"Q3{y}"))
+            out.append(row(c, "annual", f"{y}-01-01", f"{y}-12-31", 52 * k + 4 * y, fy_known,
+                           f"FY{y}"))
+    return out
+
+
+def test_ttm_marked_when_window_holds_derived_q2_q3():
+    got = _summaries(_ttm_rows_for((2023, 2024)))
+    q2 = got[("2024-06-30", "quarterly")]
+    assert {"fcf_margin_ttm", "net_margin_ttm"} <= q2.ttm.keys()
+    assert {"fcf_margin_ttm", "net_margin_ttm"} <= q2.ttm_from_derived
+    assert q2.ttm_from_derived <= q2.ttm.keys()
+    annual = got[("2024-12-31", "annual")]
+    assert "net_margin_ttm" in annual.ttm
+    assert annual.ttm_from_derived == frozenset()
+
+
+def test_ttm_not_marked_for_a_standalone_filer():
+    got = _summaries(_ttm_rows_for((2023, 2024), quarters=(1, 2, 3, 4), ytd=()))
+    assert "net_margin_ttm" in got[("2024-06-30", "quarterly")].ttm
+    assert all(s.ttm_from_derived == frozenset() for s in got.values())
+
+
+def test_ttm_only_derived_q4_not_marked():
+    """Spec 12 rule 7: a derived Q4 never enters TTM (the Q4 rule reads FY - 9M itself)."""
+    got = _summaries(_ttm_rows_for((2023, 2024), quarters=(1, 2, 3), ytd=("9M",)))
+    q4 = got[("2024-12-31", "quarterly")]
+    assert q4.values["revenue"]["derived"] == FORMULA_Q4
+    assert "net_margin_ttm" in q4.ttm
+    assert q4.ttm_from_derived == frozenset()
+
+
+def test_ttm_gap_gives_no_ttm_no_mark():
+    rows = (_ttm_rows_for((2023,), quarters=(1, 2, 3, 4), ytd=())
+            + _ttm_rows_for((2024,), quarters=(1, 4), ytd=("6M",)))
+    got = _summaries(rows)
+    q4 = got[("2024-12-31", "quarterly")]
+    assert "fcf_margin_ttm" not in q4.ttm
+    assert q4.ttm_from_derived == frozenset()
+    # a mark only ever names a TTM value present; the derived Q2's own window is marked
+    assert all(s.ttm_from_derived <= s.ttm.keys() for s in got.values())
+    assert got[("2024-06-30", "quarterly")].ttm_from_derived == {"fcf_margin_ttm",
+                                                                 "net_margin_ttm"}
+
+
+def test_period_summary_default_has_no_ttm_marks():
+    s = _summary({"cfo": _v(1)})
+    assert s.ttm_from_derived == frozenset()
+
+
+def _ttm_marked_summary():
+    s = _summary({"cfo": _v(50000), "capex": _v(1), "revenue": _v(200000),
+                  "net_income": _v(30000)})
+    s.ttm = {"net_margin_ttm": {"value": 15.0, "unit": "%", "label": "Net margin (TTM)",
+                                "sector_relevant": True},
+             "fcf_margin_ttm": {"value": 12.5, "unit": "%", "label": "FCF margin (TTM)",
+                                "sector_relevant": True}}
+    s.ttm_from_derived = frozenset({"fcf_margin_ttm"})
+    return s
+
+
+def test_rows_from_base_marks_ttm():
+    from company_corpus.financials import DERIVED_INPUT, rows_from_base
+
+    rows = {r["concept"]: r for r in rows_from_base({}, _ttm_marked_summary())
+            if r["kind"] == "derived_ttm"}
+    assert rows["fcf_margin_ttm"]["derived"] == DERIVED_INPUT
+    assert rows["net_margin_ttm"]["derived"] is None
+
+
+def test_render_summary_html_marks_ttm():
+    from company_corpus.financials import render_summary_html
+
+    html = render_summary_html(_ttm_marked_summary())
+    assert "12.5% (from derived values)" in html
+    assert "15.0% (from derived values)" not in html and "15.0%" in html

@@ -709,6 +709,9 @@ class PeriodSummary:
     sector_known: bool = True
     ttm: dict[str, dict] = field(default_factory=dict)
     debt_rule: str = "tags"        # see compute_derived
+    # Keys of ``ttm`` whose value moves or disappears without the derived quarters (spec 13 R3,
+    # set by ``_attach_ttm`` when given the filed flow series; empty otherwise).
+    ttm_from_derived: frozenset[str] = field(default_factory=frozenset)
 
     @property
     def is_financial(self) -> bool | None:
@@ -1051,13 +1054,17 @@ def _prior_year(by_end: dict[tuple[str, date], "PeriodSummary"], freq: str,
     return None
 
 
-def _attach_ttm(series: FlowSeries, summaries, *, ttm_keys, q4_rule: Q4Rule = "ytd9") -> None:
+def _attach_ttm(series: FlowSeries, summaries, *, ttm_keys, q4_rule: Q4Rule = "ytd9",
+                filed_series: FlowSeries | None = None) -> None:
+    """TTM metrics on each summary from ``series``. With ``filed_series`` (the same flows without
+    the derived quarters), ``ttm_from_derived`` holds the TTM keys whose value moves or
+    disappears without them (spec 13 R3, the definition of ``metrics_from_derived``); without
+    it, the marks stay empty."""
     _check_q4_rule(q4_rule)
     by_end = {(s.frequency, s.period_end): s for s in summaries if s.period_end}
     for s in summaries:
         if not s.period_end:
             continue
-        t12 = {k: _ttm_flow(series, k, s.period_end, s.frequency, q4_rule) for k in ttm_keys}
         prior = _prior_year(by_end, s.frequency, s.period_end)
 
         def avg(key: str, _s=s, _prior=prior) -> float | None:
@@ -1066,9 +1073,19 @@ def _attach_ttm(series: FlowSeries, summaries, *, ttm_keys, q4_rule: Q4Rule = "y
             return (cur + old) / 2 if (cur is not None and old is not None) else None
 
         pit_net_debt = s.derived.get("net_debt", {}).get("value")
-        s.ttm = compute_ttm_derived(
-            t12=t12, avg_assets=avg("assets"), avg_equity=avg("equity"),
-            pit_net_debt=pit_net_debt, is_financial=s.is_financial)
+
+        def ttm_from(flows: FlowSeries, _s=s, _avg=avg, _net_debt=pit_net_debt) -> dict[str, dict]:
+            t12 = {k: _ttm_flow(flows, k, _s.period_end, _s.frequency, q4_rule) for k in ttm_keys}
+            return compute_ttm_derived(
+                t12=t12, avg_assets=_avg("assets"), avg_equity=_avg("equity"),
+                pit_net_debt=_net_debt, is_financial=_s.is_financial)
+
+        s.ttm = ttm_from(series)
+        if filed_series is not None:
+            filed = ttm_from(filed_series)
+            s.ttm_from_derived = frozenset(
+                k for k, m in s.ttm.items()
+                if k not in filed or filed[k].get("value") != m.get("value"))
 
 
 def attach_ttm_from_flat(flat, summaries, *, concepts_by_key, ttm_keys=_TTM_FLOW_KEYS) -> None:
@@ -1164,9 +1181,11 @@ def render_summary_html(summary: PeriodSummary) -> str:
         )
         if derived else ""
     )
+    ttm_marks = summary.ttm_from_derived
     ttm_tbl = (
         _metric_table(
-            (summary.ttm[k] for k in DERIVED_TTM_BY_KEY if k in summary.ttm),
+            ({**summary.ttm[k], "derived": DERIVED_INPUT if k in ttm_marks else None}
+             for k in DERIVED_TTM_BY_KEY if k in summary.ttm),
             "Trailing-twelve-month metrics (Bloomberg-style)",
         )
         if summary.ttm else ""
@@ -1197,8 +1216,9 @@ def rows_from_base(base: dict, summary: PeriodSummary) -> list[dict]:
 
     Reported rows carry ``derived`` (a derived quarter's formula, else None); derived-metric rows
     carry ``derived`` = :data:`DERIVED_INPUT` when the metric rests on a derived quarter (spec
-    rule 8, ``metrics_from_derived``), else None. TTM rows carry no marker, even when their
-    window holds derived Q2/Q3."""
+    rule 8, ``metrics_from_derived``), else None. TTM rows carry ``derived`` = :data:`DERIVED_INPUT`
+    when their value moves or disappears without the derived Q2/Q3 of their window (spec 13 R3,
+    ``PeriodSummary.ttm_from_derived``), else None."""
     rows = [{**base, "kind": "reported", "concept": key,
              "label": CONCEPT_LABELS.get(key) or v.get("label") or key,
              "value": v["value"], "unit": v["unit"], "tag": v.get("tag"),
@@ -1212,7 +1232,8 @@ def rows_from_base(base: dict, summary: PeriodSummary) -> list[dict]:
              for key, v in summary.derived.items()]
     rows += [{**base, "kind": "derived_ttm", "concept": key, "label": v["label"],
               "value": v["value"], "unit": v["unit"],
-              "sector_relevant": v.get("sector_relevant", True)}
+              "sector_relevant": v.get("sector_relevant", True),
+              "derived": DERIVED_INPUT if key in summary.ttm_from_derived else None}
              for key, v in summary.ttm.items()]
     return rows
 

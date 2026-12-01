@@ -259,6 +259,12 @@ def ttm_rows(rows: Iterable[dict]) -> list[dict]:
             if r.get("derived") not in (FORMULA_Q4, DERIVED_UNKNOWN)]
 
 
+def filed_ttm_rows(rows: Iterable[dict]) -> list[dict]:
+    """:func:`ttm_rows` without the derived quarters: the flows whose TTM decides which TTM
+    metrics rest on derived Q2/Q3 (spec 13 R3)."""
+    return [r for r in ttm_rows(rows) if derived_formula(r) is None]
+
+
 def _flow_series(rows: Iterable[dict]) -> FlowSeries:
     """The TTM flow concepts of selection rows, by band (quarterly, annual, ytd9) and period end."""
     buckets: dict[str, dict[str, dict[date, float]]] = {"quarterly": {}, "annual": {}, "ytd9": {}}
@@ -352,9 +358,11 @@ def _currency(facts: dict, d: Dictionary) -> str:
 def attach_ttm(facts: dict, summaries: list[PeriodSummary], *, statements: Sequence[dict] = (),
                dictionary: Dictionary | None = None, q4_rule: Q4Rule = "ytd9") -> None:
     """TTM metrics on F1 ``summaries``, from the selection plus its derived Q2/Q3 (spec rule 7:
-    a quarterly TTM at Q2/Q3 of a year-to-date filer becomes computable)."""
+    a quarterly TTM at Q2/Q3 of a year-to-date filer becomes computable). A TTM metric resting on
+    them is marked in ``ttm_from_derived`` (spec 13 R3)."""
     rows = with_quarters(select_for_f1(facts, statements, dictionary).rows, dictionary)
-    _attach_ttm(_flow_series(ttm_rows(rows)), summaries, ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule)
+    _attach_ttm(_flow_series(ttm_rows(rows)), summaries, ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule,
+                filed_series=_flow_series(filed_ttm_rows(rows)))
 
 
 def f1_coverage(facts: dict, statements: Sequence[dict] = (),

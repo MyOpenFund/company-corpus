@@ -59,6 +59,7 @@ from .summaries import (
     _F1_LABEL,
     _flow_series,
     _value,
+    filed_ttm_rows,
     group_periods,
     ttm_rows,
     with_quarters,
@@ -162,7 +163,8 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
                            if _CURRENCY_RE.match(v["unit"])), "USD"),
             sic=sic, sector_known=sector_known, debt_rule="concepts"))
     out.sort(key=lambda s: (s.period_end or date.min, s.frequency), reverse=True)
-    _attach_ttm(_flow_series(ttm_rows(rows)), out, ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule)
+    _attach_ttm(_flow_series(ttm_rows(rows)), out, ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule,
+                filed_series=_flow_series(filed_ttm_rows(rows)))
     return out
 
 
