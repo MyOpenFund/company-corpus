@@ -745,14 +745,20 @@ def test_render_summary_html_marks_ttm():
     assert "15.0% (from derived values)" not in html and "15.0%" in html
 
 
-def _fiscal_year_change(fy_value=60000):
+def _fiscal_year_change(fy_value=60000, *, filed_q1=False):
     """A fiscal-year change (Deckers, Kyndryl): the 2013-12-31 quarter comes both from the new
     year's ``9M - 6M`` (start 2013-04-01) and from the old year's ``FY - 9M`` (start 2013-01-01).
-    With ``fy_value`` 60000 both give 14000."""
-    return [row("capex", "semiannual", "2013-04-01", "2013-09-30", 30000, "2013-11-01", "6M-new"),
-            row("capex", "ytd9", "2013-04-01", "2013-12-31", 44000, "2014-02-01", "9M-new"),
-            row("capex", "ytd9", "2013-01-01", "2013-09-30", 46000, "2013-11-01", "9M-old"),
-            row("capex", "annual", "2013-01-01", "2013-12-31", fy_value, "2014-03-01", "FY-old")]
+    With ``fy_value`` 60000 both give 14000. ``filed_q1`` adds the new year's filed Q1 (to
+    2013-06-30, inside the 6M): the issuer then has quarterly summaries, the 2013-12-31 one
+    dated and accessioned by the picked derivation, and its 6M is hidden."""
+    out = [row("capex", "semiannual", "2013-04-01", "2013-09-30", 30000, "2013-11-01", "6M-new"),
+           row("capex", "ytd9", "2013-04-01", "2013-12-31", 44000, "2014-02-01", "9M-new"),
+           row("capex", "ytd9", "2013-01-01", "2013-09-30", 46000, "2013-11-01", "9M-old"),
+           row("capex", "annual", "2013-01-01", "2013-12-31", fy_value, "2014-03-01", "FY-old")]
+    if filed_q1:
+        out.append(row("capex", "quarterly", "2013-04-01", "2013-06-30", 14500, "2013-08-01",
+                       "Q1-new"))
+    return out
 
 
 def test_competing_derivations_with_different_values_give_none():
@@ -801,11 +807,18 @@ def test_output_independent_of_row_order():
 
     rng = random.Random(0)
     cases = [ytd_year() + ytd_year("revenue"), _fiscal_year_change(),
-             _fiscal_year_change(fy_value=59931)]
+             _fiscal_year_change(fy_value=59931), _fiscal_year_change(filed_q1=True),
+             _fiscal_year_change(fy_value=59931, filed_q1=True)]
     for case in cases:
         want = _sorted_by_quarter_key(with_derived_quarters(case))
         hidden = hidden_semiannual(with_derived_quarters(case))
         summaries = _summary_snapshot(case)
+        if any(r["filing_ref"] == "Q1-new" for r in case):  # the competing cases bite
+            assert hidden == {date(2013, 9, 30)}
+            q4 = [s[:4] for s in summaries if s[:2] == (date(2013, 12, 31), "quarterly")]
+            agree = any(r["filing_ref"] == "FY-old" and r["value"] == 60000 for r in case)
+            assert q4 == ([(date(2013, 12, 31), "quarterly", date(2014, 2, 1), "9M-new")]
+                          if agree else [])
         for _ in range(20):
             rows = list(case)
             rng.shuffle(rows)
