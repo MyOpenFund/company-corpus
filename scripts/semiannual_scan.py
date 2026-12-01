@@ -12,8 +12,10 @@ Per issuer it writes:
 - ``by_frequency``: the summaries (``build_summaries`` + ``attach_ttm``) per frequency label;
 - ``semiannual_in_quarterly_years``: semiannual summaries in a fiscal year holding a filed quarter
   (expected rare: R1's gap cases, e.g. a year missing its Q1);
-- ``overlap_years``: fiscal years with a semiannual summary, a quarterly summary and a 9-month
-  year-to-date row but no filed quarter (spec R2: an old semiannual year with a 9M);
+- ``overlap_years``: fiscal years with no filed quarter that hold a semiannual summary, a 9-month
+  year-to-date row and **a quarterly summary** (spec R2: an old semiannual year with a 9M whose
+  H2 overlaps Q3 + Q4). The quarterly summary is required: a semiannual reporter that never files
+  a quarter has derived Q3/Q4 rows but no quarterly summaries, so its years are not counted;
 - ``ttm_marked``: summaries with a TTM mark (``ttm_from_derived``, read with ``getattr`` so the
   script also runs on code before chantier 13);
 - ``semiannual_then_quarterly`` / ``old_semiannual_years``: fiscal years with a filed 6M and no
