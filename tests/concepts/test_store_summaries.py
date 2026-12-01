@@ -288,7 +288,19 @@ def test_quarterly_ttm_at_q2_now_computable(path):
     assert q2.ttm["fcf_margin_ttm"]["value"] is not None
 
 
-_TAGS = {"revenue": "us-gaap:Revenues", "net_income": "us-gaap:NetIncomeLoss"}
+def test_f1_ttm_marked_when_window_holds_derived_quarters():
+    """Spec 13 R3 end to end on the F1 path (build_summaries + attach_ttm on companyfacts):
+    oracle's TTM FCF margin at fiscal Q2 sums a derived Q2 capex (6M - Q1), so it is marked; its
+    net margin rests on filed quarters only, and the annual TTM is never marked."""
+    summaries = by_period(_f1("oracle"))
+    q2 = summaries[(date(2022, 11, 30), "quarterly")]
+    assert q2.values["capex"]["derived"] == "6M - Q1"
+    assert q2.ttm_from_derived == {"fcf_margin_ttm"}
+    assert "net_margin_ttm" in q2.ttm
+    assert summaries[(date(2023, 5, 31), "annual")].ttm_from_derived == frozenset()
+
+
+_TAGS ={"revenue": "us-gaap:Revenues", "net_income": "us-gaap:NetIncomeLoss"}
 
 
 def _standalone_rows() -> list[dict]:
