@@ -297,6 +297,60 @@ def test_hidden_semiannual_switcher_keeps_its_semiannual_years():
     assert hidden_semiannual(with_derived_quarters(rows)) == {date(2024, 6, 30)}
 
 
+
+def test_hidden_keeps_existing_cases():
+    """Spec 13 R1 keeps every case of chantier 12 (the two tests above, unchanged)."""
+    test_hidden_semiannual_only_where_a_quarter_ends()
+    test_hidden_semiannual_switcher_keeps_its_semiannual_years()
+
+
+def test_fy_end_h2_of_a_quarterly_filer_is_hidden():
+    """Spec 13 R1: the H2 at the fiscal year-end is redundant (derived Q4, year with filed Q1)."""
+    rows = ytd_year() + [row("capex", "semiannual", "2024-07-01", "2024-12-31", 27337,
+                             "2025-02-05", "FY")]
+    assert hidden_semiannual(with_derived_quarters(rows)) == {date(2024, 6, 30),
+                                                              date(2024, 12, 31)}
+
+
+def test_semiannual_reporter_with_a_9m_keeps_h1_h2():
+    """Spec 13 R1 (Ruling B1-1): derived Q3/Q4 in a year with no filed quarter never hide."""
+    rows = [row("capex", "semiannual", "2024-01-01", "2024-06-30", 25198, "2024-07-24", "H1"),
+            row("capex", "semiannual", "2024-07-01", "2024-12-31", 27337, "2025-02-05", "FY"),
+            row("capex", "ytd9", "2024-01-01", "2024-09-30", 38259, "2024-10-30", "9M"),
+            row("capex", "annual", "2024-01-01", "2024-12-31", 52535, "2025-02-05", "FY")]
+    out = with_derived_quarters(rows)
+    assert {r["derived"] for r in derived(out)} == {FORMULA_Q3, FORMULA_Q4}
+    assert hidden_semiannual(out) == set()
+
+
+def test_missing_q1_keeps_the_6m():
+    """Spec 13 R1: no Q1, no derived Q2: the 6M fills a gap and stays."""
+    rows = ytd_year()[1:] + [row("capex", "quarterly", "2024-07-01", "2024-09-30", 13061,
+                                 "2024-10-30", "Q3")]
+    assert date(2024, 6, 30) not in hidden_semiannual(with_derived_quarters(rows))
+
+
+def test_lost_formula_does_not_hide():
+    """Spec 13 R1: a derived quarter whose formula and later input are unknown never hides."""
+    rows = [row("capex", "semiannual", "2024-07-01", "2024-12-31", 27337, "2025-02-05", "FY"),
+            row("capex", "quarterly", "2024-10-01", "2024-12-31", 14276, "2025-02-05", "FY",
+                original_tag="derived:us-gaap:CapexTag")]
+    assert hidden_semiannual(rows) == set()
+
+
+def test_hidden_any_basis_hides():
+    """Spec 13 R1: a filed quarter of any concept, basis or source hides the 6M."""
+    rows = ytd_year()[1:2] + [row("revenue", "quarterly", "2024-04-01", "2024-06-30", 5,
+                                  "2024-07-24", "Q2", basis="parent")]
+    assert hidden_semiannual(rows) == {date(2024, 6, 30)}
+
+
+def test_hidden_exact_date_only():
+    """Spec 13 R1: a quarter hides only the 6M ending on its exact ``valid_date``."""
+    rows = [row("capex", "quarterly", "2024-03-30", "2024-06-29", 5, "2024-07-24", "Q2"),
+            row("capex", "semiannual", "2024-01-01", "2024-06-30", 10, "2024-07-24", "H1")]
+    assert hidden_semiannual(rows) == set()
+
 def _summary(values):
     return PeriodSummary(period_end=date(2024, 6, 30), frequency="quarterly",
                          publication_date=date(2024, 7, 24), sec_form="10-Q", accession="Q2",

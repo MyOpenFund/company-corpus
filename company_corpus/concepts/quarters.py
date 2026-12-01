@@ -22,7 +22,8 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 
 from company_corpus.concepts.dictionary import Dictionary, load_dictionary
-from company_corpus.concepts.summaries import F1_DURATION_BANDS
+from company_corpus.concepts.summaries import (F1_DURATION_BANDS, _derived_inputs,
+                                               derived_formula)
 from company_corpus.financials import PeriodSummary, compute_derived
 
 __all__ = ["FORMULA_Q2", "FORMULA_Q3", "FORMULA_Q4", "PAIRS", "QUARTER_BAND",
@@ -169,19 +170,44 @@ def _second_half(r: dict, spans: dict[tuple[str, str], set[tuple[date, date]]]) 
 
 
 def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
-    """The ``valid_date`` values of ``semiannual`` rows at which a ``quarterly`` row ends: those
-    6-month rows are derivation inputs and leave the default output (spec rule 6).
+    """The ``valid_date`` values of ``semiannual`` rows that are redundant with a quarter and
+    leave the default output (spec 13 R0/R1: hide only what is redundant, what fills a gap stays
+    visible; a hidden 6-month row stays available as filed).
 
-    Expects ONE issuer's rows (the result carries dates only); rows of another
-    ``(entity_scheme, entity_value)`` never hide. Any quarterly row matches: filed or derived,
-    any concept, basis or source. Decided per period, so a semiannual reporter, or an older
-    semiannual year of an issuer that later filed quarters, keeps its 6-month rows (rule 10).
-    A genuine H2 6-month row ending at a fiscal year-end that has a (derived) Q4 is hidden too:
-    the issuer files quarters that year (rule 6).
+    Expects ONE issuer's rows including their derived quarters (the output of
+    :func:`with_derived_quarters`); the result carries dates only, and rows of another
+    ``(entity_scheme, entity_value)`` never hide. A 6-month end is hidden when a ``quarterly`` row
+    of the entity (any concept, basis or source) ends on that exact date and is:
+
+    - filed (``derived_formula`` None), or
+    - derived in a fiscal year with at least one filed quarter: the span
+      ``[period_start, valid_date]`` of its later input (the 6M, 9M or FY row it was computed
+      from) holds a filed ``quarterly`` row of the entity.
+
+    So a quarterly filer's H1 is hidden, and so is its H2 ending at the fiscal year-end (derived
+    Q4); a semiannual reporter that also files a 9M keeps its H1/H2 (its derived Q3/Q4 sit in
+    years without a filed quarter); a year missing its Q1 keeps its 6M (no derived Q2). A derived
+    row whose formula or later input is unknown (``DERIVED_UNKNOWN``) never hides.
     """
     rows = list(rows)
+    filed: dict[tuple[str, str], list[tuple[date | None, date]]] = {}
+    for r in rows:
+        if r["frequency"] == "quarterly" and derived_formula(r) is None:
+            filed.setdefault((r["entity_scheme"], r["entity_value"]), []).append(
+                (r.get("period_start"), r["valid_date"]))
+
+    def hides(q: dict) -> bool:
+        ent = (q["entity_scheme"], q["entity_value"])
+        if derived_formula(q) is None:
+            return True
+        later = _derived_inputs(q, rows)[0][3]
+        if later is q or later.get("period_start") is None:
+            return False
+        lo, hi = later["period_start"], later["valid_date"]
+        return any(s is not None and s >= lo and e <= hi for s, e in filed.get(ent, ()))
+
     quarter_ends = {(r["entity_scheme"], r["entity_value"], r["valid_date"])
-                    for r in rows if r["frequency"] == "quarterly"}
+                    for r in rows if r["frequency"] == "quarterly" and hides(r)}
     return {r["valid_date"] for r in rows if r["frequency"] == "semiannual"
             and (r["entity_scheme"], r["entity_value"], r["valid_date"]) in quarter_ends}
 
