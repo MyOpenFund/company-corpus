@@ -499,16 +499,35 @@ sorting, paging and size caps. Deterministic for a given input order; the input 
   publication, not the row's.
 - **F1 HTML** of summaries with a marked TTM changes, so their hashes change. Corpus `derived_ttm`
   rows gain a `derived` key (read it with `.get`; older rows lack it).
+- **Competing derivations (D4) change three issuers.** Deckers, Kyndryl and Viatris lose their
+  ambiguous derived quarters listed above, and the metrics resting on them. Viatris Q4 2020 is
+  re-dated (2021-03-01 to 2021-11-08). Before D4 these values depended on the input row order.
 - The real corpus is regenerated only on Marc's go.
 - **MCP adoption** happens in the MCP's own chantier: `companies_fundamentals` replaces its
   assembly with `fundamentals_rows`. One difference to know: on duplicate `(period_end, frequency)`
   summaries the view keeps the first, the MCP's assembly kept the last.
 
-**Known issue (pre-existing, chantier 12).** `with_derived_quarters` is not deterministic when
-several derivations compete for one quarter: the input row order decides which one is kept. Seen
-on a fiscal-year change (Deckers, Kyndryl: `9M - 6M` against `FY - 9M`) and on a merger year
-(Viatris 2020, two 6M/9M spans: its Q4 2020 revenue is 11.95 bn or 3.62 bn depending on the run).
-0.4.0 does not change it; the fix is pending Marc's decision.
+**Competing derivations give no quarter (spec 13 D4, 0.4.0).** Until 0.4.0, when several
+derivations competed for one quarter, `with_derived_quarters` kept whichever the input row order
+met first, so a value could change from one run to the next. It now collects every candidate of a
+quarter (all formulas, all input pairs) before emitting. Candidates that disagree give no derived
+quarter, counted once per quarter in `quarters:ambiguous`. Candidates that agree give one row: the
+first by formula order (`6M - Q1`, `9M - 6M`, `FY - 9M`), then the earlier input's end and start,
+then the later input's filing and document. The derived quarters, hidden 6-month ends and summaries
+no longer depend on row order. On the local corpus, the quarters now ambiguous are:
+
+- Deckers (0000910521), fiscal-year change: Q 2013-12-31 `dep_amort`, `9M - 6M` 14,030,000 against
+  `FY - 9M` 13,961,000. Its `ebitda` and `net_debt_to_ebitda_ttm` (2013-12-31 to 2014-09-30) lose
+  that input.
+- Kyndryl (0001867072), fiscal-year change: Q 2021-12-31 `cff`, 1,040,000,000 against
+  1,039,000,000, and `asset_sale_proceeds`, 5,000,000 against 6,000,000.
+- Viatris (0001792044), 2020 merger year with two sets of 6M/9M spans (Mylan predecessor to
+  06-28/09-27, Viatris to 06-30/09-30): 22 quarters. `cfo`, `cfi` and `cff` at 2020-06-28,
+  06-30, 09-27, 09-30 and 12-31; `debt_proceeds` at 09-27, 09-30 and 12-31; `revenue`,
+  `pretax_income`, `income_tax` and `interest_expense` at 12-31. For example, Q4 2020 `revenue` is
+  11,946,000,000 against 3,623,500,000. The Viatris Q4 2020 summary keeps its other values and is
+  re-dated from 2021-03-01 to 2021-11-08: its remaining derived values rest on the predecessor
+  9M to 2020-09-27, first filed on that date.
 
 ## Trailing-twelve-month (TTM) ratios — Bloomberg-aligned
 

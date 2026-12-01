@@ -13,7 +13,8 @@ whichever selected input vintage is known last. Selection rows carry their lates
 that is usually a re-filing (next year's comparative) rather than the first publication;
 summaries date a derived value by the later of its inputs' FIRST filings instead
 (``concepts.summaries``). A derived span outside F1's quarterly band is no quarter and is not
-produced (``quarters:not_a_quarter``). The store is never touched.
+produced (``quarters:not_a_quarter``). Competing derivations of one quarter that disagree give
+none (``quarters:ambiguous``, spec 13 D4). The store is never touched.
 """
 from __future__ import annotations
 
@@ -73,6 +74,17 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
     is idempotent. That check comes before the band: an out-of-band pair whose quarter is
     already there counts nothing in ``quarters:not_a_quarter``.
 
+    Competing derivations (spec 13 D4): every candidate of a quarter key (all ``PAIRS``, all input
+    pairs, e.g. ``9M - 6M`` and ``FY - 9M`` across a fiscal-year change, or two entities' spans
+    in a merger year) is collected first, then emitted. Candidates holding two or more distinct
+    values give no row (``quarters:ambiguous``, one per key). Candidates that agree give one row:
+    the smallest by (formula order in ``PAIRS``, earlier input ``valid_date``, earlier input
+    ``period_start``, later input ``filing_ref``, later input ``source_doc_id``), then, as a
+    total-order fallback outside the spec, the earlier input's ``filing_ref``, the derived
+    ``known_at``, the later input's ``original_tag`` and ``unit``. So the derived rows do not
+    depend on the input row order. A candidate that fails the H2 or band check counts there
+    even when another candidate of its key is kept.
+
     Only year-to-date chains pair, whose earlier input starts at the fiscal-year start. An H2
     6-month row (starting strictly inside a ``ytd9`` span or a fiscal year of the entity, any
     concept) and the Q3 sharing its start are no 6M and Q1: skipped
@@ -110,9 +122,10 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
         groups.setdefault(key, {}).setdefault(r["frequency"], []).append(r)
     lo, hi = QUARTER_BAND
     within = _within_year_spans(rows)
-    out: list[dict] = []
+    # phase 1: every candidate derivation per quarter key, whatever the row order
+    candidates: dict[tuple, list[tuple[tuple, dict]]] = {}
     for by_freq in groups.values():
-        for earlier_f, later_f, formula in PAIRS:
+        for rank, (earlier_f, later_f, formula) in enumerate(PAIRS):
             for later in by_freq.get(later_f, ()):
                 for earlier in by_freq.get(earlier_f, ()):
                     if _quarter_key(later) in have:
@@ -133,8 +146,20 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
                              conflict=bool(earlier.get("conflict")) or bool(later.get("conflict")),
                              on_statement=bool(earlier.get("on_statement"))
                              and bool(later.get("on_statement")))
-                    have.add(_quarter_key(q))
-                    out.append(q)
+                    order = (rank, earlier["valid_date"], earlier["period_start"],
+                             str(later.get("filing_ref") or ""),
+                             str(later.get("source_doc_id") or ""),
+                             # total-order fallback (not in spec D4): equal rows either way
+                             str(earlier.get("filing_ref") or ""), _utc(q["known_at"]),
+                             str(later.get("original_tag") or ""), str(later["unit"]))
+                    candidates.setdefault(_quarter_key(q), []).append((order, q))
+    # phase 2: one row per key whose candidates agree; none where they disagree
+    out: list[dict] = []
+    for found in candidates.values():
+        if len({q["value"] for _, q in found}) > 1:
+            counters["quarters:ambiguous"] += 1
+            continue
+        out.append(min(found, key=lambda c: c[0])[1])
     out.sort(key=lambda r: (r["concept"], r["valid_date"], r["entity_scheme"], r["entity_value"],
                             r["basis"], r["source_code"], r["unit"]))
     return rows + out

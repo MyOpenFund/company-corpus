@@ -743,3 +743,73 @@ def test_render_summary_html_marks_ttm():
     html = render_summary_html(_ttm_marked_summary())
     assert "12.5% (from derived values)" in html
     assert "15.0% (from derived values)" not in html and "15.0%" in html
+
+
+def _fiscal_year_change(fy_value=60000):
+    """A fiscal-year change (Deckers, Kyndryl): the 2013-12-31 quarter comes both from the new
+    year's ``9M - 6M`` (start 2013-04-01) and from the old year's ``FY - 9M`` (start 2013-01-01).
+    With ``fy_value`` 60000 both give 14000."""
+    return [row("capex", "semiannual", "2013-04-01", "2013-09-30", 30000, "2013-11-01", "6M-new"),
+            row("capex", "ytd9", "2013-04-01", "2013-12-31", 44000, "2014-02-01", "9M-new"),
+            row("capex", "ytd9", "2013-01-01", "2013-09-30", 46000, "2013-11-01", "9M-old"),
+            row("capex", "annual", "2013-01-01", "2013-12-31", fy_value, "2014-03-01", "FY-old")]
+
+
+def test_competing_derivations_with_different_values_give_none():
+    """Spec 13 D4: two derivations of one quarter that disagree give no quarter (no row-order
+    pick), counted once in ``quarters:ambiguous``."""
+    counters = Counter()
+    rows = _fiscal_year_change(fy_value=59931)  # 9M - 6M = 14000, FY - 9M = 13931
+    out = with_derived_quarters(rows, counters=counters)
+    assert "2013-12-31" not in by_end(out)
+    assert counters["quarters:ambiguous"] == 1
+    assert with_derived_quarters(rows[::-1]) == rows[::-1]
+
+
+def test_competing_derivations_with_equal_values_give_one():
+    """Spec 13 D4: candidates that agree give one row, the first by formula order in PAIRS
+    (``9M - 6M`` before ``FY - 9M``), whatever the row order."""
+    for rows in (_fiscal_year_change(), _fiscal_year_change()[::-1]):
+        counters = Counter()
+        (q4,) = derived(with_derived_quarters(rows, counters=counters))
+        assert (q4["valid_date"], q4["value"], q4["derived"]) == (
+            date(2013, 12, 31), Decimal(14000), FORMULA_Q3)
+        assert q4["period_start"] == date(2013, 10, 1)
+        assert q4["filing_ref"] == "9M-new"
+        assert counters["quarters:ambiguous"] == 0
+
+
+def _sorted_by_quarter_key(rows):
+    from company_corpus.concepts.quarters import _quarter_key
+
+    return sorted(rows, key=lambda r: (_quarter_key(r), r["frequency"], r["unit"],
+                                       r.get("period_start") or date.min, str(r["value"]),
+                                       str(r.get("filing_ref"))))
+
+
+def _summary_snapshot(rows):
+    from company_corpus.concepts.store_summaries import summaries_from_rows
+
+    return sorted((s.period_end, s.frequency, s.publication_date, s.accession, s.values)
+                  for s in summaries_from_rows(rows, company="X"))
+
+
+def test_output_independent_of_row_order():
+    """Spec 13 D4: the derived quarters, the hidden 6-month ends and the summaries do not depend
+    on the input row order."""
+    import random
+
+    rng = random.Random(0)
+    cases = [ytd_year() + ytd_year("revenue"), _fiscal_year_change(),
+             _fiscal_year_change(fy_value=59931)]
+    for case in cases:
+        want = _sorted_by_quarter_key(with_derived_quarters(case))
+        hidden = hidden_semiannual(with_derived_quarters(case))
+        summaries = _summary_snapshot(case)
+        for _ in range(20):
+            rows = list(case)
+            rng.shuffle(rows)
+            got = with_derived_quarters(rows)
+            assert _sorted_by_quarter_key(got) == want
+            assert hidden_semiannual(got) == hidden
+            assert _summary_snapshot(rows) == summaries

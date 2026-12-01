@@ -27,8 +27,10 @@ Per issuer it writes:
 ``--compare A [A2 ...] B`` prints the summaries B adds per frequency and per issuer, and every
 summary B removes or re-dates, or whose value changed. It exits 1 when there is any of those, or
 when B adds a summary that is not semiannual, or when an issuer fails in B only. With several runs
-of the base code (A, A2, ...), the fields on which those runs disagree (the selection is not
-deterministic for a few issuers) are listed as unstable and never fail.
+of the base code (A, A2, ...), the fields on which those runs disagree are listed as unstable and
+never fail. Before spec 13 D4, ``with_derived_quarters`` kept whichever of several competing
+derivations the row order met first, so a few issuers (Deckers, Kyndryl, Viatris) varied from run
+to run; D4 fixed that, so runs of code that includes it should show no unstable field.
 """
 from __future__ import annotations
 
