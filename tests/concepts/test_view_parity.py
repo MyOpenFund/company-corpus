@@ -168,8 +168,8 @@ def compare(name: str) -> Counter:
     return counts
 
 
-def test_fixtures_are_the_23_concept_fixtures():
-    assert len(FIXTURE_NAMES) == 23
+def test_fixtures_are_the_24_concept_fixtures():
+    assert len(FIXTURE_NAMES) == 24  # 23 + general_motors (chantier 13 task 5)
 
 
 @pytest.mark.parametrize("name", FIXTURE_NAMES)
