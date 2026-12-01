@@ -26,6 +26,9 @@ Per issuer it writes:
 - ``summaries``: every summary's period end, frequency, publication date, accession, values,
   derived metrics and TTM, which ``--compare`` diffs.
 
+The scan exits 1 when an issuer fails (its entry holds ``error``) or when a ``--ciks`` entry has
+no companyfacts (listed in ``missing``), so a shrunken scan never passes for a full one.
+
 ``--compare A [A2 ...] B`` prints the summaries B adds per frequency and per issuer, and every
 summary B removes or re-dates, or whose value changed. It exits 1 when there is any of those, or
 when B adds a summary that is not semiannual, or when an issuer fails in B only. With several runs
@@ -169,13 +172,16 @@ def scan(data_dir: Path, ciks: list[str] | None, jobs: int) -> dict:
         [c.zfill(10) for c in ciks]
     items = [(c, str(raw / c / "F1" / "companyfacts.json")) for c in wanted
              if (raw / c / "F1" / "companyfacts.json").is_file()]
+    found = {c for c, _ in items}
+    missing = [c for c in wanted if c not in found] if ciks else []
     if jobs > 1:
         with ProcessPoolExecutor(max_workers=jobs) as pool:
             issuers = dict(pool.map(_safe_scan, items, chunksize=4))
     else:
         issuers = dict(map(_safe_scan, items))
     return {"code": str(Path(company_corpus.__file__).resolve().parent),
-            "version": getattr(company_corpus, "__version__", None), "issuers": issuers}
+            "version": getattr(company_corpus, "__version__", None), "issuers": issuers,
+            "missing": missing}
 
 
 def _key(e: dict) -> tuple[str, str]:
@@ -310,7 +316,12 @@ def main(argv=None) -> int:
     errors = sum(1 for i in result["issuers"].values() if "error" in i)
     print(f"{len(result['issuers'])} issuers scanned ({errors} errors) with {result['code']}"
           f" -> {args.out}")
-    return 0
+    for cik, issuer in sorted(result["issuers"].items()):
+        if "error" in issuer:
+            print(f"  error {cik}: {issuer['error']}")
+    if result["missing"]:
+        print(f"  no companyfacts for: {' '.join(result['missing'])}")
+    return 1 if errors or result["missing"] else 0
 
 
 if __name__ == "__main__":
