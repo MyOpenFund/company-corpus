@@ -131,24 +131,34 @@ def _value(row: dict, d: Dictionary, namespaces: Sequence[str]) -> dict:
 def group_periods(rows: Iterable[dict]) -> tuple[dict[tuple[date, str], dict[str, dict]],
                                                  dict[date, dict[str, dict]], set[str]]:
     """Selection rows grouped by period: duration rows by ``(valid_date, frequency)`` (ytd9
-    excluded), instant rows by date, and the duration frequencies that get a summary (annual,
-    plus quarterly, or semiannual when the issuer has no quarters). Only filed rows decide
-    which: a derived quarter alone (a semi-annual reporter with one 9-month YTD) never replaces
-    the semiannual summaries. Shared by
-    :func:`build_summaries` and the store readers'
+    excluded), instant rows by date, and the duration frequencies that get a summary.
+
+    ``rows`` are one issuer's rows with their derived quarters (:func:`with_quarters`). Annual
+    and semiannual periods always get one, semiannual decided per period (spec 13 R2): a 6-month
+    end hidden by :func:`~company_corpus.concepts.quarters.hidden_semiannual` (redundant with a
+    quarter) is left out of ``duration``, every other one is kept, whatever the issuer does in
+    other years, so the older semiannual years of a later quarterly filer get summaries.
+    Quarterly periods get one when the issuer has at least one FILED quarter: a derived quarter
+    alone (a semi-annual reporter with a 9-month YTD) gives no quarterly summary (spec 12 rules
+    6, 10). Shared by :func:`build_summaries` and the store readers'
     :func:`~company_corpus.concepts.store_summaries.summaries_from_rows`."""
+    from .quarters import hidden_semiannual  # quarters imports this module's bands
+
+    rows = list(rows)
+    hidden = hidden_semiannual(rows)
     duration: dict[tuple[date, str], dict[str, dict]] = {}
     instant: dict[date, dict[str, dict]] = {}
     for r in rows:
         if r["frequency"] == "instant":
             instant.setdefault(r["valid_date"], {})[r["concept"]] = r
+        elif r["frequency"] == "semiannual" and r["valid_date"] in hidden:
+            continue
         elif r["frequency"] != "ytd9":
             duration.setdefault((r["valid_date"], r["frequency"]), {})[r["concept"]] = r
     # Filed rows only: a derived quarter never makes an issuer "file quarters" (rules 6, 10).
-    seen = {freq for (_, freq), per_concept in duration.items()
-            if any(derived_formula(r) is None for r in per_concept.values())}
-    allowed = {"annual"} | ({"quarterly"} if "quarterly" in seen else
-                            {"semiannual"} if "semiannual" in seen else set())
+    files_quarters = any(r["frequency"] == "quarterly" and derived_formula(r) is None
+                         for r in rows)
+    allowed = {"annual", "semiannual"} | ({"quarterly"} if files_quarters else set())
     return duration, instant, allowed
 
 
@@ -249,6 +259,12 @@ def ttm_rows(rows: Iterable[dict]) -> list[dict]:
             if r.get("derived") not in (FORMULA_Q4, DERIVED_UNKNOWN)]
 
 
+def filed_ttm_rows(rows: Iterable[dict]) -> list[dict]:
+    """:func:`ttm_rows` without the derived quarters: the flows whose TTM decides which TTM
+    metrics rest on derived Q2/Q3 (spec 13 R3)."""
+    return [r for r in ttm_rows(rows) if derived_formula(r) is None]
+
+
 def _flow_series(rows: Iterable[dict]) -> FlowSeries:
     """The TTM flow concepts of selection rows, by band (quarterly, annual, ytd9) and period end."""
     buckets: dict[str, dict[str, dict[date, float]]] = {"quarterly": {}, "annual": {}, "ytd9": {}}
@@ -262,8 +278,9 @@ def build_summaries(facts: dict, *, company: str, company_current: str, name_for
                     since_year: int | None = None, until_year: int | None = None,
                     sic: str | None = None, statements: Sequence[dict] = (),
                     dictionary: Dictionary | None = None) -> list[PeriodSummary]:
-    """One summary per reporting period as the company reports it: annual, plus quarterly, or
-    semi-annual when the issuer has no quarters. The publication date is the earliest filing of
+    """One summary per reporting period as the company reports it: annual, quarterly when the
+    issuer files quarters, and semi-annual for every half-year no quarter makes redundant (see
+    :func:`group_periods`). The publication date is the earliest filing of
     the period's flows (its duration facts) made once the period had ended: a filing can already
     hold a fact about a later period, such as a declared dividend. Its balances (instants) date it
     only when no flow was filed once it had ended: an interim report repeating the last year-end
@@ -341,9 +358,11 @@ def _currency(facts: dict, d: Dictionary) -> str:
 def attach_ttm(facts: dict, summaries: list[PeriodSummary], *, statements: Sequence[dict] = (),
                dictionary: Dictionary | None = None, q4_rule: Q4Rule = "ytd9") -> None:
     """TTM metrics on F1 ``summaries``, from the selection plus its derived Q2/Q3 (spec rule 7:
-    a quarterly TTM at Q2/Q3 of a year-to-date filer becomes computable)."""
+    a quarterly TTM at Q2/Q3 of a year-to-date filer becomes computable). A TTM metric resting on
+    them is marked in ``ttm_from_derived`` (spec 13 R3)."""
     rows = with_quarters(select_for_f1(facts, statements, dictionary).rows, dictionary)
-    _attach_ttm(_flow_series(ttm_rows(rows)), summaries, ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule)
+    _attach_ttm(_flow_series(ttm_rows(rows)), summaries, ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule,
+                filed_series=_flow_series(filed_ttm_rows(rows)))
 
 
 def f1_coverage(facts: dict, statements: Sequence[dict] = (),

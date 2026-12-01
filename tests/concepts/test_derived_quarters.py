@@ -297,6 +297,82 @@ def test_hidden_semiannual_switcher_keeps_its_semiannual_years():
     assert hidden_semiannual(with_derived_quarters(rows)) == {date(2024, 6, 30)}
 
 
+
+def test_hidden_keeps_existing_cases():
+    """Spec 13 R1 keeps every case of chantier 12 (the two tests above, unchanged)."""
+    test_hidden_semiannual_only_where_a_quarter_ends()
+    test_hidden_semiannual_switcher_keeps_its_semiannual_years()
+
+
+def test_fy_end_h2_of_a_quarterly_filer_is_hidden():
+    """Spec 13 R1: the H2 at the fiscal year-end is redundant (derived Q4, year with filed Q1)."""
+    rows = ytd_year() + [row("capex", "semiannual", "2024-07-01", "2024-12-31", 27337,
+                             "2025-02-05", "FY")]
+    assert hidden_semiannual(with_derived_quarters(rows)) == {date(2024, 6, 30),
+                                                              date(2024, 12, 31)}
+
+
+def test_semiannual_reporter_with_a_9m_keeps_h1_h2():
+    """Spec 13 R1 (Ruling B1-1): derived Q3/Q4 in a year with no filed quarter never hide."""
+    rows = [row("capex", "semiannual", "2024-01-01", "2024-06-30", 25198, "2024-07-24", "H1"),
+            row("capex", "semiannual", "2024-07-01", "2024-12-31", 27337, "2025-02-05", "FY"),
+            row("capex", "ytd9", "2024-01-01", "2024-09-30", 38259, "2024-10-30", "9M"),
+            row("capex", "annual", "2024-01-01", "2024-12-31", 52535, "2025-02-05", "FY")]
+    out = with_derived_quarters(rows)
+    assert {r["derived"] for r in derived(out)} == {FORMULA_Q3, FORMULA_Q4}
+    assert hidden_semiannual(out) == set()
+
+
+def test_missing_q1_keeps_the_6m():
+    """Spec 13 R1: no Q1, no derived Q2: the 6M fills a gap and stays."""
+    rows = ytd_year()[1:] + [row("capex", "quarterly", "2024-07-01", "2024-09-30", 13061,
+                                 "2024-10-30", "Q3")]
+    assert date(2024, 6, 30) not in hidden_semiannual(with_derived_quarters(rows))
+
+
+def test_lost_formula_does_not_hide():
+    """Spec 13 R1: a derived quarter whose formula and later input are unknown never hides."""
+    rows = [row("capex", "semiannual", "2024-07-01", "2024-12-31", 27337, "2025-02-05", "FY"),
+            row("capex", "quarterly", "2024-10-01", "2024-12-31", 14276, "2025-02-05", "FY",
+                original_tag="derived:us-gaap:CapexTag")]
+    assert hidden_semiannual(rows) == set()
+
+
+def test_hidden_any_basis_hides():
+    """Spec 13 R1: a filed quarter of any concept, basis or source hides the 6M."""
+    rows = ytd_year()[1:2] + [row("revenue", "quarterly", "2024-04-01", "2024-06-30", 5,
+                                  "2024-07-24", "Q2", basis="parent")]
+    assert hidden_semiannual(rows) == {date(2024, 6, 30)}
+
+
+def test_hidden_exact_date_only():
+    """Spec 13 R1: a quarter hides only the 6M ending on its exact ``valid_date``."""
+    rows = [row("capex", "quarterly", "2024-03-30", "2024-06-29", 5, "2024-07-24", "Q2"),
+            row("capex", "semiannual", "2024-01-01", "2024-06-30", 10, "2024-07-24", "H1")]
+    assert hidden_semiannual(rows) == set()
+
+
+def test_hidden_looks_up_inputs_only_at_semiannual_ends(monkeypatch):
+    """Review fix: the later input is looked up only for derived quarters ending at a 6-month
+    end, at most once per such end (bounded, not O(derived x rows))."""
+    import company_corpus.concepts.quarters as quarters
+
+    rows = []
+    for y in range(2015, 2025):
+        rows += [row("capex", "quarterly", f"{y}-01-01", f"{y}-03-31", 10, f"{y}-04-25", "Q1"),
+                 row("capex", "semiannual", f"{y}-01-01", f"{y}-06-30", 25, f"{y}-07-24", "H1"),
+                 row("capex", "ytd9", f"{y}-01-01", f"{y}-09-30", 38, f"{y}-10-30", "9M"),
+                 row("capex", "annual", f"{y}-01-01", f"{y}-12-31", 52, f"{y + 1}-02-05", "FY")]
+    out = with_derived_quarters(rows)
+    calls = []
+    real = quarters._derived_inputs
+    monkeypatch.setattr(quarters, "_derived_inputs",
+                        lambda r, rs: calls.append(r) or real(r, rs))
+    hidden = hidden_semiannual(out)
+    semi_ends = {r["valid_date"] for r in out if r["frequency"] == "semiannual"}
+    assert hidden == semi_ends
+    assert 0 < len(calls) <= len(semi_ends)
+
 def _summary(values):
     return PeriodSummary(period_end=date(2024, 6, 30), frequency="quarterly",
                          publication_date=date(2024, 7, 24), sec_form="10-Q", accession="Q2",
@@ -387,6 +463,78 @@ def test_group_periods_keeps_semiannual_summaries_of_an_issuer_filing_no_quarter
     assert sorted(end.year for end, f in duration if f == "semiannual") == [2021, 2022, 2023]
 
 
+_FLOWS = ("capex", "revenue", "net_income")
+
+
+def _semiannual_years(years, h2=()):
+    """H1 and FY of each year (H2 too for the years in ``h2``), for capex, revenue, net income."""
+    out = []
+    for c in _FLOWS:
+        for y in years:
+            out += [row(c, "semiannual", f"{y}-01-01", f"{y}-06-30", 10 * y, f"{y}-08-01",
+                        f"H{y}"),
+                    row(c, "annual", f"{y}-01-01", f"{y}-12-31", 30 * y, f"{y + 1}-03-01",
+                        f"F{y}")]
+            if y in h2:
+                out.append(row(c, "semiannual", f"{y}-07-01", f"{y}-12-31", 20 * y,
+                               f"{y + 1}-03-01", f"F{y}"))
+    return out
+
+
+def _summaries(rows):
+    from company_corpus.concepts.store_summaries import summaries_from_rows
+
+    return {(s.period_end.isoformat(), s.frequency): s
+            for s in summaries_from_rows(rows, company="X")}
+
+
+def test_semiannual_then_quarterly_gets_old_h1_h2():
+    """Spec 13 R2: semiannual summaries are decided per period, so the older semiannual years of
+    a later quarterly filer get summaries (and metrics); its quarterly year's H1 stays hidden."""
+    from company_corpus.concepts.summaries import group_periods, with_quarters
+
+    rows = _semiannual_years((2016, 2017, 2018))
+    for c in _FLOWS:
+        rows += ytd_year(c)
+    duration, _, allowed = group_periods(with_quarters(rows))
+    semi = {end for end, f in duration if f == "semiannual"}
+    assert {date(y, 6, 30) for y in (2016, 2017, 2018)} <= semi
+    assert date(2024, 6, 30) not in semi
+    assert "quarterly" in allowed
+    got = _summaries(rows)
+    for y in (2016, 2017, 2018):
+        assert got[(f"{y}-06-30", "semi-annual")].derived  # metrics (net margin...)
+    assert ("2024-06-30", "semi-annual") not in got
+    assert {("2024-03-31", "quarterly"), ("2024-06-30", "quarterly")} <= got.keys()
+
+
+def test_old_semiannual_year_with_a_9m_overlaps():
+    """Spec 13 R2 (Marc 2026-12-01): an older semiannual year with a 9M keeps its quarterly
+    Q3/Q4 summaries (the issuer files quarters later) and gains its H1/H2 ones (overlap)."""
+    rows = _semiannual_years((2016, 2017, 2018), h2=(2017,))
+    for c in _FLOWS:
+        rows.append(row(c, "ytd9", "2017-01-01", "2017-09-30", 20 * 2017, "2017-11-01", "9M17"))
+        rows += ytd_year(c)
+    got = _summaries(rows)
+    assert {("2017-06-30", "semi-annual"), ("2017-12-31", "semi-annual"),
+            ("2017-09-30", "quarterly"), ("2017-12-31", "quarterly")} <= got.keys()
+
+
+def test_transition_year():
+    """Spec 13 R2: H1 filed as semiannual, then a filed Q3: the H1 keeps its summary (no quarter
+    ends there), the Q3 and the derived Q4 get quarterly ones."""
+    rows = []
+    for c in _FLOWS:
+        rows += [row(c, "semiannual", "2019-01-01", "2019-06-30", 100, "2019-08-01", "H1"),
+                 row(c, "quarterly", "2019-07-01", "2019-09-30", 60, "2019-11-01", "Q3"),
+                 row(c, "ytd9", "2019-01-01", "2019-09-30", 160, "2019-11-01", "Q3"),
+                 row(c, "annual", "2019-01-01", "2019-12-31", 230, "2020-03-01", "FY")]
+    got = _summaries(rows)
+    assert {("2019-06-30", "semi-annual"), ("2019-09-30", "quarterly"),
+            ("2019-12-31", "quarterly")} <= got.keys()
+    assert got[("2019-12-31", "quarterly")].values["capex"]["derived"] == FORMULA_Q4
+
+
 def _derived_capex_summary():
     return _summary({"cfo": _v(50000), "capex": _v(14276000000, FORMULA_Q4),
                      "revenue": _v(200000), "net_income": _v(30000)})
@@ -441,3 +589,240 @@ def test_trailing_twelve_month_spans_do_not_block_year_to_date_chains():
     got = by_end(with_derived_quarters(ytd_year() + ttm, counters=counters))
     assert sorted(got) == ["2024-06-30", "2024-09-30", "2024-12-31"]
     assert counters["quarters:not_year_to_date"] == 0
+
+
+_T22_FLOWS = ("revenue", "net_income", "cfo")
+
+
+def _year_2019(*parts):
+    """One fiscal year 2019 of revenue, net income and CFO rows: ``parts`` among q1, h1, q3,
+    ytd9, h2 (the FY is always there)."""
+    spans = {"q1": ("quarterly", "2019-01-01", "2019-03-31", 10, "2019-04-30"),
+             "h1": ("semiannual", "2019-01-01", "2019-06-30", 22, "2019-07-30"),
+             "q3": ("quarterly", "2019-07-01", "2019-09-30", 13, "2019-10-30"),
+             "ytd9": ("ytd9", "2019-01-01", "2019-09-30", 35, "2019-10-30"),
+             "h2": ("semiannual", "2019-07-01", "2019-12-31", 26, "2020-02-15")}
+    out = []
+    for c in _T22_FLOWS:
+        for part in parts:
+            freq, start, end, value, known = spans[part]
+            out.append(row(c, freq, start, end, value, known, part.upper()))
+        out.append(row(c, "annual", "2019-01-01", "2019-12-31", 48, "2020-02-15", "FY"))
+    return out
+
+
+def _semi_ends(rows):
+    return {end for end, f in _summaries(rows) if f == "semi-annual"}
+
+
+def test_lone_h2_of_a_quarterly_filer_without_9m_is_hidden():
+    """Ruling T2-2 (spec 13 R0): no 9M, so no derived Q4 hides the H2; it is still redundant
+    with the FY and the filed quarters, and kept alone it would make an H2-only series."""
+    for parts in (("q1", "h1", "q3", "h2"), ("q1", "h1", "h2")):
+        rows = _year_2019(*parts)
+        assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30),
+                                                                  date(2019, 12, 31)}, parts
+        assert _semi_ends(rows) == set(), parts
+
+
+def test_fy_end_h2_with_9m_hidden_no_semiannual_summary():
+    """Spec 13 R1 at summary level: a quarterly filer's tagged H2 with a 9M gives no summary."""
+    rows = _year_2019("q1", "h1", "ytd9", "h2")
+    assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30),
+                                                              date(2019, 12, 31)}
+    assert _semi_ends(rows) == set()
+    assert ("2019-12-31", "quarterly") in _summaries(rows)
+
+
+def test_semiannual_reporter_h2_kept():
+    """Ruling T2-2 only hides an H2 in a fiscal year with a filed quarter: a semiannual reporter
+    keeps its H1 and H2, with or without a 9M."""
+    for parts in (("h1", "h2"), ("h1", "ytd9", "h2")):
+        rows = _year_2019(*parts)
+        assert hidden_semiannual(with_derived_quarters(rows)) == set(), parts
+        got = _summaries(rows)
+        assert {e for e, f in got if f == "semi-annual"} == {"2019-06-30", "2019-12-31"}, parts
+        assert got[("2019-12-31", "semi-annual")].derived, parts  # metrics exist
+
+
+# Spec 13 R3: a TTM metric resting on derived quarters is marked.
+_TTM_SCALE = {"revenue": 100, "net_income": 10, "cfo": 20, "capex": 5}
+_QUARTERS = (("01-01", "03-31", "05-01"), ("04-01", "06-30", "08-01"),
+             ("07-01", "09-30", "11-01"), ("10-01", "12-31", None))
+
+
+def _ttm_rows_for(years, *, quarters=(1,), ytd=("6M", "9M")):
+    """Filed rows of the four TTM flows: the given standalone quarters, the year-to-date totals
+    named in ``ytd`` and the FY, for each year."""
+    out = []
+    for c, k in _TTM_SCALE.items():
+        for y in years:
+            fy_known = f"{y + 1}-02-05"
+            for q in quarters:
+                start, end, known = _QUARTERS[q - 1]
+                out.append(row(c, "quarterly", f"{y}-{start}", f"{y}-{end}", (10 + q) * k + y,
+                               f"{y}-{known}" if known else fy_known, f"Q{q}{y}"))
+            if "6M" in ytd:
+                out.append(row(c, "semiannual", f"{y}-01-01", f"{y}-06-30", 25 * k + 2 * y,
+                               f"{y}-08-01", f"Q2{y}"))
+            if "9M" in ytd:
+                out.append(row(c, "ytd9", f"{y}-01-01", f"{y}-09-30", 38 * k + 3 * y,
+                               f"{y}-11-01", f"Q3{y}"))
+            out.append(row(c, "annual", f"{y}-01-01", f"{y}-12-31", 52 * k + 4 * y, fy_known,
+                           f"FY{y}"))
+    return out
+
+
+def test_ttm_marked_when_window_holds_derived_q2_q3():
+    got = _summaries(_ttm_rows_for((2023, 2024)))
+    q2 = got[("2024-06-30", "quarterly")]
+    assert {"fcf_margin_ttm", "net_margin_ttm"} <= q2.ttm.keys()
+    assert {"fcf_margin_ttm", "net_margin_ttm"} <= q2.ttm_from_derived
+    assert q2.ttm_from_derived <= q2.ttm.keys()
+    annual = got[("2024-12-31", "annual")]
+    assert "net_margin_ttm" in annual.ttm
+    assert annual.ttm_from_derived == frozenset()
+
+
+def test_ttm_not_marked_for_a_standalone_filer():
+    got = _summaries(_ttm_rows_for((2023, 2024), quarters=(1, 2, 3, 4), ytd=()))
+    assert "net_margin_ttm" in got[("2024-06-30", "quarterly")].ttm
+    assert all(s.ttm_from_derived == frozenset() for s in got.values())
+
+
+def test_ttm_only_derived_q4_not_marked():
+    """Spec 12 rule 7: a derived Q4 never enters TTM (the Q4 rule reads FY - 9M itself)."""
+    got = _summaries(_ttm_rows_for((2023, 2024), quarters=(1, 2, 3), ytd=("9M",)))
+    q4 = got[("2024-12-31", "quarterly")]
+    assert q4.values["revenue"]["derived"] == FORMULA_Q4
+    assert "net_margin_ttm" in q4.ttm
+    assert q4.ttm_from_derived == frozenset()
+
+
+def test_ttm_gap_gives_no_ttm_no_mark():
+    rows = (_ttm_rows_for((2023,), quarters=(1, 2, 3, 4), ytd=())
+            + _ttm_rows_for((2024,), quarters=(1, 4), ytd=("6M",)))
+    got = _summaries(rows)
+    q4 = got[("2024-12-31", "quarterly")]
+    assert "fcf_margin_ttm" not in q4.ttm
+    assert q4.ttm_from_derived == frozenset()
+    # a mark only ever names a TTM value present; the derived Q2's own window is marked
+    assert all(s.ttm_from_derived <= s.ttm.keys() for s in got.values())
+    assert got[("2024-06-30", "quarterly")].ttm_from_derived == {"fcf_margin_ttm",
+                                                                 "net_margin_ttm"}
+
+
+def test_period_summary_default_has_no_ttm_marks():
+    s = _summary({"cfo": _v(1)})
+    assert s.ttm_from_derived == frozenset()
+
+
+def _ttm_marked_summary():
+    s = _summary({"cfo": _v(50000), "capex": _v(1), "revenue": _v(200000),
+                  "net_income": _v(30000)})
+    s.ttm = {"net_margin_ttm": {"value": 15.0, "unit": "%", "label": "Net margin (TTM)",
+                                "sector_relevant": True},
+             "fcf_margin_ttm": {"value": 12.5, "unit": "%", "label": "FCF margin (TTM)",
+                                "sector_relevant": True}}
+    s.ttm_from_derived = frozenset({"fcf_margin_ttm"})
+    return s
+
+
+def test_rows_from_base_marks_ttm():
+    from company_corpus.financials import DERIVED_INPUT, rows_from_base
+
+    rows = {r["concept"]: r for r in rows_from_base({}, _ttm_marked_summary())
+            if r["kind"] == "derived_ttm"}
+    assert rows["fcf_margin_ttm"]["derived"] == DERIVED_INPUT
+    assert rows["net_margin_ttm"]["derived"] is None
+
+
+def test_render_summary_html_marks_ttm():
+    from company_corpus.financials import render_summary_html
+
+    html = render_summary_html(_ttm_marked_summary())
+    assert "12.5% (from derived values)" in html
+    assert "15.0% (from derived values)" not in html and "15.0%" in html
+
+
+def _fiscal_year_change(fy_value=60000, *, filed_q1=False):
+    """A fiscal-year change (Deckers, Kyndryl): the 2013-12-31 quarter comes both from the new
+    year's ``9M - 6M`` (start 2013-04-01) and from the old year's ``FY - 9M`` (start 2013-01-01).
+    With ``fy_value`` 60000 both give 14000. ``filed_q1`` adds the new year's filed Q1 (to
+    2013-06-30, inside the 6M): the issuer then has quarterly summaries, the 2013-12-31 one
+    dated and accessioned by the picked derivation, and its 6M is hidden."""
+    out = [row("capex", "semiannual", "2013-04-01", "2013-09-30", 30000, "2013-11-01", "6M-new"),
+           row("capex", "ytd9", "2013-04-01", "2013-12-31", 44000, "2014-02-01", "9M-new"),
+           row("capex", "ytd9", "2013-01-01", "2013-09-30", 46000, "2013-11-01", "9M-old"),
+           row("capex", "annual", "2013-01-01", "2013-12-31", fy_value, "2014-03-01", "FY-old")]
+    if filed_q1:
+        out.append(row("capex", "quarterly", "2013-04-01", "2013-06-30", 14500, "2013-08-01",
+                       "Q1-new"))
+    return out
+
+
+def test_competing_derivations_with_different_values_give_none():
+    """Spec 13 D4: two derivations of one quarter that disagree give no quarter (no row-order
+    pick), counted once in ``quarters:ambiguous``."""
+    counters = Counter()
+    rows = _fiscal_year_change(fy_value=59931)  # 9M - 6M = 14000, FY - 9M = 13931
+    out = with_derived_quarters(rows, counters=counters)
+    assert "2013-12-31" not in by_end(out)
+    assert counters["quarters:ambiguous"] == 1
+    assert with_derived_quarters(rows[::-1]) == rows[::-1]
+
+
+def test_competing_derivations_with_equal_values_give_one():
+    """Spec 13 D4: candidates that agree give one row, the first by formula order in PAIRS
+    (``9M - 6M`` before ``FY - 9M``), whatever the row order."""
+    for rows in (_fiscal_year_change(), _fiscal_year_change()[::-1]):
+        counters = Counter()
+        (q4,) = derived(with_derived_quarters(rows, counters=counters))
+        assert (q4["valid_date"], q4["value"], q4["derived"]) == (
+            date(2013, 12, 31), Decimal(14000), FORMULA_Q3)
+        assert q4["period_start"] == date(2013, 10, 1)
+        assert q4["filing_ref"] == "9M-new"
+        assert counters["quarters:ambiguous"] == 0
+
+
+def _sorted_by_quarter_key(rows):
+    from company_corpus.concepts.quarters import _quarter_key
+
+    return sorted(rows, key=lambda r: (_quarter_key(r), r["frequency"], r["unit"],
+                                       r.get("period_start") or date.min, str(r["value"]),
+                                       str(r.get("filing_ref"))))
+
+
+def _summary_snapshot(rows):
+    from company_corpus.concepts.store_summaries import summaries_from_rows
+
+    return sorted((s.period_end, s.frequency, s.publication_date, s.accession, s.values)
+                  for s in summaries_from_rows(rows, company="X"))
+
+
+def test_output_independent_of_row_order():
+    """Spec 13 D4: the derived quarters, the hidden 6-month ends and the summaries do not depend
+    on the input row order."""
+    import random
+
+    rng = random.Random(0)
+    cases = [ytd_year() + ytd_year("revenue"), _fiscal_year_change(),
+             _fiscal_year_change(fy_value=59931), _fiscal_year_change(filed_q1=True),
+             _fiscal_year_change(fy_value=59931, filed_q1=True)]
+    for case in cases:
+        want = _sorted_by_quarter_key(with_derived_quarters(case))
+        hidden = hidden_semiannual(with_derived_quarters(case))
+        summaries = _summary_snapshot(case)
+        if any(r["filing_ref"] == "Q1-new" for r in case):  # the competing cases bite
+            assert hidden == {date(2013, 9, 30)}
+            q4 = [s[:4] for s in summaries if s[:2] == (date(2013, 12, 31), "quarterly")]
+            agree = any(r["filing_ref"] == "FY-old" and r["value"] == 60000 for r in case)
+            assert q4 == ([(date(2013, 12, 31), "quarterly", date(2014, 2, 1), "9M-new")]
+                          if agree else [])
+        for _ in range(20):
+            rows = list(case)
+            rng.shuffle(rows)
+            got = with_derived_quarters(rows)
+            assert _sorted_by_quarter_key(got) == want
+            assert hidden_semiannual(got) == hidden
+            assert _summary_snapshot(rows) == summaries

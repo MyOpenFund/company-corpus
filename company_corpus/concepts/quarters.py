@@ -13,7 +13,8 @@ whichever selected input vintage is known last. Selection rows carry their lates
 that is usually a re-filing (next year's comparative) rather than the first publication;
 summaries date a derived value by the later of its inputs' FIRST filings instead
 (``concepts.summaries``). A derived span outside F1's quarterly band is no quarter and is not
-produced (``quarters:not_a_quarter``). The store is never touched.
+produced (``quarters:not_a_quarter``). Competing derivations of one quarter that disagree give
+none (``quarters:ambiguous``, spec 13 D4). The store is never touched.
 """
 from __future__ import annotations
 
@@ -22,7 +23,8 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 
 from company_corpus.concepts.dictionary import Dictionary, load_dictionary
-from company_corpus.concepts.summaries import F1_DURATION_BANDS
+from company_corpus.concepts.summaries import (F1_DURATION_BANDS, _derived_inputs,
+                                               derived_formula)
 from company_corpus.financials import PeriodSummary, compute_derived
 
 __all__ = ["FORMULA_Q2", "FORMULA_Q3", "FORMULA_Q4", "PAIRS", "QUARTER_BAND",
@@ -72,6 +74,17 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
     is idempotent. That check comes before the band: an out-of-band pair whose quarter is
     already there counts nothing in ``quarters:not_a_quarter``.
 
+    Competing derivations (spec 13 D4): every candidate of a quarter key (all ``PAIRS``, all input
+    pairs, e.g. ``9M - 6M`` and ``FY - 9M`` across a fiscal-year change, or two entities' spans
+    in a merger year) is collected first, then emitted. Candidates holding two or more distinct
+    values give no row (``quarters:ambiguous``, one per key). Candidates that agree give one row:
+    the smallest by (formula order in ``PAIRS``, earlier input ``valid_date``, earlier input
+    ``period_start``, later input ``filing_ref``, later input ``source_doc_id``), then, as a
+    total-order fallback outside the spec, the earlier input's ``filing_ref``, the derived
+    ``known_at``, the later input's ``original_tag`` and ``unit``. So the derived rows do not
+    depend on the input row order. A candidate that fails the H2 or band check counts there
+    even when another candidate of its key is kept.
+
     Only year-to-date chains pair, whose earlier input starts at the fiscal-year start. An H2
     6-month row (starting strictly inside a ``ytd9`` span or a fiscal year of the entity, any
     concept) and the Q3 sharing its start are no 6M and Q1: skipped
@@ -109,9 +122,10 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
         groups.setdefault(key, {}).setdefault(r["frequency"], []).append(r)
     lo, hi = QUARTER_BAND
     within = _within_year_spans(rows)
-    out: list[dict] = []
+    # phase 1: every candidate derivation per quarter key, whatever the row order
+    candidates: dict[tuple, list[tuple[tuple, dict]]] = {}
     for by_freq in groups.values():
-        for earlier_f, later_f, formula in PAIRS:
+        for rank, (earlier_f, later_f, formula) in enumerate(PAIRS):
             for later in by_freq.get(later_f, ()):
                 for earlier in by_freq.get(earlier_f, ()):
                     if _quarter_key(later) in have:
@@ -132,8 +146,20 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
                              conflict=bool(earlier.get("conflict")) or bool(later.get("conflict")),
                              on_statement=bool(earlier.get("on_statement"))
                              and bool(later.get("on_statement")))
-                    have.add(_quarter_key(q))
-                    out.append(q)
+                    order = (rank, earlier["valid_date"], earlier["period_start"],
+                             str(later.get("filing_ref") or ""),
+                             str(later.get("source_doc_id") or ""),
+                             # total-order fallback (not in spec D4): equal rows either way
+                             str(earlier.get("filing_ref") or ""), _utc(q["known_at"]),
+                             str(later.get("original_tag") or ""), str(later["unit"]))
+                    candidates.setdefault(_quarter_key(q), []).append((order, q))
+    # phase 2: one row per key whose candidates agree; none where they disagree
+    out: list[dict] = []
+    for found in candidates.values():
+        if len({q["value"] for _, q in found}) > 1:
+            counters["quarters:ambiguous"] += 1
+            continue
+        out.append(min(found, key=lambda c: c[0])[1])
     out.sort(key=lambda r: (r["concept"], r["valid_date"], r["entity_scheme"], r["entity_value"],
                             r["basis"], r["source_code"], r["unit"]))
     return rows + out
@@ -169,21 +195,68 @@ def _second_half(r: dict, spans: dict[tuple[str, str], set[tuple[date, date]]]) 
 
 
 def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
-    """The ``valid_date`` values of ``semiannual`` rows at which a ``quarterly`` row ends: those
-    6-month rows are derivation inputs and leave the default output (spec rule 6).
+    """The ``valid_date`` values of ``semiannual`` rows that are redundant with a quarter and
+    leave the default output (spec 13 R0/R1: hide only what is redundant, what fills a gap stays
+    visible; a hidden 6-month row stays available as filed).
 
-    Expects ONE issuer's rows (the result carries dates only); rows of another
-    ``(entity_scheme, entity_value)`` never hide. Any quarterly row matches: filed or derived,
-    any concept, basis or source. Decided per period, so a semiannual reporter, or an older
-    semiannual year of an issuer that later filed quarters, keeps its 6-month rows (rule 10).
-    A genuine H2 6-month row ending at a fiscal year-end that has a (derived) Q4 is hidden too:
-    the issuer files quarters that year (rule 6).
+    Expects ONE issuer's rows including their derived quarters (the output of
+    :func:`with_derived_quarters`, or of ``concepts.summaries.with_quarters``, which also restores
+    dropped formulas); the result carries dates only, and rows of another
+    ``(entity_scheme, entity_value)`` never hide. A 6-month end is hidden when a ``quarterly`` row
+    of the entity (any concept, basis or source) ends on that exact date and is:
+
+    - filed (``derived_formula`` None), or
+    - derived in a fiscal year with at least one filed quarter: the span
+      ``[period_start, valid_date]`` of its later input (the 6M, 9M or FY row it was computed
+      from) holds a filed ``quarterly`` row of the entity.
+
+    A fiscal year's second half (a 6-month row starting strictly inside a fiscal-year span of the
+    entity, see :func:`_within_year_spans`) is also hidden when that span holds a filed
+    ``quarterly`` row of the entity: with the FY and filed quarters it is redundant, and kept
+    alone it would make an H2-only semiannual series (spec 13 R0, ruling T2-2).
+
+    So a quarterly filer's H1 is hidden, and so is its H2 (derived Q4 at the fiscal year-end, or
+    a year with filed quarters but no 9M); a semiannual reporter that also files a 9M keeps its
+    H1/H2 (its derived Q3/Q4 sit in years without a filed quarter); a year missing its Q1 keeps
+    its 6M (no derived Q2). A derived row whose formula or later input is unknown
+    (``DERIVED_UNKNOWN``) never hides.
     """
     rows = list(rows)
-    quarter_ends = {(r["entity_scheme"], r["entity_value"], r["valid_date"])
-                    for r in rows if r["frequency"] == "quarterly"}
-    return {r["valid_date"] for r in rows if r["frequency"] == "semiannual"
-            and (r["entity_scheme"], r["entity_value"], r["valid_date"]) in quarter_ends}
+    semi_ends = {(r["entity_scheme"], r["entity_value"], r["valid_date"])
+                 for r in rows if r["frequency"] == "semiannual"}
+    filed: dict[tuple[str, str], list[tuple[date | None, date]]] = {}
+    filed_ends: set[tuple[str, str, date]] = set()
+    derived_at: dict[tuple[str, str, date], list[dict]] = {}
+    for r in rows:
+        if r["frequency"] != "quarterly":
+            continue
+        key = (r["entity_scheme"], r["entity_value"], r["valid_date"])
+        if derived_formula(r) is None:
+            filed.setdefault(key[:2], []).append((r.get("period_start"), r["valid_date"]))
+            filed_ends.add(key)
+        elif key in semi_ends:
+            derived_at.setdefault(key, []).append(r)
+
+    def in_year_with_filed_quarter(q: dict) -> bool:
+        later = _derived_inputs(q, rows)[0][3]
+        if later is q or later.get("period_start") is None:
+            return False
+        lo, hi = later["period_start"], later["valid_date"]
+        return any(s is not None and s >= lo and e <= hi
+                   for s, e in filed.get((q["entity_scheme"], q["entity_value"]), ()))
+
+    # fiscal-year spans holding a filed quarter, built once: their second halves are redundant
+    spans = _within_year_spans(rows) if filed else {}
+    years_with_filed = {ent: {(lo, hi) for lo, hi in ent_spans
+                              if any(s is not None and s >= lo and e <= hi for s, e in filed[ent])}
+                        for ent, ent_spans in spans.items() if ent in filed}
+    second_halves = {(r["entity_scheme"], r["entity_value"], r["valid_date"]) for r in rows
+                     if r["frequency"] == "semiannual" and r.get("period_start") is not None
+                     and _second_half(r, years_with_filed)}
+    # filed quarters first; derived ones only where needed, stopping at the first that hides
+    return {end for ent_s, ent_v, end in semi_ends
+            if (ent_s, ent_v, end) in filed_ends or (ent_s, ent_v, end) in second_halves
+            or any(in_year_with_filed_quarter(q) for q in derived_at.get((ent_s, ent_v, end), ()))}
 
 
 def metrics_from_derived(summary: PeriodSummary) -> frozenset[str]:

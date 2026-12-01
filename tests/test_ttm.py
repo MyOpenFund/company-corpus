@@ -226,3 +226,48 @@ def test_sum_of_quarters_gap_between_quarters_is_none():
 def test_sum_of_quarters_last_quarter_not_adjacent_is_none():
     s = _fy_series([date(2024, 3, 15), date(2024, 6, 15), date(2024, 9, 15)])
     assert _standalone_quarter(s, "revenue", date(2024, 12, 31), q4_rule="sum_of_quarters") is None
+
+
+def _margin_series(q2_income):
+    ends = (date(2024, 3, 31), date(2024, 6, 30), date(2024, 9, 30), date(2024, 12, 31))
+    income = dict(zip(ends, (1.0, q2_income, 3.0, 4.0)))
+    return FlowSeries(quarterly={"revenue": {e: 100.0 for e in ends}, "net_income": income},
+                      annual={}, ytd9={})
+
+
+def _q4_summary():
+    from company_corpus.financials import PeriodSummary
+
+    return PeriodSummary(period_end=date(2024, 12, 31), frequency="quarterly",
+                         publication_date=date(2025, 2, 1), sec_form="10-Q", accession="a",
+                         company="X", company_current="X")
+
+
+def test_attach_ttm_marks_a_value_that_moves_without_derived_quarters():
+    """Spec 13 R3: a TTM metric present both ways but with another value is marked too."""
+    s = _q4_summary()
+    _attach_ttm(_margin_series(2.0), [s], ttm_keys=("revenue", "net_income"),
+                filed_series=_margin_series(5.0))
+    assert s.ttm["net_margin_ttm"]["value"] == pytest.approx(2.5)
+    assert s.ttm_from_derived == {"net_margin_ttm"}
+    same = _q4_summary()
+    _attach_ttm(_margin_series(2.0), [same], ttm_keys=("revenue", "net_income"),
+                filed_series=_margin_series(2.0))
+    assert same.ttm and same.ttm_from_derived == frozenset()
+
+
+def test_attach_ttm_without_filed_series_leaves_marks_empty():
+    s = _q4_summary()
+    _attach_ttm(_margin_series(2.0), [s], ttm_keys=("revenue", "net_income"))
+    assert s.ttm and s.ttm_from_derived == frozenset()
+
+
+def test_attach_ttm_from_flat_leaves_marks_empty():
+    from company_corpus.financials import (CONCEPTS_BY_KEY, attach_ttm_from_flat,
+                                           build_period_summaries)
+
+    summaries = build_period_summaries(AAPL_TTM_FACTS, company="Apple", company_current="Apple")
+    attach_ttm_from_flat(flatten_points(AAPL_TTM_FACTS), summaries,
+                         concepts_by_key=CONCEPTS_BY_KEY)
+    assert any(s.ttm for s in summaries)
+    assert all(s.ttm_from_derived == frozenset() for s in summaries)

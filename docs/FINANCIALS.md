@@ -141,7 +141,9 @@ day's `filingDate`, so a filing accepted late just before a period end can be ea
 on time in F1. The restatement flag works per tag, before the concept rule: a dropped early vintage
 can still set `conflict` on a later value of the same tag. A period whose rows were all early facts
 of `drop` concepts has no row left, hence no summary; and an issuer whose only quarterly rows were
-early has no quarters left, so its summaries switch to semi-annual when it has half-years. The
+early has no filed quarter left, so it gets no quarterly summaries, while each of its half-years
+gets a semi-annual one (decided per period since 0.4.0, see [Derived quarters follow-ups
+(0.4.0)](#derived-quarters-follow-ups-040)). The
 selection needs `known_at` as a TIMESTAMPTZ (`run_selection` refuses a naive timestamp), so the
 DuckDB session `TimeZone` never moves the boundary.
 
@@ -299,11 +301,13 @@ input's, `on_statement` both inputs'. Filed rows carry no `derived` key. In a `P
 every value has `derived` (the formula, or null for a filed value) and its `tag` is the later
 input's filed tag; `metrics_from_derived(summary)` names the point-in-time metrics that rest on a
 derived value (free cash flow, FCF margin, capex intensity...). Those metrics' rows carry
-`derived = "derived input"` in `normalized_rows` (null otherwise). TTM rows carry no marker, even
-when their window holds derived Q2/Q3. The documents never present a derived value as reported:
-`render_summary_html` and the plain-text summary show the formula next to the value
-(`14276000000 USD (derived: FY - 9M)`), mark a metric resting on one `(from derived values)`, and
-then say that derived values are computed from filed year-to-date values.
+`derived = "derived input"` in `normalized_rows` (null otherwise). Since 0.4.0 a TTM metric resting
+on a derived Q2/Q3 is marked too (`PeriodSummary.ttm_from_derived`, see [Derived quarters
+follow-ups (0.4.0)](#derived-quarters-follow-ups-040)). The documents never present a derived value
+as reported: `render_summary_html` and the plain-text summary show the formula next to the value
+(`14276000000 USD (derived: FY - 9M)`), mark a metric resting on one `(from derived values)`, TTM
+metrics included since 0.4.0, and then say that derived values are computed from filed
+year-to-date values.
 
 **Restatements.** A derived value subtracts the latest selected vintage of each input, like any
 selection value, so a restated FY minus a 9M that was never restated is possible: the difference
@@ -332,13 +336,15 @@ on the selection is point in time. An input whose tag is not among the first fil
 summed or `computed:` total, or a selected row without vintages) is dated by its selected vintage
 instead: later than its first publication, never earlier.
 
-**6-month rows.** For a period where a quarter ends, the issuer's 6-month YTD (`semiannual`) rows
-are derivation inputs, like `ytd9`: `hidden_semiannual(rows)` returns those period ends, and a
-store reader such as the MCP leaves those rows out of its default output (`companies_facts`
-still shows them). Decided per period end: an issuer that files no quarters (a semi-annual
-reporter) keeps its 6-month rows. Which summaries an issuer gets (quarterly, or semiannual when it
-has no quarters) is decided by its **filed** rows only, so a derived quarter (say from a single
-9-month YTD) never removes a semi-annual reporter's semiannual summaries.
+**6-month rows.** A 6-month (`semiannual`) row redundant with a quarter is a derivation input,
+like `ytd9`: `hidden_semiannual(rows)` returns those period ends, the summaries and the
+fundamentals view leave them out, and the filed rows stay available as filed (`companies_facts`,
+the store). Since 0.4.0 the rule is the one of [Derived quarters follow-ups
+(0.4.0)](#derived-quarters-follow-ups-040) (R1), decided per period end: a quarterly filer's H1
+and H2 are hidden, a semi-annual reporter keeps its 6-month rows even when it also files a 9M, and a
+year missing its Q1 keeps its 6M. Which summaries an issuer gets is decided per period too (R2);
+quarterly summaries still need at least one **filed** quarter, so a derived quarter (say from a
+single 9-month YTD) never gives a semi-annual reporter quarterly summaries.
 
 **Paths.** `build_summaries` / `attach_ttm` (F1) and the store readers' `summaries_from_rows`
 share one computation (`concepts.summaries.with_quarters`). Validated on the recorded real
@@ -387,6 +393,166 @@ history, such as a new foreign filer): rerun it with `--allow-shrink`. Copies al
 vault or a RAG index are not removed. A fiscal-year-end quarter with a filed quarterly flow but
 no derived Q4 is dated by that flow's filing. The store reader without vintages is unchanged.
 
+## Derived quarters follow-ups (0.4.0)
+
+Since 0.4.0. Four follow-ups of the derived quarters, and the fundamentals view moved into
+company-corpus so that a reader (the MCP) no longer rewrites these rules. The guiding principle
+(R0): **hide only what is redundant; what fills a gap stays visible.** Hiding never deletes: a
+hidden 6-month row stays in the selection and the store, as filed. Overlap between frequencies is
+normal (the fiscal year already covers its quarters); a series incoherent within one frequency
+(a semi-annual series of H2s only) is not.
+
+**R1 — one hiding rule, per period.** `concepts.quarters.hidden_semiannual(rows) -> set[date]`
+(one issuer, rows with their derived quarters) returns the 6-month period ends redundant with a
+quarter. A 6-month end is hidden when a `quarterly` row of the entity (any concept, basis or
+source) ends on that date and that quarter is:
+
+- **filed**, or
+- **derived in a fiscal year that has a filed quarter**: the fiscal year is the span
+  (`period_start` … `valid_date`) of the derived quarter's later input (the 6M, 9M or FY it was
+  computed from), and it has a filed quarter when a filed `quarterly` row of the entity lies inside
+  it.
+
+A fiscal year's **lone second half** (a 6-month row starting strictly inside a fiscal-year span of
+the entity) is also hidden when that fiscal year has a filed quarter: with the FY and the filed
+quarters it is redundant, and kept alone it would make an H2-only semi-annual series. A derived row
+whose formula or later input is unknown (`DERIVED_UNKNOWN`) never hides. Effects:
+
+- a quarterly filer's H1 is hidden (filed Q2, or a derived Q2 whose 6M holds the filed Q1), and so
+  is an H2 it tags at its fiscal year-end (= Q3 + Q4);
+- a semi-annual reporter that also files a 9M keeps its H1/H2: its derived Q3/Q4 sit in fiscal
+  years without a filed quarter;
+- a quarterly filer missing one Q1 keeps that year's 6M (no derived Q2: it fills a gap).
+
+Before 0.4.0 company-corpus hid a 6M wherever any quarterly row ended, and the MCP had its own,
+narrower rule (filed quarters and derived Q2s only). Both are replaced by R1.
+
+**R2 — summaries per period.** `group_periods` (shared by `build_summaries` and
+`summaries_from_rows`) no longer decides the semi-annual summaries issuer-wide:
+
+- **semiannual**: a summary for every 6-month period end R1 does not hide, whatever the issuer
+  does in other years. An issuer that was semi-annual until 2018 and quarterly from 2019 gets H1/H2
+  summaries, with their metrics, for its semi-annual years;
+- **quarterly**: unchanged, every quarterly period when the issuer has at least one **filed**
+  quarter (a semi-annual reporter's derived Q3/Q4 get no quarterly summary);
+- **annual**: unchanged.
+
+An older semi-annual year that also filed a 9M, of an issuer that later files quarters, has both its
+H1/H2 and its derived Q3/Q4 summaries: H2 overlaps Q3 + Q4, each series stays coherent. R2 only
+adds summaries, never removes or re-dates one (D4, below, is the exception).
+
+**R3 — TTM marked when it rests on derived quarters.** A TTM metric is marked when its value moves
+or disappears once the derived Q2/Q3 are removed from the TTM flow series (the definition of
+`metrics_from_derived`, applied to the TTM block). The marks are computed at TTM attach time and
+kept on the summary: `PeriodSummary.ttm_from_derived` (a frozenset of TTM keys, empty by default).
+A derived Q4 never enters TTM, so it never marks one. Readers: `rows_from_base` (`derived_ttm` rows
+carry `derived` = `"derived input"` when marked, else null), the F1 HTML (` (from derived values)`
+after a marked TTM value) and the view below. The EU and register paths compute no marks.
+
+**R4, R5 — the fundamentals view.** `company_corpus.concepts.view.fundamentals_rows(rows,
+summaries, *, dictionary=None) -> list[dict]` turns one issuer's selection rows (as `run_selection`
+returns them, with or without their derived quarters) and that issuer's summaries
+(`summaries_from_rows` or `build_summaries` of 0.4.0, so the TTM marks exist) into the rows a
+fundamentals reader outputs:
+
+- **concept rows** (`kind` = `KIND_CONCEPT`, `"concept"`), in `with_quarters` order: the selection
+  row's fields plus `derived` (the formula, null on a filed row), `period_published` and
+  `period_accession` (R4): the publication date and accession of the summary with the row's own
+  `(valid_date, frequency)`, **filed rows included**. An instant (balance) row takes the summary
+  ending on its date with the earliest publication, the annual one on a tie. A row whose period
+  has no summary gets null for both. `known_at` and `filing_ref` stay those of the selected
+  (latest) vintage;
+- **metric rows** (`kind` = `KIND_METRIC`, `"metric"`), summaries in the given order, each one's
+  point-in-time block then its TTM block: `entity_scheme`, `entity_value`, `period_end`,
+  `frequency` (store label, `semiannual`), `key`, `label`, `value`, `unit`, `ttm`,
+  `sector_relevant`, `derived` (`DERIVED_INPUT`, `"derived input"`, when the metric rests on a
+  derived quarter: `metrics_from_derived` point in time, `ttm_from_derived` for TTM; else null).
+
+Applied inside: the derived quarters (idempotent), R1 hiding on concept and metric rows alike,
+`ytd9` rows never output, every instant row output whatever its date, metrics with a null value
+left out. Left to the caller: identity columns (cik, name), origin, the concept, metric, frequency
+and date filters (including "a duration frequency brings the instants dated at its period ends"),
+sorting, paging and size caps. Deterministic for a given input order; the input is not modified.
+`fundamentals_rows`, `DERIVED_INPUT`, `KIND_CONCEPT` and `KIND_METRIC` are public
+([`PUBLIC_API.md`](PUBLIC_API.md)); the pieces behind them stay internal.
+
+**Migration (0.4.0).**
+
+- **F1 regeneration adds semi-annual records (R2), prunes and re-dates none, except D4 (below).**
+  Scan of the local corpus before D4 (672 issuers): 12 semi-annual summaries added on 8 issuers,
+  0 removed, 0 re-dated, 0 changed on stable fields: Ally 2009-06-30 and 2009-12-31, Baidu
+  2019-06-30 and 2020-06-30, GM 2009-07-09 and 2009-12-31, Brixmor 2011-06-27 and 2011-12-31,
+  American Homes 4 Rent 2011-12-31, Fortinet 2009-06-17, ServiceNow 2010-12-31, Royalty Pharma
+  2020-06-17. The full scan with D4 adds the same 12.
+- **Several additions are stub or successor periods, not half-years**, spans that fall in the
+  161–201-day band: GM 2009-07-09 (predecessor) and 2009-12-31 (successor, from 2009-07-10),
+  Brixmor 2011-06-27 (predecessor, from 2011-01-01) and 2011-12-31 (successor, from 2011-06-28),
+  American Homes 4 Rent 2011-12-31 (inception, from 2011-06-23), Royalty Pharma 2020-06-17,
+  Fortinet 2009-06-17. They are
+  accepted: they are the only filed values for those spans, and the MCP already shows them as
+  semi-annual concept rows.
+- **`period_published` is the period's first XBRL publication.** GM's 2009 periods are dated
+  2012-02-27 (its first XBRL 10-K), not 2010-04-07 (the pre-XBRL 10-K that first reported them):
+  later than the first publication, never earlier.
+- **A filed row's `period_published` can precede that row's own first filing**, when a derived
+  value first published the period. Caterpillar Q4 2024 is dated by its 10-K (2025-02-14, through
+  the derived Q4), while its filed 3-month facts came only in a 2026 8-K recast. It is the period's
+  publication, not the row's.
+- **F1 HTML** of summaries with a marked TTM changes, so their hashes change. Corpus `derived_ttm`
+  rows gain a `derived` key (read it with `.get`; older rows lack it).
+- **Competing derivations (D4) change four issuers.** Full-corpus scan of the D4 code (672
+  issuers, two runs byte-identical, 0 errors) against the scans before D4: Deckers, Kyndryl,
+  Regions Financial and Viatris lose their 26 ambiguous derived quarters, listed below, and the
+  quarterly metrics resting on them. No summary is removed, no hidden 6-month end changes, and no
+  other issuer changes. Regions was stable across runs before D4 (its row order always met the
+  same candidate), so only the full scan found it. Two consequences change a value or a date
+  rather than removing it:
+  - Four Deckers `net_debt_to_ebitda_ttm` values, which varied by run before D4, are now always
+    the second of each pair: 2013-12-31 −0.912014 / −0.912266, 2014-03-31 −0.961843 / −0.962111,
+    2014-06-30 −0.639443 / −0.639625, 2014-09-30 0.153950 / 0.153991. TTM saw the dropped
+    `9M - 6M` quarter as an ordinary quarter. Without it, TTM's own fiscal-year-end rule
+    (`q4_rule="ytd9"`, Q4 = FY − 9M) supplies that quarter, as it did before chantier 12.
+  - The Viatris Q4 2020 quarterly summary is re-dated from 2021-03-01 to 2021-11-08. It loses
+    `revenue`, `pretax_income`, `income_tax`, `interest_expense`, `cfo`, `cfi`, `cff` and
+    `debt_proceeds`. It also loses 9 derived metrics: `capex_intensity`, `ebitda_margin`,
+    `fcf_margin`, `free_cash_flow`, `gross_margin`, `interest_coverage`, `operating_margin`,
+    `rnd_intensity` and `sga_ratio`. It keeps `gross_profit` and `operating_income`. Viatris
+    `fcf_margin_ttm` at 2021-06-30 disappears (it was 15.04).
+- The real corpus is regenerated only on Marc's go.
+- **MCP adoption** happens in the MCP's own chantier: `companies_fundamentals` replaces its
+  assembly with `fundamentals_rows`. One difference to know: on duplicate `(period_end, frequency)`
+  summaries the view keeps the first, the MCP's assembly kept the last.
+
+**Competing derivations give no quarter (spec 13 D4, 0.4.0).** Until 0.4.0, when several
+derivations competed for one quarter, `with_derived_quarters` kept whichever the input row order
+met first, so a value could change from one run to the next. It now collects every candidate of a
+quarter (all formulas, all input pairs) before emitting. Candidates that disagree give no derived
+quarter, counted once per quarter in `quarters:ambiguous`. Candidates that agree give one row: the
+first by formula order (`6M - Q1`, `9M - 6M`, `FY - 9M`), then the earlier input's end and start,
+then the later input's filing and document. The derived quarters, hidden 6-month ends and summaries
+no longer depend on row order. Under `as_of`, a derived quarter can exist at one date and vanish at
+a later one, once the inputs of a competing derivation with a different value are public. On the
+local corpus (full scan, 26 quarters on four issuers), the quarters now ambiguous are:
+
+- Deckers (0000910521), fiscal-year change: Q 2013-12-31 `dep_amort`, `9M - 6M` 14,030,000 against
+  `FY - 9M` 13,961,000. Its quarterly `dep_amort` and `ebitda` at 2013-12-31 disappear. Its
+  `net_debt_to_ebitda_ttm` from 2013-12-31 to 2014-09-30 changes slightly (e.g. 0.153950 to
+  0.153991 at 2014-09-30): TTM's own FY − 9M rule (`q4_rule="ytd9"`) supplies that quarter, as
+  before chantier 12.
+- Kyndryl (0001867072), fiscal-year change: Q 2021-12-31 `cff`, 1,040,000,000 against
+  1,039,000,000, and `asset_sale_proceeds`, 5,000,000 against 6,000,000.
+- Regions Financial (0001281761): Q 2015-12-31 `buybacks`, `9M - 6M` 78,000,000 against
+  `FY - 9M` 79,000,000. Its quarterly `buybacks` at 2015-12-31 (79,000,000 in every run before
+  D4) disappears; no metric moves.
+- Viatris (0001792044), 2020 merger year with two sets of 6M/9M spans (Mylan predecessor to
+  06-28/09-27, Viatris to 06-30/09-30): 22 quarters. `cfo`, `cfi` and `cff` at 2020-06-28,
+  06-30, 09-27, 09-30 and 12-31; `debt_proceeds` at 09-27, 09-30 and 12-31; `revenue`,
+  `pretax_income`, `income_tax` and `interest_expense` at 12-31. For example, Q4 2020 `revenue` is
+  11,946,000,000 against 3,623,500,000. The Viatris Q4 2020 summary keeps its other values and is
+  re-dated from 2021-03-01 to 2021-11-08: its remaining derived values rest on the predecessor
+  9M to 2020-09-27, first filed on that date. Its 9 revenue- and cash-flow-based metrics and the
+  2021-06-30 `fcf_margin_ttm` disappear (see the migration list).
+
 ## Trailing-twelve-month (TTM) ratios — Bloomberg-aligned
 
 `compute_ttm_derived` + `attach_ttm_metrics` add a `ttm` block so quarterly ratios
@@ -420,8 +586,10 @@ fallback tags for the same reason.
 
 **Derived quarters.** TTM reads derived Q2/Q3 as ordinary quarters, so a quarterly TTM at
 Q2/Q3 of a year-to-date filer is computable; the fiscal year-end quarter stays decided by the Q4
-rule (`ytd9` or `sum_of_quarters`), never by the derived Q4 row. See
-[Derived quarters](#derived-quarters).
+rule (`ytd9` or `sum_of_quarters`), never by the derived Q4 row. Since 0.4.0 a TTM metric whose
+value moves or disappears without the derived Q2/Q3 is marked (`ttm_from_derived`), so a derived
+Q4 never marks one. See [Derived quarters](#derived-quarters) and [Derived quarters follow-ups
+(0.4.0)](#derived-quarters-follow-ups-040).
 
 **Validation.** This reproduces Apple's published quarterly Return on Assets to
 four decimal places: **32.5629** at 2025-12-27 and **34.9060** at 2026-03-28
@@ -467,8 +635,9 @@ the 15-key unified identity/provenance base shared across all three pillars:
 `concept`, `label`, `value`, `unit`, `tag`; reported rows also carry `derived` (the formula
 `6M - Q1`, `9M - 6M` or `FY - 9M` of a derived quarter, null for a filed value: every pillar's
 reported rows have it, null outside the SEC path); derived rows also carry `derived`
-(`"derived input"` when the metric rests on a derived quarter, else null; TTM rows have no
-such key); derived/TTM rows also carry `sector_relevant`. All three pillars (SEC, EU/ESEF, register) share this
+(`"derived input"` when the metric rests on a derived quarter, else null); derived_ttm rows also
+carry `derived` since 0.4.0 (`"derived input"` when the TTM value moves or disappears without the
+derived Q2/Q3 of its window, else null); derived/TTM rows also carry `sector_relevant`. All three pillars (SEC, EU/ESEF, register) share this
 identity/provenance schema; reported-row `label` values are canonical per concept
 across all pillars. `render_summary_html` renders the reported, derived, and TTM
 tables as a standalone HTML document.

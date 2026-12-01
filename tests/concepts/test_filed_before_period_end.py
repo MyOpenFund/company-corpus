@@ -18,7 +18,9 @@ from company_corpus.concepts.summaries import (
     build_summaries,
     group_periods,
     select_for_f1,
+    with_quarters,
 )
+from company_corpus.concepts.quarters import hidden_semiannual
 from company_corpus.concepts.store_summaries import summaries_from_rows
 
 from .support import fixture, pick
@@ -255,9 +257,15 @@ def test_a_period_with_only_early_rows_has_no_summary_in_the_store():
 def test_an_issuer_whose_only_quarters_were_early_switches_to_half_years():
     facts, positions = _early_quarter_rows()
     _, _, allowed = group_periods(_select(facts, positions))
-    assert allowed == {"annual", "semiannual"}       # quarterly left `seen` with its early rows
-    _, _, before = group_periods(_select(facts, positions, dictionary=_all_keep_dictionary()))
-    assert before == {"annual", "quarterly"}
+    assert allowed == {"annual", "semiannual"}  # its only quarters were early: none kept
+    # Spec 13 R2: a per-period rule replaced the issuer-wide gate, so semiannual stays allowed.
+    keep = _all_keep_dictionary()
+    rows = with_quarters(_select(facts, positions, dictionary=keep), keep)
+    duration, _, before = group_periods(rows)
+    assert before == {"annual", "quarterly", "semiannual"}
+    # the kept Q1 gives Q2 = 6M - Q1, which hides the 6M: no semiannual period is left
+    assert hidden_semiannual(rows) == {date(2014, 6, 30)}
+    assert {end for end, f in duration if f == "semiannual"} == set()
 
 
 # --- known_at must be an instant -----------------------------------------------------------------
