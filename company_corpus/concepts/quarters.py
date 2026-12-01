@@ -185,10 +185,16 @@ def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
       ``[period_start, valid_date]`` of its later input (the 6M, 9M or FY row it was computed
       from) holds a filed ``quarterly`` row of the entity.
 
-    So a quarterly filer's H1 is hidden, and so is its H2 ending at the fiscal year-end (derived
-    Q4); a semiannual reporter that also files a 9M keeps its H1/H2 (its derived Q3/Q4 sit in
-    years without a filed quarter); a year missing its Q1 keeps its 6M (no derived Q2). A derived
-    row whose formula or later input is unknown (``DERIVED_UNKNOWN``) never hides.
+    A fiscal year's second half (a 6-month row starting strictly inside a fiscal-year span of the
+    entity, see :func:`_within_year_spans`) is also hidden when that span holds a filed
+    ``quarterly`` row of the entity: with the FY and filed quarters it is redundant, and kept
+    alone it would make an H2-only semiannual series (spec 13 R0, ruling T2-2).
+
+    So a quarterly filer's H1 is hidden, and so is its H2 (derived Q4 at the fiscal year-end, or
+    a year with filed quarters but no 9M); a semiannual reporter that also files a 9M keeps its
+    H1/H2 (its derived Q3/Q4 sit in years without a filed quarter); a year missing its Q1 keeps
+    its 6M (no derived Q2). A derived row whose formula or later input is unknown
+    (``DERIVED_UNKNOWN``) never hides.
     """
     rows = list(rows)
     semi_ends = {(r["entity_scheme"], r["entity_value"], r["valid_date"])
@@ -214,9 +220,17 @@ def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
         return any(s is not None and s >= lo and e <= hi
                    for s, e in filed.get((q["entity_scheme"], q["entity_value"]), ()))
 
+    # fiscal-year spans holding a filed quarter, built once: their second halves are redundant
+    spans = _within_year_spans(rows) if filed else {}
+    years_with_filed = {ent: {(lo, hi) for lo, hi in ent_spans
+                              if any(s is not None and s >= lo and e <= hi for s, e in filed[ent])}
+                        for ent, ent_spans in spans.items() if ent in filed}
+    second_halves = {(r["entity_scheme"], r["entity_value"], r["valid_date"]) for r in rows
+                     if r["frequency"] == "semiannual" and r.get("period_start") is not None
+                     and _second_half(r, years_with_filed)}
     # filed quarters first; derived ones only where needed, stopping at the first that hides
     return {end for ent_s, ent_v, end in semi_ends
-            if (ent_s, ent_v, end) in filed_ends
+            if (ent_s, ent_v, end) in filed_ends or (ent_s, ent_v, end) in second_halves
             or any(in_year_with_filed_quarter(q) for q in derived_at.get((ent_s, ent_v, end), ()))}
 
 

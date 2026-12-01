@@ -257,7 +257,7 @@ def test_a_period_with_only_early_rows_has_no_summary_in_the_store():
 def test_an_issuer_whose_only_quarters_were_early_switches_to_half_years():
     facts, positions = _early_quarter_rows()
     _, _, allowed = group_periods(_select(facts, positions))
-    assert allowed == {"annual", "semiannual"}       # quarterly left `seen` with its early rows
+    assert allowed == {"annual", "semiannual"}  # its only quarters were early: none kept
     # Spec 13 R2: a per-period rule replaced the issuer-wide gate, so semiannual stays allowed.
     keep = _all_keep_dictionary()
     rows = with_quarters(_select(facts, positions, dictionary=keep), keep)

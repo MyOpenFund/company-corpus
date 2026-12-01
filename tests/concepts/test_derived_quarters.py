@@ -589,3 +589,57 @@ def test_trailing_twelve_month_spans_do_not_block_year_to_date_chains():
     got = by_end(with_derived_quarters(ytd_year() + ttm, counters=counters))
     assert sorted(got) == ["2024-06-30", "2024-09-30", "2024-12-31"]
     assert counters["quarters:not_year_to_date"] == 0
+
+
+_T22_FLOWS = ("revenue", "net_income", "cfo")
+
+
+def _year_2019(*parts):
+    """One fiscal year 2019 of revenue, net income and CFO rows: ``parts`` among q1, h1, q3,
+    ytd9, h2 (the FY is always there)."""
+    spans = {"q1": ("quarterly", "2019-01-01", "2019-03-31", 10, "2019-04-30"),
+             "h1": ("semiannual", "2019-01-01", "2019-06-30", 22, "2019-07-30"),
+             "q3": ("quarterly", "2019-07-01", "2019-09-30", 13, "2019-10-30"),
+             "ytd9": ("ytd9", "2019-01-01", "2019-09-30", 35, "2019-10-30"),
+             "h2": ("semiannual", "2019-07-01", "2019-12-31", 26, "2020-02-15")}
+    out = []
+    for c in _T22_FLOWS:
+        for part in parts:
+            freq, start, end, value, known = spans[part]
+            out.append(row(c, freq, start, end, value, known, part.upper()))
+        out.append(row(c, "annual", "2019-01-01", "2019-12-31", 48, "2020-02-15", "FY"))
+    return out
+
+
+def _semi_ends(rows):
+    return {end for end, f in _summaries(rows) if f == "semi-annual"}
+
+
+def test_lone_h2_of_a_quarterly_filer_without_9m_is_hidden():
+    """Ruling T2-2 (spec 13 R0): no 9M, so no derived Q4 hides the H2; it is still redundant
+    with the FY and the filed quarters, and kept alone it would make an H2-only series."""
+    for parts in (("q1", "h1", "q3", "h2"), ("q1", "h1", "h2")):
+        rows = _year_2019(*parts)
+        assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30),
+                                                                  date(2019, 12, 31)}, parts
+        assert _semi_ends(rows) == set(), parts
+
+
+def test_fy_end_h2_with_9m_hidden_no_semiannual_summary():
+    """Spec 13 R1 at summary level: a quarterly filer's tagged H2 with a 9M gives no summary."""
+    rows = _year_2019("q1", "h1", "ytd9", "h2")
+    assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30),
+                                                              date(2019, 12, 31)}
+    assert _semi_ends(rows) == set()
+    assert ("2019-12-31", "quarterly") in _summaries(rows)
+
+
+def test_semiannual_reporter_h2_kept():
+    """Ruling T2-2 only hides an H2 in a fiscal year with a filed quarter: a semiannual reporter
+    keeps its H1 and H2, with or without a 9M."""
+    for parts in (("h1", "h2"), ("h1", "ytd9", "h2")):
+        rows = _year_2019(*parts)
+        assert hidden_semiannual(with_derived_quarters(rows)) == set(), parts
+        got = _summaries(rows)
+        assert {e for e, f in got if f == "semi-annual"} == {"2019-06-30", "2019-12-31"}, parts
+        assert got[("2019-12-31", "semi-annual")].derived, parts  # metrics exist
