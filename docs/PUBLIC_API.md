@@ -64,5 +64,5 @@ Not imported but relied on (no import, so outside the contract test): the `q4_ru
 `"ytd9"` and `"sum_of_quarters"` (`company_corpus.financials.Q4Rule`, written out in the MCP's
 config), the `IssuerTables` attributes, `FilingRef`'s fields, `PeriodSummary`'s fields
 (`period_end`, `frequency`, `publication_date`, `accession`, `derived`, `ttm`) and the selection
-row keys. The MCP pins `myopenfund-company-corpus[live]>=0.3.2,<0.4`. The live API's options are
+row keys. The MCP pins `myopenfund-company-corpus[live]>=0.3.2,<0.4`: to adopt 0.4.0 (the view, this declared surface) it must lift that cap to `<0.5`. The live API's options are
 documented in [`LIVE.md`](LIVE.md).

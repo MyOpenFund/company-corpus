@@ -481,11 +481,13 @@ sorting, paging and size caps. Deterministic for a given input order; the input 
 - **F1 regeneration adds semi-annual records, prunes and re-dates none.** Scan of the local corpus
   (672 issuers): 12 semi-annual summaries added on 8 issuers, 0 removed, 0 re-dated, 0 changed on
   stable fields: Ally 2009-06-30 and 2009-12-31, Baidu 2019-06-30 and 2020-06-30, GM 2009-07-09 and
-  2009-12-31, Brixmor 2011-06-27 and 2011-12-31, Fortinet 2009-06-17, ServiceNow 2010-12-31,
-  Royalty Pharma 2020-06-17.
+  2009-12-31, Brixmor 2011-06-27 and 2011-12-31, American Homes 4 Rent 2011-12-31, Fortinet
+  2009-06-17, ServiceNow 2010-12-31, Royalty Pharma 2020-06-17.
 - **Several additions are stub or successor periods, not half-years**, spans that fall in the
   161–201-day band: GM 2009-07-09 (predecessor) and 2009-12-31 (successor, from 2009-07-10),
-  Brixmor 2011-06-27 and 2011-12-31, Royalty Pharma 2020-06-17, Fortinet 2009-06-17. They are
+  Brixmor 2011-06-27 (predecessor, from 2011-01-01) and 2011-12-31 (successor, from 2011-06-28),
+  American Homes 4 Rent 2011-12-31 (inception, from 2011-06-23), Royalty Pharma 2020-06-17,
+  Fortinet 2009-06-17. They are
   accepted: they are the only filed values for those spans, and the MCP already shows them as
   semi-annual concept rows.
 - **`period_published` is the period's first XBRL publication.** GM's 2009 periods are dated
