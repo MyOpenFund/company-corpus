@@ -530,8 +530,9 @@ quarter (all formulas, all input pairs) before emitting. Candidates that disagre
 quarter, counted once per quarter in `quarters:ambiguous`. Candidates that agree give one row: the
 first by formula order (`6M - Q1`, `9M - 6M`, `FY - 9M`), then the earlier input's end and start,
 then the later input's filing and document. The derived quarters, hidden 6-month ends and summaries
-no longer depend on row order. On the local corpus (full scan, 26 quarters on four issuers), the
-quarters now ambiguous are:
+no longer depend on row order. Under `as_of`, a derived quarter can exist at one date and vanish at
+a later one, once the inputs of a competing derivation with a different value are public. On the
+local corpus (full scan, 26 quarters on four issuers), the quarters now ambiguous are:
 
 - Deckers (0000910521), fiscal-year change: Q 2013-12-31 `dep_amort`, `9M - 6M` 14,030,000 against
   `FY - 9M` 13,961,000. Its quarterly `dep_amort` and `ebitda` at 2013-12-31 disappear. Its
