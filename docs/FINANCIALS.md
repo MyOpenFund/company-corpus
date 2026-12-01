@@ -499,9 +499,21 @@ sorting, paging and size caps. Deterministic for a given input order; the input 
   publication, not the row's.
 - **F1 HTML** of summaries with a marked TTM changes, so their hashes change. Corpus `derived_ttm`
   rows gain a `derived` key (read it with `.get`; older rows lack it).
-- **Competing derivations (D4) change three issuers.** Deckers, Kyndryl and Viatris lose their
-  ambiguous derived quarters listed above, and the metrics resting on them. Viatris Q4 2020 is
-  re-dated (2021-03-01 to 2021-11-08). Before D4 these values depended on the input row order.
+- **Competing derivations (D4) change three issuers.** Before D4 these values depended on the
+  input row order. Deckers, Kyndryl and Viatris lose their ambiguous derived quarters, listed
+  below, and the quarterly metrics resting on them. Two consequences change a value or a date
+  rather than removing it:
+  - Four Deckers `net_debt_to_ebitda_ttm` values change: 2013-12-31 −0.912014 to −0.912266,
+    2014-03-31 −0.961843 to −0.962111, 2014-06-30 −0.639443 to −0.639625, 2014-09-30 0.153950
+    to 0.153991. TTM saw the dropped `9M - 6M` quarter as an ordinary quarter. Without it, TTM's
+    own fiscal-year-end rule (`q4_rule="ytd9"`, Q4 = FY − 9M) supplies that quarter, as it did
+    before chantier 12.
+  - The Viatris Q4 2020 quarterly summary is re-dated from 2021-03-01 to 2021-11-08. It loses
+    `revenue`, `pretax_income`, `income_tax`, `interest_expense`, `cfo`, `cfi`, `cff` and
+    `debt_proceeds`. It also loses 9 derived metrics: `capex_intensity`, `ebitda_margin`,
+    `fcf_margin`, `free_cash_flow`, `gross_margin`, `interest_coverage`, `operating_margin`,
+    `rnd_intensity` and `sga_ratio`. It keeps `gross_profit` and `operating_income`. Viatris
+    `fcf_margin_ttm` at 2021-06-30 disappears (it was 15.04).
 - The real corpus is regenerated only on Marc's go.
 - **MCP adoption** happens in the MCP's own chantier: `companies_fundamentals` replaces its
   assembly with `fundamentals_rows`. One difference to know: on duplicate `(period_end, frequency)`
@@ -517,8 +529,10 @@ then the later input's filing and document. The derived quarters, hidden 6-month
 no longer depend on row order. On the local corpus, the quarters now ambiguous are:
 
 - Deckers (0000910521), fiscal-year change: Q 2013-12-31 `dep_amort`, `9M - 6M` 14,030,000 against
-  `FY - 9M` 13,961,000. Its `ebitda` and `net_debt_to_ebitda_ttm` (2013-12-31 to 2014-09-30) lose
-  that input.
+  `FY - 9M` 13,961,000. Its quarterly `dep_amort` and `ebitda` at 2013-12-31 disappear. Its
+  `net_debt_to_ebitda_ttm` from 2013-12-31 to 2014-09-30 changes slightly (e.g. 0.153950 to
+  0.153991 at 2014-09-30): TTM's own FY − 9M rule (`q4_rule="ytd9"`) supplies that quarter, as
+  before chantier 12.
 - Kyndryl (0001867072), fiscal-year change: Q 2021-12-31 `cff`, 1,040,000,000 against
   1,039,000,000, and `asset_sale_proceeds`, 5,000,000 against 6,000,000.
 - Viatris (0001792044), 2020 merger year with two sets of 6M/9M spans (Mylan predecessor to
@@ -527,7 +541,8 @@ no longer depend on row order. On the local corpus, the quarters now ambiguous a
   `pretax_income`, `income_tax` and `interest_expense` at 12-31. For example, Q4 2020 `revenue` is
   11,946,000,000 against 3,623,500,000. The Viatris Q4 2020 summary keeps its other values and is
   re-dated from 2021-03-01 to 2021-11-08: its remaining derived values rest on the predecessor
-  9M to 2020-09-27, first filed on that date.
+  9M to 2020-09-27, first filed on that date. Its 9 revenue- and cash-flow-based metrics and the
+  2021-06-30 `fcf_margin_ttm` disappear (see the migration list).
 
 ## Trailing-twelve-month (TTM) ratios — Bloomberg-aligned
 
