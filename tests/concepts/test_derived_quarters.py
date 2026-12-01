@@ -351,6 +351,28 @@ def test_hidden_exact_date_only():
             row("capex", "semiannual", "2024-01-01", "2024-06-30", 10, "2024-07-24", "H1")]
     assert hidden_semiannual(rows) == set()
 
+
+def test_hidden_looks_up_inputs_only_at_semiannual_ends(monkeypatch):
+    """Review fix: the later input is looked up only for derived quarters ending at a 6-month
+    end, at most once per such end (bounded, not O(derived x rows))."""
+    import company_corpus.concepts.quarters as quarters
+
+    rows = []
+    for y in range(2015, 2025):
+        rows += [row("capex", "quarterly", f"{y}-01-01", f"{y}-03-31", 10, f"{y}-04-25", "Q1"),
+                 row("capex", "semiannual", f"{y}-01-01", f"{y}-06-30", 25, f"{y}-07-24", "H1"),
+                 row("capex", "ytd9", f"{y}-01-01", f"{y}-09-30", 38, f"{y}-10-30", "9M"),
+                 row("capex", "annual", f"{y}-01-01", f"{y}-12-31", 52, f"{y + 1}-02-05", "FY")]
+    out = with_derived_quarters(rows)
+    calls = []
+    real = quarters._derived_inputs
+    monkeypatch.setattr(quarters, "_derived_inputs",
+                        lambda r, rs: calls.append(r) or real(r, rs))
+    hidden = hidden_semiannual(out)
+    semi_ends = {r["valid_date"] for r in out if r["frequency"] == "semiannual"}
+    assert hidden == semi_ends
+    assert 0 < len(calls) <= len(semi_ends)
+
 def _summary(values):
     return PeriodSummary(period_end=date(2024, 6, 30), frequency="quarterly",
                          publication_date=date(2024, 7, 24), sec_form="10-Q", accession="Q2",

@@ -175,7 +175,8 @@ def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
     visible; a hidden 6-month row stays available as filed).
 
     Expects ONE issuer's rows including their derived quarters (the output of
-    :func:`with_derived_quarters`); the result carries dates only, and rows of another
+    :func:`with_derived_quarters`, or of ``concepts.summaries.with_quarters``, which also restores
+    dropped formulas); the result carries dates only, and rows of another
     ``(entity_scheme, entity_value)`` never hide. A 6-month end is hidden when a ``quarterly`` row
     of the entity (any concept, basis or source) ends on that exact date and is:
 
@@ -190,26 +191,33 @@ def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
     row whose formula or later input is unknown (``DERIVED_UNKNOWN``) never hides.
     """
     rows = list(rows)
+    semi_ends = {(r["entity_scheme"], r["entity_value"], r["valid_date"])
+                 for r in rows if r["frequency"] == "semiannual"}
     filed: dict[tuple[str, str], list[tuple[date | None, date]]] = {}
+    filed_ends: set[tuple[str, str, date]] = set()
+    derived_at: dict[tuple[str, str, date], list[dict]] = {}
     for r in rows:
-        if r["frequency"] == "quarterly" and derived_formula(r) is None:
-            filed.setdefault((r["entity_scheme"], r["entity_value"]), []).append(
-                (r.get("period_start"), r["valid_date"]))
+        if r["frequency"] != "quarterly":
+            continue
+        key = (r["entity_scheme"], r["entity_value"], r["valid_date"])
+        if derived_formula(r) is None:
+            filed.setdefault(key[:2], []).append((r.get("period_start"), r["valid_date"]))
+            filed_ends.add(key)
+        elif key in semi_ends:
+            derived_at.setdefault(key, []).append(r)
 
-    def hides(q: dict) -> bool:
-        ent = (q["entity_scheme"], q["entity_value"])
-        if derived_formula(q) is None:
-            return True
+    def in_year_with_filed_quarter(q: dict) -> bool:
         later = _derived_inputs(q, rows)[0][3]
         if later is q or later.get("period_start") is None:
             return False
         lo, hi = later["period_start"], later["valid_date"]
-        return any(s is not None and s >= lo and e <= hi for s, e in filed.get(ent, ()))
+        return any(s is not None and s >= lo and e <= hi
+                   for s, e in filed.get((q["entity_scheme"], q["entity_value"]), ()))
 
-    quarter_ends = {(r["entity_scheme"], r["entity_value"], r["valid_date"])
-                    for r in rows if r["frequency"] == "quarterly" and hides(r)}
-    return {r["valid_date"] for r in rows if r["frequency"] == "semiannual"
-            and (r["entity_scheme"], r["entity_value"], r["valid_date"]) in quarter_ends}
+    # filed quarters first; derived ones only where needed, stopping at the first that hides
+    return {end for ent_s, ent_v, end in semi_ends
+            if (ent_s, ent_v, end) in filed_ends
+            or any(in_year_with_filed_quarter(q) for q in derived_at.get((ent_s, ent_v, end), ()))}
 
 
 def metrics_from_derived(summary: PeriodSummary) -> frozenset[str]:
