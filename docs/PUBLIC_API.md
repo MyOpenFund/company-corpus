@@ -23,7 +23,7 @@ writes). They are public because the MCP imports them today; freezing them is Ma
 | module | name | kind | why the MCP uses it | flag |
 |---|---|---|---|---|
 | `company_corpus.config` | `Config` | class | the corpus rules its store and live sources read (`Config()`, `Config(contact="")`; reads `store_report_forms`) | |
-| `company_corpus.concepts.selection` | `run_selection` | function | the concept selection of one issuer's facts and positions (`run_selection(facts, positions)`), store and live sources | review |
+| `company_corpus.concepts.selection` | `run_selection` | function | the concept selection of one issuer's facts and positions (`run_selection(facts, positions)`), store and live sources | frozen (Marc, 2026-12-01) |
 | `company_corpus.concepts` | `store_summaries` | module | imported once at source start so a missing extra fails early | |
 | `company_corpus.concepts.store_summaries` | `summaries_from_rows` | function | one issuer's period summaries from the selection (`company`, `sector_known`, `vintages`, `q4_rule`: `"ytd9"` or `"sum_of_quarters"`) | |
 | `company_corpus.concepts.store_summaries` | `concept_catalog` | function | the concept catalogue of `companies_fundamentals` (valid concept keys, labels) | |
@@ -43,17 +43,17 @@ writes). They are public because the MCP imports them today; freezing them is Ma
 | `company_corpus.live.sec` | `SecUnavailable` | exception | mapped to `SEC_UNAVAILABLE` | |
 | `company_corpus.live.sec` | `SecHttpError` | exception | mapped to `BACKEND_UNAVAILABLE`; its `status` is read by the filings indexer | |
 | `company_corpus.live.sec` | `SecNotFound` | exception | a 404: unknown CIK, or one filing left blind | |
-| `company_corpus.live.issuer` | `issuer_tables` | function | the issuer's tables built live from SEC (`IssuerTables`: `fundamentals`, `filing_statements`...) | review |
+| `company_corpus.live.issuer` | `issuer_tables` | function | the issuer's tables built live from SEC (`IssuerTables`: `fundamentals`, `filing_statements`...) | frozen (Marc, 2026-12-01) |
 | `company_corpus.live.issuer` | `POSITIONS_FORMS` | constant | the forms that carry statement positions | |
 | `company_corpus.live.filings` | `fetch_submissions` | function | the issuer's submissions archive | |
 | `company_corpus.live.filings` | `list_filings` | function | the issuer's filings (`FilingRef`), by form and report-date window | |
 | `company_corpus.live.filings` | `FilingRef` | class | one filing; the store source builds it from the `filings` dataset by keyword | |
-| `company_corpus.live.filings` | `ARCHIVES` | constant | the EDGAR archive URL template, to rebuild a `FilingRef.url` from the store | review |
-| `company_corpus.live.filings` | `cik_to_path_int` | function | the CIK as EDGAR writes it in archive URLs, same purpose | review |
-| `company_corpus.live.filings` | `source_doc_id` | function | the producer's `doc_id` of a filing, when the store row has none (5 positional arguments) | review |
-| `company_corpus.live.positions` | `filing_positions` | function | the statement positions of one filing, fetched for the requested period only | review |
-| `company_corpus.opendata.statements` | `statement_rows` | function | turns those positions into `filing_statements` rows, as the producer does | review |
-| `company_corpus.opendata.submissions` | `acceptance_times` | function | the acceptance instants `statement_rows` needs | review |
+| `company_corpus.live.filings` | `ARCHIVES` | constant | the EDGAR archive URL template, to rebuild a `FilingRef.url` from the store | frozen (Marc, 2026-12-01) |
+| `company_corpus.live.filings` | `cik_to_path_int` | function | the CIK as EDGAR writes it in archive URLs, same purpose | frozen (Marc, 2026-12-01) |
+| `company_corpus.live.filings` | `source_doc_id` | function | the producer's `doc_id` of a filing, when the store row has none (5 positional arguments) | frozen (Marc, 2026-12-01) |
+| `company_corpus.live.positions` | `filing_positions` | function | the statement positions of one filing, fetched for the requested period only | frozen (Marc, 2026-12-01) |
+| `company_corpus.opendata.statements` | `statement_rows` | function | turns those positions into `filing_statements` rows, as the producer does | frozen (Marc, 2026-12-01) |
+| `company_corpus.opendata.submissions` | `acceptance_times` | function | the acceptance instants `statement_rows` needs | frozen (Marc, 2026-12-01) |
 | `company_corpus.live.resolver` | `resolver_rows` | function | the ticker and CIK resolver rows (SEC tickers file) | |
 | `company_corpus.live.resolver` | `former_name_rows` | function | an issuer's former names, from its submissions archive | |
 | `company_corpus.live.documents` | `filing_document` | function | a filing's primary document as Markdown with Item sections (the RAG indexer's loader) | |
