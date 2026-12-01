@@ -463,6 +463,78 @@ def test_group_periods_keeps_semiannual_summaries_of_an_issuer_filing_no_quarter
     assert sorted(end.year for end, f in duration if f == "semiannual") == [2021, 2022, 2023]
 
 
+_FLOWS = ("capex", "revenue", "net_income")
+
+
+def _semiannual_years(years, h2=()):
+    """H1 and FY of each year (H2 too for the years in ``h2``), for capex, revenue, net income."""
+    out = []
+    for c in _FLOWS:
+        for y in years:
+            out += [row(c, "semiannual", f"{y}-01-01", f"{y}-06-30", 10 * y, f"{y}-08-01",
+                        f"H{y}"),
+                    row(c, "annual", f"{y}-01-01", f"{y}-12-31", 30 * y, f"{y + 1}-03-01",
+                        f"F{y}")]
+            if y in h2:
+                out.append(row(c, "semiannual", f"{y}-07-01", f"{y}-12-31", 20 * y,
+                               f"{y + 1}-03-01", f"F{y}"))
+    return out
+
+
+def _summaries(rows):
+    from company_corpus.concepts.store_summaries import summaries_from_rows
+
+    return {(s.period_end.isoformat(), s.frequency): s
+            for s in summaries_from_rows(rows, company="X")}
+
+
+def test_semiannual_then_quarterly_gets_old_h1_h2():
+    """Spec 13 R2: semiannual summaries are decided per period, so the older semiannual years of
+    a later quarterly filer get summaries (and metrics); its quarterly year's H1 stays hidden."""
+    from company_corpus.concepts.summaries import group_periods, with_quarters
+
+    rows = _semiannual_years((2016, 2017, 2018))
+    for c in _FLOWS:
+        rows += ytd_year(c)
+    duration, _, allowed = group_periods(with_quarters(rows))
+    semi = {end for end, f in duration if f == "semiannual"}
+    assert {date(y, 6, 30) for y in (2016, 2017, 2018)} <= semi
+    assert date(2024, 6, 30) not in semi
+    assert "quarterly" in allowed
+    got = _summaries(rows)
+    for y in (2016, 2017, 2018):
+        assert got[(f"{y}-06-30", "semi-annual")].derived  # metrics (net margin...)
+    assert ("2024-06-30", "semi-annual") not in got
+    assert {("2024-03-31", "quarterly"), ("2024-06-30", "quarterly")} <= got.keys()
+
+
+def test_old_semiannual_year_with_a_9m_overlaps():
+    """Spec 13 R2 (Marc 2026-12-01): an older semiannual year with a 9M keeps its quarterly
+    Q3/Q4 summaries (the issuer files quarters later) and gains its H1/H2 ones (overlap)."""
+    rows = _semiannual_years((2016, 2017, 2018), h2=(2017,))
+    for c in _FLOWS:
+        rows.append(row(c, "ytd9", "2017-01-01", "2017-09-30", 20 * 2017, "2017-11-01", "9M17"))
+        rows += ytd_year(c)
+    got = _summaries(rows)
+    assert {("2017-06-30", "semi-annual"), ("2017-12-31", "semi-annual"),
+            ("2017-09-30", "quarterly"), ("2017-12-31", "quarterly")} <= got.keys()
+
+
+def test_transition_year():
+    """Spec 13 R2: H1 filed as semiannual, then a filed Q3: the H1 keeps its summary (no quarter
+    ends there), the Q3 and the derived Q4 get quarterly ones."""
+    rows = []
+    for c in _FLOWS:
+        rows += [row(c, "semiannual", "2019-01-01", "2019-06-30", 100, "2019-08-01", "H1"),
+                 row(c, "quarterly", "2019-07-01", "2019-09-30", 60, "2019-11-01", "Q3"),
+                 row(c, "ytd9", "2019-01-01", "2019-09-30", 160, "2019-11-01", "Q3"),
+                 row(c, "annual", "2019-01-01", "2019-12-31", 230, "2020-03-01", "FY")]
+    got = _summaries(rows)
+    assert {("2019-06-30", "semi-annual"), ("2019-09-30", "quarterly"),
+            ("2019-12-31", "quarterly")} <= got.keys()
+    assert got[("2019-12-31", "quarterly")].values["capex"]["derived"] == FORMULA_Q4
+
+
 def _derived_capex_summary():
     return _summary({"cfo": _v(50000), "capex": _v(14276000000, FORMULA_Q4),
                      "revenue": _v(200000), "net_income": _v(30000)})
