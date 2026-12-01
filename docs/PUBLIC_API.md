@@ -16,9 +16,11 @@ arguments, read from the MCP's call sites), and checks that its list equals this
 that would break the MCP fails company-corpus CI; adding a name to the surface means adding it to
 both.
 
-**Flag `review`.** These names look like implementation details (the concept selection, the
-statement and positions builders, the id helpers the MCP uses to rebuild what the producer
-writes). They are public because the MCP imports them today; freezing them is Marc's call.
+**Flag `frozen (Marc, 2026-12-01)`.** These names look like implementation details (the concept
+selection, the statement and positions builders, the id helpers the MCP uses to rebuild what the
+producer writes). Marc froze them for 0.x on 2026-12-01. The four live builders (`issuer_tables`,
+`filing_positions`, `statement_rows`, `acceptance_times`) are to be wrapped later in one live
+entry point, then deprecated.
 
 | module | name | kind | why the MCP uses it | flag |
 |---|---|---|---|---|
