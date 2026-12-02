@@ -276,8 +276,9 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
 
 def _fetched(doc: SourceDoc, resp) -> _Doc:
     """A document fetched by URL. HTML by suffix. A ``.txt`` is decoded with the fetcher's
-    charset rule (as the SGML path is); when, past EDGAR's ``<DOCUMENT><TYPE>…<TEXT>`` wrapper,
-    its body opens an HTML document, that body is converted as HTML."""
+    charset rule (as the SGML path is) and only its body is converted, past EDGAR's
+    ``<DOCUMENT><TYPE>…<TEXT>`` wrapper (as the SGML split strips it): as HTML from its original
+    bytes when it opens an HTML document, else as text."""
     if doc.name.lower().endswith(_HTML_SUFFIXES):
         return _Doc(doc, resp.content, None)
     text, encoding = decode_response(resp)
@@ -285,7 +286,7 @@ def _fetched(doc: SourceDoc, resp) -> _Doc:
     html = part_bytes(body, encoding)  # the body's original bytes: its own <meta charset> holds
     if looks_like_html(html):
         return _Doc(doc, resp.content, "html", html=html)
-    return _Doc(doc, resp.content, "text", text=text)
+    return _Doc(doc, resp.content, "text", text=body)
 
 
 def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dict],

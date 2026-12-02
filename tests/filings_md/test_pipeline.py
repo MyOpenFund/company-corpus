@@ -1066,3 +1066,19 @@ def test_sgml_latin1_html_part_keeps_its_accents(tmp_path, meta):
     assert "Plain text exhibit." in md  # text parts unchanged
     primary = next(s for s in rec.sources if s["seq"] == 1)
     assert primary["sha256"] == hashlib.sha256(_latin1_html(meta)).hexdigest()  # original bytes
+
+
+def test_wrapped_plain_text_txt_drops_the_wrapper_lines(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    body = (b"<DOCUMENT>\n<TYPE>EX-4.1\n<SEQUENCE>2\n<FILENAME>a.txt\n<DESCRIPTION>INDENTURE\n"
+            b"<TEXT>\nExhibit words of the indenture here.\nSecond line.\n</TEXT>\n</DOCUMENT>\n")
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(_txt_routes(body)))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    assert "Exhibit words of the indenture here.\nSecond line." in md
+    for tag in ("<DOCUMENT>", "<TYPE>", "<SEQUENCE>", "<FILENAME>", "<DESCRIPTION>", "<TEXT>",
+                "</TEXT>", "</DOCUMENT>"):
+        assert tag not in md, tag
+    entry = next(s for s in rec.sources if s["name"] == "a10-kexhibit4109282024.txt")
+    assert entry["sha256"] == hashlib.sha256(body).hexdigest()  # the bytes as fetched
