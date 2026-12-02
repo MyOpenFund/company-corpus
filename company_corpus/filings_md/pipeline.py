@@ -303,8 +303,9 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
     converted = []
     for position, doc in enumerate(docs):
         try:
-            # An HTML body found inside a .txt is converted from that body; the inventory keeps
-            # the hash of the bytes as fetched.
+            # ``doc.html`` (a .txt's or a wrapped .htm's body) is converted when set, else
+            # ``doc.data`` (a document as fetched, or an SGML part's own bytes); the inventory
+            # always keeps the hash of ``doc.data``.
             conv = convert_document(
                 doc.source.name, doc.html if doc.html is not None else doc.data,
                 max_html_bytes=config.max_html_bytes,
