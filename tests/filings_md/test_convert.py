@@ -57,7 +57,7 @@ def test_txt_kept_verbatim():
     assert out.ratio == 1.0
     assert out.markdown.split() == data.decode().split()
     bad = convert_document("x.txt", b"caf\xe9 bar", **{**KW, "max_replacement_chars": 1})
-    assert "�" in bad.markdown  # undecodable bytes are visible, and refused by default
+    assert "\ufffd" in bad.markdown  # undecodable bytes are visible, and refused by default
 
 
 def test_empty_refused():
@@ -164,3 +164,37 @@ def test_unwrap_edgar_document():
                "<HTML><BODY>x</BODY></HTML>\n</TEXT>\n</DOCUMENT>\n")
     assert unwrap_edgar_document(wrapped).strip() == "<HTML><BODY>x</BODY></HTML>"
     assert unwrap_edgar_document("plain <TEXT> text") == "plain <TEXT> text"
+
+
+# ---- follow-up: U+FFFD on the HTML path ----
+
+def _html(body: bytes, meta: bytes = b"") -> bytes:
+    return b"<html><head>" + meta + b"</head><body><p>" + body + b"</p></body></html>"
+
+
+def test_html_with_undecodable_bytes_is_refused():
+    # declared UTF-8, and bytes no charset rule decodes (0x81, 0x8D: undefined in cp1252)
+    data = _html(b"Exhibit caf\x81 cr\x8dme words of the agreement.", b"<meta charset=utf-8>")
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("x.htm", data, **KW)
+    assert e.value.reason == "replacement_chars" and "2" in str(e.value)
+    out = convert_document("x.htm", data, **{**KW, "max_replacement_chars": 2})
+    assert out.markdown.count("\ufffd") == 2
+
+
+def test_html_declared_utf8_holding_latin1_is_decoded_not_refused():
+    # the declared charset fails, so the HTML rule falls back to windows-1252: no U+FFFD
+    data = _html(b"Exhibit caf\xe9 cr\xe8me words.", b"<meta charset=utf-8>")
+    assert "café crème" in convert_document("x.htm", data, **KW).markdown
+
+
+def test_html_with_a_literal_replacement_character_is_refused():
+    data = _html("Exhibit \ufffd words.".encode())
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("x.htm", data, **KW)
+    assert e.value.reason == "replacement_chars"
+
+
+def test_modern_html_fixture_is_not_refused_for_replacement_chars():
+    out = convert_document("primary_small.htm", _small(), **KW)
+    assert "\ufffd" not in out.markdown

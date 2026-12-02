@@ -206,9 +206,10 @@ class Config:
     #: words are missing: an absolute tolerance for short documents, where one dropped
     #: signature line moves the ratio (a real EX-31 measures 0.989). Must be an int >= 0.
     conversion_missing_words_tolerance: int = 20
-    #: A text document (``.txt``, SGML part) with more than this many U+FFFD characters
-    #: (bytes the charset rule could not decode) is refused: the word ratio of a text is 1.0
-    #: by construction and cannot see them. Must be an int >= 0.
+    #: A document whose Markdown holds more than this many U+FFFD characters (bytes the
+    #: charset rule could not decode) is refused: text (``.txt``, SGML part), whose word ratio
+    #: is 1.0 by construction, and HTML, whose word ratio compares two texts that carry the
+    #: same ones. Must be an int >= 0.
     conversion_max_replacement_chars: int = 0
     #: ``filings-markdown`` stops after this many consecutive network or unexpected errors
     #: (counted after the fetcher's own retries; an issuer whose submissions JSON fails counts

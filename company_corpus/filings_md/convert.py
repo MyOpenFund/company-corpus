@@ -123,6 +123,13 @@ def unwrap_edgar_document(text: str) -> str:
     return m.group(1) if m else text
 
 
+def _check_replacements(name: str, markdown: str, max_replacement_chars: int) -> None:
+    bad = markdown.count("\ufffd")
+    if bad > max_replacement_chars:
+        raise ConversionRefused("replacement_chars", f"{name}: {bad} undecodable characters "
+                                f"(U+FFFD) > max_replacement_chars={max_replacement_chars}")
+
+
 def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ratio: float,
                      missing_words_tolerance: int, max_replacement_chars: int,
                      kind: str | None = None, text: str | None = None) -> Converted:
@@ -136,8 +143,9 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
     truncated), ``empty`` (no visible word), ``low_word_ratio`` (markdown words / source words
     under ``min_word_ratio`` AND more than ``missing_words_tolerance`` words missing: an
     absolute tolerance, so a 200-word exhibit is not refused for three words),
-    ``replacement_chars`` (a text with more than ``max_replacement_chars`` U+FFFD: bytes that
-    did not decode, which the word ratio cannot see)."""
+    ``replacement_chars`` (a Markdown, from text or HTML, with more than
+    ``max_replacement_chars`` U+FFFD: bytes that did not decode, which the word ratio cannot
+    see; for HTML, bytes neither the declared charset, UTF-8 nor windows-1252 decodes)."""
     lower = name.lower()
     if kind is None:
         if not lower.endswith(_HTML_SUFFIXES + (".txt",)):
@@ -152,6 +160,7 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
         if source == 0:
             raise ConversionRefused("empty", f"{name}: no visible text")
         markdown = html_to_markdown(data, max_html_bytes=max_html_bytes)
+        _check_replacements(name, markdown, max_replacement_chars)
         words = markdown_words(markdown)
         ratio = words / source
         if ratio < min_word_ratio and source - words > missing_words_tolerance:
@@ -161,10 +170,7 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
         return Converted(markdown, source, words, ratio)
     markdown = data.decode("utf-8", errors="replace") if text is None else text
     markdown = markdown.replace("\r\n", "\n").replace("\r", "\n")
-    bad = markdown.count("\ufffd")
-    if bad > max_replacement_chars:
-        raise ConversionRefused("replacement_chars", f"{name}: {bad} undecodable characters "
-                                f"(U+FFFD) > max_replacement_chars={max_replacement_chars}")
+    _check_replacements(name, markdown, max_replacement_chars)
     words = len(markdown.split())
     if words == 0:
         raise ConversionRefused("empty", f"{name}: no text")
