@@ -202,12 +202,12 @@ def fundamentals_rows(rows: Iterable[dict], summaries: Iterable[PeriodSummary], 
       be (the derived tail, in its order); when they already hold them, that tail is part of
       ``rows`` and the gap rows come after the concept rows, in the same order. It holds the
       record's key fields, ``known_at``, ``filing_ref``, ``source_doc_id`` and ``candidates``,
-      with ``value`` and ``period_start`` None, ``derived`` :data:`AMBIGUOUS`, ``location`` ``"derived"``, ``original_tag`` None,
-      ``conflict`` the OR and ``on_statement`` the AND of all its candidates' inputs,
-      ``review_status`` and ``dictionary_version`` from the candidate that makes the gap
-      visible, and its period's ``period_published`` / ``period_accession`` as any row: every
-      key a selection row has, plus ``candidates``. Other concept rows have no ``candidates``
-      key.
+      with ``value`` and ``period_start`` None, ``derived`` :data:`AMBIGUOUS`, ``location``
+      ``"derived"``, ``original_tag`` None, ``conflict`` the OR and ``on_statement`` the AND of
+      all its candidates' inputs, ``review_status`` and ``dictionary_version`` from the
+      candidate that makes the gap visible, and its period's ``period_published`` /
+      ``period_accession`` as any row: every key a selection row has, plus ``candidates``.
+      Other concept rows have no ``candidates`` key.
     - **Metric rows**, summaries in the given order (no period end, or a hidden 6-month end,
       skipped), each summary's point-in-time block then its TTM block, values that are not
       None: ``kind`` ``"metric"``, ``entity_scheme`` / ``entity_value`` (the rows' entity, else

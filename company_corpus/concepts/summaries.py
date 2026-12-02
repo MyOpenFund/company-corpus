@@ -273,7 +273,8 @@ def _flow_series(rows: Iterable[dict]) -> FlowSeries:
         if r["concept"] in _TTM_FLOW_KEYS and r["frequency"] in buckets:
             buckets[r["frequency"]].setdefault(r["concept"], {})[r["valid_date"]] = _plain(r["value"])
             if r["frequency"] in starts:
-                starts[r["frequency"]].setdefault(r["concept"], {})[r["valid_date"]] = r.get("period_start")
+                starts[r["frequency"]].setdefault(r["concept"], {})[r["valid_date"]] = (
+                    r.get("period_start"))
     return FlowSeries(**buckets, annual_start=starts["annual"], ytd9_start=starts["ytd9"])
 
 

@@ -97,14 +97,15 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
     Competing derivations (spec 13 D4): every candidate of a quarter key (all ``PAIRS``, all input
     pairs, e.g. ``9M - 6M`` and ``FY - 9M`` across a fiscal-year change, or two entities' spans
     in a merger year) is collected first, then emitted. Candidates whose spread exceeds
-    ``ROUNDING_UNITS`` rounding units of their inputs give no row (``quarters:ambiguous``, one per key); equal or within-rounding
-    candidates agree (the latter counted in ``quarters:agreed_within_rounding``) and give one row:
-    the smallest by (formula order in ``PAIRS``, earlier input ``valid_date``, earlier input
-    ``period_start``, later input ``filing_ref``, later input ``source_doc_id``), then, as a
-    total-order fallback outside the spec, the earlier input's ``filing_ref``, the derived
-    ``known_at``, the later input's ``original_tag`` and ``unit``. So the derived rows do not
-    depend on the input row order. A candidate that fails the H2 or band check counts there
-    even when another candidate of its key is kept.
+    ``ROUNDING_UNITS`` rounding units of their inputs give no row (``quarters:ambiguous``, one
+    per key); equal or within-rounding candidates agree (the latter counted in
+    ``quarters:agreed_within_rounding``) and give one row: the smallest by (formula order in
+    ``PAIRS``, earlier input ``valid_date``, earlier input ``period_start``, later input
+    ``filing_ref``, later input ``source_doc_id``), then, as a total-order fallback outside the
+    spec, the earlier input's ``filing_ref``, the derived ``known_at``, the later input's
+    ``original_tag`` and ``unit``. So the derived rows do not depend on the input row order. A
+    candidate that fails the H2 or band check counts there even when another candidate of its
+    key is kept.
 
     Only year-to-date chains pair, whose earlier input starts at the fiscal-year start. An H2
     6-month row (starting strictly inside a ``ytd9`` span or a fiscal year of the entity, any
@@ -395,8 +396,8 @@ def metrics_from_derived(summary: PeriodSummary) -> frozenset[str]:
                      if k not in without or without[k].get("value") != m.get("value"))
 
 
-def metrics_from_ambiguous(summary: PeriodSummary,
-                           alternatives: Mapping[str, Sequence[dict]]) -> dict[str, tuple[str, ...]]:
+def metrics_from_ambiguous(summary: PeriodSummary, alternatives: Mapping[str, Sequence[dict]]
+                           ) -> dict[str, tuple[str, ...]]:
     """Point-in-time metrics of ``summary`` left without a value that rest on ambiguous
     concepts (spec 14 §5.3). ``alternatives`` maps a concept with no value (competing
     derivations disagree) to its candidate entries, shaped like ``summary.values``. Nothing
