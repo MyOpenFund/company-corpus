@@ -104,8 +104,9 @@ class FlowSeries:
     ytd9: dict[str, dict[date, float]]
     # concept key -> {period_end: period_start} of the kept annual / 9-month row; empty when the
     # source carries no starts. FY - 9M pairs the two sharing a start (as the derived quarters do).
-    annual_start: dict[str, dict[date, date]] = field(default_factory=dict)
-    ytd9_start: dict[str, dict[date, date]] = field(default_factory=dict)
+    # A start is None when the chosen point carries none.
+    annual_start: dict[str, dict[date, date | None]] = field(default_factory=dict)
+    ytd9_start: dict[str, dict[date, date | None]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -874,7 +875,7 @@ def _build_flow_series(flat, currency, *, concepts_by_key=CONCEPTS_BY_KEY, ttm_k
     annual: dict[str, dict[date, float]] = {}
     ytd9: dict[str, dict[date, float]] = {}
     buckets = {"quarterly": quarterly, "annual": annual, "ytd9": ytd9}
-    starts: dict[str, dict[str, dict[date, date]]] = {"annual": {}, "ytd9": {}}
+    starts: dict[str, dict[str, dict[date, date | None]]] = {"annual": {}, "ytd9": {}}
     for key in ttm_keys:
         concept = concepts_by_key.get(key)
         if concept is None:

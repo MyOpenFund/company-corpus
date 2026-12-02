@@ -268,7 +268,7 @@ def filed_ttm_rows(rows: Iterable[dict]) -> list[dict]:
 def _flow_series(rows: Iterable[dict]) -> FlowSeries:
     """The TTM flow concepts of selection rows, by band (quarterly, annual, ytd9) and period end."""
     buckets: dict[str, dict[str, dict[date, float]]] = {"quarterly": {}, "annual": {}, "ytd9": {}}
-    starts: dict[str, dict[str, dict[date, date]]] = {"annual": {}, "ytd9": {}}
+    starts: dict[str, dict[str, dict[date, date | None]]] = {"annual": {}, "ytd9": {}}
     for r in rows:
         if r["concept"] in _TTM_FLOW_KEYS and r["frequency"] in buckets:
             buckets[r["frequency"]].setdefault(r["concept"], {})[r["valid_date"]] = _plain(r["value"])
