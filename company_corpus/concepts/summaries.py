@@ -277,6 +277,21 @@ def _flow_series(rows: Iterable[dict]) -> FlowSeries:
     return FlowSeries(**buckets, annual_start=starts["annual"], ytd9_start=starts["ytd9"])
 
 
+def _ambiguous_flows(rows: Sequence[dict],
+                     d: Dictionary) -> dict[tuple[str, date], tuple[float, ...]]:
+    """Each ambiguous quarter of the selection ``rows`` (spec 14 §5.2) as ``(concept,
+    valid_date)`` -> its candidate values in D4 order: what TTM blocks and tries (spec 14 §5.3).
+    Shared by both summary paths. Keys of two entities or units on one date (not seen on one
+    issuer) pool their candidates."""
+    from .quarters import _ambiguities  # quarters imports this module's bands
+
+    out: dict[tuple[str, date], tuple[float, ...]] = {}
+    for rec, candidates in _ambiguities(list(rows), d):
+        key = (rec["concept"], rec["valid_date"])
+        out[key] = out.get(key, ()) + tuple(float(c["value"]) for c in candidates)
+    return out
+
+
 def build_summaries(facts: dict, *, company: str, company_current: str, name_for_date=None,
                     since_year: int | None = None, until_year: int | None = None,
                     sic: str | None = None, statements: Sequence[dict] = (),
@@ -362,10 +377,14 @@ def attach_ttm(facts: dict, summaries: list[PeriodSummary], *, statements: Seque
                dictionary: Dictionary | None = None, q4_rule: Q4Rule = "ytd9") -> None:
     """TTM metrics on F1 ``summaries``, from the selection plus its derived Q2/Q3 (spec rule 7:
     a quarterly TTM at Q2/Q3 of a year-to-date filer becomes computable). A TTM metric resting on
-    them is marked in ``ttm_from_derived`` (spec 13 R3)."""
-    rows = with_quarters(select_for_f1(facts, statements, dictionary).rows, dictionary)
+    them is marked in ``ttm_from_derived`` (spec 13 R3). A TTM metric that would rest on an
+    ambiguous quarter has no value and is marked in ``ttm_ambiguous`` (spec 14 §5.3)."""
+    d = dictionary or load_dictionary()
+    selected = select_for_f1(facts, statements, d).rows
+    rows = with_quarters(selected, d)
     _attach_ttm(_flow_series(ttm_rows(rows)), summaries, ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule,
-                filed_series=_flow_series(filed_ttm_rows(rows)))
+                filed_series=_flow_series(filed_ttm_rows(rows)),
+                ambiguous=_ambiguous_flows(selected, d))
 
 
 def f1_coverage(facts: dict, statements: Sequence[dict] = (),

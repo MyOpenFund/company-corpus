@@ -19,10 +19,13 @@ are resolved by taking the latest ``filed``.
 from __future__ import annotations
 
 import html
+import itertools
+import math
 import re
 from collections import Counter
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 from .concepts.dictionary import load_dictionary
@@ -80,6 +83,11 @@ _TTM_FLOW_KEYS: tuple[str, ...] = (
     "revenue", "net_income", "operating_income", "gross_profit",
     "dep_amort", "cfo", "capex", "interest_expense",
 )
+
+#: Upper bound on the candidate combinations tried for one TTM metric resting on ambiguous
+#: quarters (spec 14 §5.3). Past it, the metric is marked a gap without trying, conservatively.
+#: The measured maximum is 2 candidates per quarter, so 64 covers 6 ambiguous quarters in a window.
+MAX_COMBINATIONS: int = 64
 
 
 @dataclass
@@ -716,6 +724,9 @@ class PeriodSummary:
     # Keys of ``ttm`` whose value moves or disappears without the derived quarters (spec 13 R3,
     # set by ``_attach_ttm`` when given the filed flow series; empty otherwise).
     ttm_from_derived: frozenset[str] = field(default_factory=frozenset)
+    # TTM key -> the ambiguous quarters ``(concept, period_end)`` it needs (spec 14 §5.3): the key
+    # is absent from ``ttm`` (a gap, never a pick) and would have a value with some candidate.
+    ttm_ambiguous: dict[str, tuple[tuple[str, date], ...]] = field(default_factory=dict)
 
     @property
     def is_financial(self) -> bool | None:
@@ -898,6 +909,10 @@ Q4_RULES = ("ytd9", "sum_of_quarters")
 Q4Rule = Literal["ytd9", "sum_of_quarters"]
 
 
+#: How far before its end ``sum_of_quarters`` looks for a Q4's three prior quarters.
+_PRIOR_QUARTERS_DAYS = 300
+
+
 def _check_q4_rule(q4_rule: str) -> None:
     if q4_rule not in Q4_RULES:
         raise ValueError(f"q4_rule must be one of {Q4_RULES}, got {q4_rule!r}")
@@ -905,9 +920,14 @@ def _check_q4_rule(q4_rule: str) -> None:
 
 def _standalone_quarter(
     series: FlowSeries, key: str, end: date, q4_rule: Q4Rule = "ytd9",
+    blocked: Collection[tuple[str, date]] = (),
 ) -> float | None:
-    """The ~3-month flow ending at ``end``; derive an unreported FY-end quarter."""
+    """The ~3-month flow ending at ``end``; derive an unreported FY-end quarter. None for a
+    ``blocked`` ``(key, end)``: an ambiguous quarter (spec 14 §5.3), neither looked up nor
+    derived, whatever the rule; nor is a blocked quarter one of ``sum_of_quarters``' three."""
     _check_q4_rule(q4_rule)
+    if (key, end) in blocked:
+        return None
     direct = series.quarterly.get(key, {}).get(end)
     if direct is not None:
         return direct
@@ -925,8 +945,8 @@ def _standalone_quarter(
                    if 80 <= (end - q3_end).days <= 100
                    and (fy_start is None or ytd9_start.get(q3_end) in (None, fy_start))]
         return fy - ytd9[q3_ends[0]] if len(q3_ends) == 1 else None
-    quarters = series.quarterly.get(key, {})
-    prior = sorted(q for q in quarters if 0 < (end - q).days < 300)[-3:]
+    quarters = {q: v for q, v in series.quarterly.get(key, {}).items() if (key, q) not in blocked}
+    prior = sorted(q for q in quarters if 0 < (end - q).days < _PRIOR_QUARTERS_DAYS)[-3:]
     if len(prior) != 3 or not 80 <= (end - prior[-1]).days <= 100:
         return None
     if any(not 80 <= (b - a).days <= 100 for a, b in zip(prior, prior[1:])):
@@ -943,18 +963,9 @@ def _quarter_ends(series: FlowSeries) -> list[date]:
     return sorted(ends)
 
 
-def _ttm_flow(
-    series: FlowSeries, key: str, end: date, frequency: str, q4_rule: Q4Rule = "ytd9",
-) -> float | None:
-    """Trailing-twelve-month sum of ``key`` ending at ``end``.
-
-    Annual periods use the fiscal-year value directly; quarterly periods sum the
-    four trailing standalone quarters (deriving the FY-end quarter when needed).
-    Returns None if any of the four quarters cannot be resolved.
-    """
-    _check_q4_rule(q4_rule)
-    if frequency == "annual":
-        return series.annual.get(key, {}).get(end)
+def _ttm_window(series: FlowSeries, end: date) -> list[date] | None:
+    """The four quarter ends a quarterly TTM ending at ``end`` sums, or None (``end`` not a
+    quarter boundary, fewer than four, or a gap of more than ~one quarter between steps)."""
     ends = _quarter_ends(series)
     if end not in ends:
         return None
@@ -962,13 +973,31 @@ def _ttm_flow(
     if idx < 3:
         return None
     window = ends[idx - 3:idx + 1]
-    # Reject windows with a gap (a missing quarter) > ~one quarter between steps.
     for earlier, later in zip(window, window[1:]):
         if not (80 <= (later - earlier).days <= 100):
             return None
+    return window
+
+
+def _ttm_flow(
+    series: FlowSeries, key: str, end: date, frequency: str, q4_rule: Q4Rule = "ytd9",
+    blocked: Collection[tuple[str, date]] = (),
+) -> float | None:
+    """Trailing-twelve-month sum of ``key`` ending at ``end``.
+
+    Annual periods use the fiscal-year value directly; quarterly periods sum the
+    four trailing standalone quarters (deriving the FY-end quarter when needed).
+    Returns None if any of the four quarters cannot be resolved or is ``blocked``.
+    """
+    _check_q4_rule(q4_rule)
+    if frequency == "annual":
+        return series.annual.get(key, {}).get(end)
+    window = _ttm_window(series, end)
+    if window is None:
+        return None
     total = 0.0
     for q_end in window:
-        v = _standalone_quarter(series, key, q_end, q4_rule)
+        v = _standalone_quarter(series, key, q_end, q4_rule, blocked)
         if v is None:
             return None
         total += v
@@ -1068,13 +1097,83 @@ def _prior_year(by_end: dict[tuple[str, date], "PeriodSummary"], freq: str,
     return None
 
 
+def _flows_read(ttm_keys) -> dict[str, frozenset[str]]:
+    """TTM metric key -> the flow keys (of ``ttm_keys``) it reads: those without which
+    :func:`compute_ttm_derived` gives no value for it, all other inputs present."""
+    def metrics(t12: dict) -> set[str]:
+        return set(compute_ttm_derived(t12=t12, avg_assets=1.0, avg_equity=1.0,
+                                       pit_net_debt=1.0))
+
+    full = {k: 1.0 for k in ttm_keys}
+    return {m: frozenset(k for k in ttm_keys if m not in metrics({**full, k: None}))
+            for m in metrics(full)}
+
+
+def _ttm_gaps(series: FlowSeries, s: "PeriodSummary", ttm: dict[str, dict], ttm_from,
+              ambiguous: Mapping[tuple[str, date], Sequence[float]],
+              reads: dict[str, frozenset[str]],
+              q4_rule: Q4Rule = "ytd9") -> dict[str, tuple[tuple[str, date], ...]]:
+    """The TTM keys of ``s`` left without a value that rest on ambiguous quarters (spec 14 §5.3).
+
+    The ambiguous ``(concept, end)`` tried for a key are those of the flows it reads in its
+    window (under ``sum_of_quarters`` also in the 300 days before it: a FY-end quarter of the
+    window is FY minus its three prior quarters). A key is marked when some combination of their
+    candidates, inserted in the quarterly flows, gives it a value: it then holds those of them
+    the value cannot do without (re-blocking one, the others kept at that combination, loses
+    it). Past :data:`MAX_COMBINATIONS` combinations a key is marked without trying, with all of
+    them. Only a non-annual summary is passed: annual TTM reads the fiscal year, never a
+    quarter."""
+    out: dict[str, tuple[tuple[str, date], ...]] = {}
+    for key, flows in reads.items():
+        if key in ttm:
+            continue
+        mine = [pair for pair in ambiguous if pair[0] in flows]
+        if not mine:
+            continue
+        # the window as it would be with those quarters present (their ends then exist)
+        shape = {c: dict(v) for c, v in series.quarterly.items()}
+        for concept, end in mine:
+            shape.setdefault(concept, {})[end] = ambiguous[(concept, end)][0]
+        window = _ttm_window(FlowSeries(shape, series.annual, series.ytd9), s.period_end)
+        if window is None:
+            continue
+        lookback = window[0] - timedelta(days=_PRIOR_QUARTERS_DAYS)
+        pairs = sorted(pair for pair in mine if pair[1] in window or (
+            q4_rule == "sum_of_quarters" and lookback < pair[1] < window[0]))
+        if not pairs:
+            continue
+        if math.prod(len(ambiguous[pair]) for pair in pairs) > MAX_COMBINATIONS:
+            out[key] = tuple(pairs)
+            continue
+        blocked = frozenset(ambiguous) - set(pairs)
+        for values in itertools.product(*(ambiguous[pair] for pair in pairs)):
+            quarterly = {c: dict(v) for c, v in series.quarterly.items()}
+            for (concept, end), value in zip(pairs, values):
+                quarterly.setdefault(concept, {})[end] = value
+            trial = FlowSeries(quarterly, series.annual, series.ytd9, series.annual_start,
+                               series.ytd9_start)
+            if key in ttm_from(trial, blocked):
+                out[key] = tuple(p for p in pairs if key not in ttm_from(trial, blocked | {p}))
+                break
+    return out
+
+
 def _attach_ttm(series: FlowSeries, summaries, *, ttm_keys, q4_rule: Q4Rule = "ytd9",
-                filed_series: FlowSeries | None = None) -> None:
+                filed_series: FlowSeries | None = None,
+                ambiguous: Mapping[tuple[str, date], Sequence[float]] | None = None) -> None:
     """TTM metrics on each summary from ``series``. With ``filed_series`` (the same flows without
     the derived quarters), ``ttm_from_derived`` holds the TTM keys whose value moves or
     disappears without them (spec 13 R3, the definition of ``metrics_from_derived``); without
-    it, the marks stay empty."""
+    it, the marks stay empty.
+
+    ``ambiguous`` maps each ambiguous quarter ``(concept, period_end)`` to its candidate values
+    (spec 14 §5.3). Such a quarter is blocked in every series: no TTM reads it, directly or as
+    FY - 9M. A TTM key that would have a value with some candidate goes to ``ttm_ambiguous``
+    (see :func:`_ttm_gaps`), with no value in ``ttm``."""
     _check_q4_rule(q4_rule)
+    ambiguous = dict(ambiguous or {})
+    blocked_all = frozenset(ambiguous)
+    reads = _flows_read(ttm_keys)
     by_end = {(s.frequency, s.period_end): s for s in summaries if s.period_end}
     for s in summaries:
         if not s.period_end:
@@ -1088,13 +1187,25 @@ def _attach_ttm(series: FlowSeries, summaries, *, ttm_keys, q4_rule: Q4Rule = "y
 
         pit_net_debt = s.derived.get("net_debt", {}).get("value")
 
-        def ttm_from(flows: FlowSeries, _s=s, _avg=avg, _net_debt=pit_net_debt) -> dict[str, dict]:
-            t12 = {k: _ttm_flow(flows, k, _s.period_end, _s.frequency, q4_rule) for k in ttm_keys}
+        def ratios(t12: dict, _s=s, _avg=avg, _net_debt=pit_net_debt) -> dict[str, dict]:
             return compute_ttm_derived(
                 t12=t12, avg_assets=_avg("assets"), avg_equity=_avg("equity"),
                 pit_net_debt=_net_debt, is_financial=_s.is_financial)
 
+        def ttm_from(flows: FlowSeries, blocked: Collection[tuple[str, date]] = blocked_all,
+                     _s=s, _ratios=ratios) -> dict[str, dict]:
+            return _ratios({k: _ttm_flow(flows, k, _s.period_end, _s.frequency, q4_rule, blocked)
+                            for k in ttm_keys})
+
         s.ttm = ttm_from(series)
+        s.ttm_ambiguous = {}
+        if ambiguous and s.frequency != "annual":
+            # Metrics that cannot have a value whatever the flows (a missing average balance or
+            # net debt) are absent for another reason: never a gap, even past the bound.
+            possible = ratios(dict.fromkeys(ttm_keys, 1.0))
+            s.ttm_ambiguous = _ttm_gaps(series, s, s.ttm, ttm_from, ambiguous,
+                                        {m: f for m, f in reads.items() if m in possible},
+                                        q4_rule)
         if filed_series is not None:
             filed = ttm_from(filed_series)
             s.ttm_from_derived = frozenset(
