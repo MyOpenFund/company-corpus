@@ -205,3 +205,14 @@ def test_vault_contract_check_passes():
     assert reasons(checked.notices) == []
     assert checked.columns["mime_type"] == "text/markdown"
     assert checked.columns["local_path"].endswith(".md")
+
+
+def test_accepted_at_has_the_same_key_position_set_or_null():
+    rec = _with_markdown()
+    rec.sources = _sources_of_2024()
+    known = list(rec.to_row())
+    rec.accepted_at = None
+    row = rec.to_row()
+    assert row["accepted_at"] is None
+    assert list(row) == known
+    assert known.index("accepted_at") < known.index("sources")
