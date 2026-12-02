@@ -10,6 +10,7 @@ from company_corpus.concepts.quarters import (
     FORMULA_Q2,
     FORMULA_Q3,
     FORMULA_Q4,
+    _rounding_unit,
     hidden_semiannual,
     metrics_from_derived,
     with_derived_quarters,
@@ -783,6 +784,68 @@ def test_competing_derivations_with_equal_values_give_one():
         assert q4["period_start"] == date(2013, 10, 1)
         assert q4["filing_ref"] == "9M-new"
         assert counters["quarters:ambiguous"] == 0
+
+
+def _change(six, nine_new, nine_old, fy):
+    """A fiscal-year change with explicit inputs: the 2013-12-31 quarter is ``nine_new - six``
+    (``9M - 6M``, first by formula order) and ``fy - nine_old`` (``FY - 9M``)."""
+    return [row("capex", "semiannual", "2013-04-01", "2013-09-30", six, "2013-11-01", "6M-new"),
+            row("capex", "ytd9", "2013-04-01", "2013-12-31", nine_new, "2014-02-01", "9M-new"),
+            row("capex", "ytd9", "2013-01-01", "2013-09-30", nine_old, "2013-11-01", "9M-old"),
+            row("capex", "annual", "2013-01-01", "2013-12-31", fy, "2014-03-01", "FY-old")]
+
+
+def test_candidates_within_one_rounding_unit_agree():
+    """Inputs in whole millions: 1,040,000,000 and 1,039,000,000 are one unit apart, so agree."""
+    counters = Counter()
+    rows = _change(30_000_000_000, 31_040_000_000, 40_000_000_000, 41_039_000_000)
+    (q4,) = derived(with_derived_quarters(rows, counters=counters))
+    assert q4["value"] == Decimal(1_040_000_000) and q4["derived"] == FORMULA_Q3
+    assert counters["quarters:agreed_within_rounding"] == 1
+    assert counters["quarters:ambiguous"] == 0
+
+
+def test_candidates_one_unit_beyond_tolerance_are_ambiguous():
+    counters = Counter()
+    rows = _change(30_000_000, 31_000_000, 40_000_000, 41_002_000)  # inputs in thousands, 2,000 apart
+    assert derived(with_derived_quarters(rows, counters=counters)) == []
+    assert counters["quarters:ambiguous"] == 1
+    assert counters["quarters:agreed_within_rounding"] == 0
+
+
+def test_difference_exactly_at_tolerance_agrees():
+    counters = Counter()
+    rows = _change(30_000_000, 31_000_000, 40_000_000, 41_001_000)  # thousands, exactly 1,000
+    (q4,) = derived(with_derived_quarters(rows, counters=counters))
+    assert q4["value"] == Decimal(1_000_000)
+    assert counters["quarters:agreed_within_rounding"] == 1
+
+
+def test_non_integral_input_gives_unit_one():
+    counters = Counter()
+    rows = _change(Decimal("30000000.5"), 31_000_000, 40_000_000, 41_001_000)
+    assert _rounding_unit([Decimal("1000000.5")]) == 1
+    assert derived(with_derived_quarters(rows, counters=counters)) == []
+    assert counters["quarters:ambiguous"] == 1
+
+
+def test_rounding_unit_capped_at_a_million():
+    assert _rounding_unit([5_000_000_000, 2_000_000_000]) == 1_000_000
+    assert _rounding_unit([1_234]) == 1
+    assert _rounding_unit([12_000]) == 1_000
+
+
+def test_three_candidates_two_agree_one_far_is_ambiguous():
+    """The spread is measured over every candidate, not between pairs."""
+    counters = Counter()
+    # candidates of the 2013-12-31 quarter: 9M-new - 6M = 14,000 (start 04-01), FY - 9M-old =
+    # 14,000 (start 01-01), and a third from another entity-wide pair 17,000 (9M-alt - 6M-alt)
+    rows = _change(30_000, 44_000, 46_000, 60_000)
+    rows.append(row("capex", "semiannual", "2013-04-01", "2013-09-30", 27_000, "2013-11-02",
+                    "6M-alt", unit="USD"))
+    out = with_derived_quarters(rows, counters=counters)
+    assert "2013-12-31" not in by_end(out)
+    assert counters["quarters:ambiguous"] == 1
 
 
 def _sorted_by_quarter_key(rows):

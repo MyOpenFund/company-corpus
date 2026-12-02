@@ -13,14 +13,16 @@ whichever selected input vintage is known last. Selection rows carry their lates
 that is usually a re-filing (next year's comparative) rather than the first publication;
 summaries date a derived value by the later of its inputs' FIRST filings instead
 (``concepts.summaries``). A derived span outside F1's quarterly band is no quarter and is not
-produced (``quarters:not_a_quarter``). Competing derivations of one quarter that disagree give
-none (``quarters:ambiguous``, spec 13 D4). The store is never touched.
+produced (``quarters:not_a_quarter``). Competing derivations of one quarter that disagree beyond
+the published rounding give none (``quarters:ambiguous``, spec 13 D4 with rounding tolerance).
+The store is never touched.
 """
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 from company_corpus.concepts.dictionary import Dictionary, load_dictionary
 from company_corpus.concepts.summaries import (F1_DURATION_BANDS, _derived_inputs,
@@ -43,6 +45,11 @@ PAIRS: tuple[tuple[str, str, str], ...] = (
 #: A derived span (days = end - start + 1) must fall in F1's quarterly band.
 QUARTER_BAND: tuple[int, int] = next((lo, hi) for f, lo, hi in F1_DURATION_BANDS
                                      if f == "quarterly")
+#: A rounding unit is one of the published figure's: candidates of a quarter agree when their
+#: spread is at most ``ROUNDING_UNITS`` units (``_rounding_unit`` of the key's input values).
+ROUNDING_UNITS: int = 1
+#: The inferred rounding unit never exceeds this (whole millions).
+ROUNDING_CAP: int = 10**6
 _LOCATION = "derived"
 #: The provenance a derived row takes from the input known last.
 _KNOWN = ("known_at", "filing_ref", "source_doc_id", "review_status")
@@ -76,8 +83,9 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
 
     Competing derivations (spec 13 D4): every candidate of a quarter key (all ``PAIRS``, all input
     pairs, e.g. ``9M - 6M`` and ``FY - 9M`` across a fiscal-year change, or two entities' spans
-    in a merger year) is collected first, then emitted. Candidates holding two or more distinct
-    values give no row (``quarters:ambiguous``, one per key). Candidates that agree give one row:
+    in a merger year) is collected first, then emitted. Candidates whose spread exceeds
+    ``ROUNDING_UNITS`` rounding units of their inputs give no row (``quarters:ambiguous``, one per key); equal or within-rounding
+    candidates agree (the latter counted in ``quarters:agreed_within_rounding``) and give one row:
     the smallest by (formula order in ``PAIRS``, earlier input ``valid_date``, earlier input
     ``period_start``, later input ``filing_ref``, later input ``source_doc_id``), then, as a
     total-order fallback outside the spec, the earlier input's ``filing_ref``, the derived
@@ -109,6 +117,47 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
     d = dictionary if dictionary is not None else load_dictionary()
     counters = counters if counters is not None else Counter()
     rows = list(rows)
+    out: list[dict] = []
+    # phase 2: one row per key whose candidates agree; none where they disagree
+    for found in _candidates(rows, d, counters).values():
+        if not _agree(found):
+            counters["quarters:ambiguous"] += 1
+            continue
+        if len({q["value"] for _, q, _, _ in found}) > 1:
+            counters["quarters:agreed_within_rounding"] += 1
+        out.append(min(found, key=lambda c: c[0])[1])
+    out.sort(key=lambda r: (r["concept"], r["valid_date"], r["entity_scheme"], r["entity_value"],
+                            r["basis"], r["source_code"], r["unit"]))
+    return rows + out
+
+
+def _rounding_unit(values: Iterable[Decimal | float | int]) -> int:
+    """The power of ten the values are all multiples of, at most ``ROUNDING_CAP``: the published
+    rounding (whole millions, thousands...) inferred from the figures, as rows carry no XBRL
+    ``decimals``. 1 when a value is not integral or no value is non-zero."""
+    values = [v for v in values if v]
+    if not values or any(v != int(v) for v in values):
+        return 1
+    unit = ROUNDING_CAP
+    for v in values:
+        while unit > 1 and int(v) % unit:
+            unit //= 10
+    return unit
+
+
+def _agree(found: list[tuple[tuple, dict, dict, dict]]) -> bool:
+    """True when the spread of the candidates' values is within ``ROUNDING_UNITS`` rounding units
+    of every input value of the key."""
+    vals = [q["value"] for _, q, _, _ in found]
+    unit = _rounding_unit(x["value"] for _, _, later, earlier in found for x in (later, earlier))
+    return max(vals) - min(vals) <= ROUNDING_UNITS * unit
+
+
+def _candidates(rows: list[dict], d: Dictionary,
+                counters: Counter) -> dict[tuple, list[tuple[tuple, dict, dict, dict]]]:
+    """Phase 1 of :func:`with_derived_quarters`: every candidate derivation per quarter key,
+    whatever the row order, as ``(order, derived_row, later_input, earlier_input)``. Counts
+    ``quarters:not_year_to_date`` and ``quarters:not_a_quarter``."""
     eligible = _eligible(d)
     have = {_quarter_key(r) for r in rows if r["frequency"] == "quarterly"}
     groups: dict[tuple, dict[str, list[dict]]] = {}
@@ -122,8 +171,7 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
         groups.setdefault(key, {}).setdefault(r["frequency"], []).append(r)
     lo, hi = QUARTER_BAND
     within = _within_year_spans(rows)
-    # phase 1: every candidate derivation per quarter key, whatever the row order
-    candidates: dict[tuple, list[tuple[tuple, dict]]] = {}
+    candidates: dict[tuple, list[tuple[tuple, dict, dict, dict]]] = {}
     for by_freq in groups.values():
         for rank, (earlier_f, later_f, formula) in enumerate(PAIRS):
             for later in by_freq.get(later_f, ()):
@@ -152,17 +200,8 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
                              # total-order fallback (not in spec D4): equal rows either way
                              str(earlier.get("filing_ref") or ""), _utc(q["known_at"]),
                              str(later.get("original_tag") or ""), str(later["unit"]))
-                    candidates.setdefault(_quarter_key(q), []).append((order, q))
-    # phase 2: one row per key whose candidates agree; none where they disagree
-    out: list[dict] = []
-    for found in candidates.values():
-        if len({q["value"] for _, q in found}) > 1:
-            counters["quarters:ambiguous"] += 1
-            continue
-        out.append(min(found, key=lambda c: c[0])[1])
-    out.sort(key=lambda r: (r["concept"], r["valid_date"], r["entity_scheme"], r["entity_value"],
-                            r["basis"], r["source_code"], r["unit"]))
-    return rows + out
+                    candidates.setdefault(_quarter_key(q), []).append((order, q, later, earlier))
+    return candidates
 
 
 def _within_year_spans(rows: list[dict]) -> dict[tuple[str, str], set[tuple[date, date]]]:
