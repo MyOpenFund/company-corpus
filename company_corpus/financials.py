@@ -94,6 +94,10 @@ class FlowSeries:
     quarterly: dict[str, dict[date, float]]
     annual: dict[str, dict[date, float]]
     ytd9: dict[str, dict[date, float]]
+    # concept key -> {period_end: period_start} of the kept annual / 9-month row; empty when the
+    # source carries no starts. FY - 9M pairs the two sharing a start (as the derived quarters do).
+    annual_start: dict[str, dict[date, date]] = field(default_factory=dict)
+    ytd9_start: dict[str, dict[date, date]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -859,6 +863,7 @@ def _build_flow_series(flat, currency, *, concepts_by_key=CONCEPTS_BY_KEY, ttm_k
     annual: dict[str, dict[date, float]] = {}
     ytd9: dict[str, dict[date, float]] = {}
     buckets = {"quarterly": quarterly, "annual": annual, "ytd9": ytd9}
+    starts: dict[str, dict[str, dict[date, date]]] = {"annual": {}, "ytd9": {}}
     for key in ttm_keys:
         concept = concepts_by_key.get(key)
         if concept is None:
@@ -874,8 +879,12 @@ def _build_flow_series(flat, currency, *, concepts_by_key=CONCEPTS_BY_KEY, ttm_k
                 continue
             grouped.setdefault((bucket, end), []).append(p)
         for (bucket, end), cands in grouped.items():
-            buckets[bucket].setdefault(key, {})[end] = _choose(cands)["val"]
-    return FlowSeries(quarterly=quarterly, annual=annual, ytd9=ytd9)
+            chosen = _choose(cands)
+            buckets[bucket].setdefault(key, {})[end] = chosen["val"]
+            if bucket in starts:
+                starts[bucket].setdefault(key, {})[end] = _to_date(chosen.get("start"))
+    return FlowSeries(quarterly=quarterly, annual=annual, ytd9=ytd9,
+                      annual_start=starts["annual"], ytd9_start=starts["ytd9"])
 
 
 #: How an unreported fiscal-year-end quarter is rebuilt. ``ytd9`` (F1): FY - 9-month YTD.
@@ -906,11 +915,16 @@ def _standalone_quarter(
     if fy is None:
         return None
     if q4_rule == "ytd9":
-        # The FY-end quarter (Q4) = FY total - 9-month YTD ending ~one quarter earlier.
-        # Two can qualify (a merger, a changed calendar): the latest, whatever the row order.
+        # The FY-end quarter (Q4) = FY total - the 9-month YTD of the same fiscal year, the one
+        # ending ~one quarter earlier and sharing the FY's start. Starts unknown on either side:
+        # the 9M ending in that window, if there is exactly one.
         ytd9 = series.ytd9.get(key, {})
-        q3_ends = [q3_end for q3_end in ytd9 if 80 <= (end - q3_end).days <= 100]
-        return fy - ytd9[max(q3_ends)] if q3_ends else None
+        fy_start = series.annual_start.get(key, {}).get(end)
+        ytd9_start = series.ytd9_start.get(key, {})
+        q3_ends = [q3_end for q3_end in ytd9
+                   if 80 <= (end - q3_end).days <= 100
+                   and (fy_start is None or ytd9_start.get(q3_end) in (None, fy_start))]
+        return fy - ytd9[q3_ends[0]] if len(q3_ends) == 1 else None
     quarters = series.quarterly.get(key, {})
     prior = sorted(q for q in quarters if 0 < (end - q).days < 300)[-3:]
     if len(prior) != 3 or not 80 <= (end - prior[-1]).days <= 100:

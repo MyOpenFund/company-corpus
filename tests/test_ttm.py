@@ -271,3 +271,35 @@ def test_attach_ttm_from_flat_leaves_marks_empty():
                          concepts_by_key=CONCEPTS_BY_KEY)
     assert any(s.ttm for s in summaries)
     assert all(s.ttm_from_derived == frozenset() for s in summaries)
+
+
+def _fy_9m(ytd9, ytd9_start, fy_start=date(2020, 1, 1)):
+    end = date(2020, 12, 31)
+    return FlowSeries(
+        quarterly={}, annual={"revenue": {end: 400.0}}, ytd9={"revenue": ytd9},
+        annual_start={"revenue": {end: fy_start}} if fy_start else {},
+        ytd9_start={"revenue": ytd9_start} if ytd9_start else {})
+
+
+def test_fy_minus_9m_uses_the_9m_sharing_the_fiscal_year_start():
+    s = _fy_9m({date(2020, 9, 30): 300.0, date(2020, 9, 27): 290.0},
+               {date(2020, 9, 30): date(2020, 1, 1), date(2020, 9, 27): date(2019, 12, 29)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) == 100.0
+
+
+def test_fy_minus_9m_never_takes_the_latest_by_default():
+    s = _fy_9m({date(2020, 9, 30): 290.0, date(2020, 9, 27): 300.0},
+               {date(2020, 9, 30): date(2019, 12, 29), date(2020, 9, 27): date(2020, 1, 1)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) == 100.0
+
+
+def test_no_9m_sharing_the_start_gives_none():
+    s = _fy_9m({date(2020, 9, 30): 290.0}, {date(2020, 9, 30): date(2019, 12, 29)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) is None
+
+
+def test_without_starts_a_single_9m_still_works_several_give_none():
+    one = _fy_9m({date(2020, 9, 30): 300.0}, None, fy_start=None)
+    assert _standalone_quarter(one, "revenue", date(2020, 12, 31)) == 100.0
+    two = _fy_9m({date(2020, 9, 30): 300.0, date(2020, 9, 27): 290.0}, None, fy_start=None)
+    assert _standalone_quarter(two, "revenue", date(2020, 12, 31)) is None
