@@ -197,10 +197,12 @@ def fundamentals_rows(rows: Iterable[dict], summaries: Iterable[PeriodSummary], 
       ``period_accession`` None for an empty accession. ``ytd9`` rows and hidden 6-month rows
       are left out; every instant is kept.
       A **concept gap row** (spec 14 §5.4) stands for each ambiguous quarter
-      (:func:`~company_corpus.concepts.quarters.ambiguous_quarters`), placed among the concept
-      rows as a derived row of its key would be: the record's key fields, ``known_at``,
-      ``filing_ref``, ``source_doc_id`` and ``candidates``, with ``value`` and ``period_start``
-      None, ``derived`` :data:`AMBIGUOUS`, ``location`` ``"derived"``, ``original_tag`` None,
+      (:func:`~company_corpus.concepts.quarters.ambiguous_quarters`). When ``rows`` hold no
+      derived quarters, it is placed among the concept rows as a derived row of its key would
+      be (the derived tail, in its order); when they already hold them, that tail is part of
+      ``rows`` and the gap rows come after the concept rows, in the same order. It holds the
+      record's key fields, ``known_at``, ``filing_ref``, ``source_doc_id`` and ``candidates``,
+      with ``value`` and ``period_start`` None, ``derived`` :data:`AMBIGUOUS`, ``location`` ``"derived"``, ``original_tag`` None,
       ``conflict`` the OR and ``on_statement`` the AND of all its candidates' inputs,
       ``review_status`` and ``dictionary_version`` from the candidate that makes the gap
       visible, and its period's ``period_published`` / ``period_accession`` as any row: every
@@ -235,7 +237,10 @@ def fundamentals_rows(rows: Iterable[dict], summaries: Iterable[PeriodSummary], 
     quarters = with_quarters(rows, d)
     hidden = hidden_semiannual(quarters)  # an ambiguous quarter is no quarter for the hiding
     ambiguities = _ambiguities(rows, d)
-    if ambiguities:  # the gap rows join with_quarters' derived tail, in its order
+    if ambiguities:
+        # the gap rows join with_quarters' derived tail, in its order: exact for selection rows
+        # without derived quarters; rows that already hold them leave an empty tail, so the gap
+        # rows then come after the concept rows
         n = len(rows)
         quarters = quarters[:n] + sorted(quarters[n:] + _gap_rows(ambiguities),
                                          key=_derived_order)
