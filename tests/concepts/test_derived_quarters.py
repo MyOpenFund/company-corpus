@@ -831,8 +831,10 @@ def test_difference_exactly_at_tolerance_agrees():
 
 
 def test_non_integral_input_gives_unit_one():
+    """Spread exactly 1,000 (1,000,000 vs 1,001,000), inputs otherwise in thousands: a .5 input
+    makes the unit 1, so they are ambiguous (at unit 1,000 they would agree)."""
     counters = Counter()
-    rows = _change(Decimal("30000000.5"), 31_000_000, 40_000_000, 41_001_000)
+    rows = _change(Decimal("30000000.5"), Decimal("31000000.5"), 40_000_000, 41_001_000)
     assert _rounding_unit([Decimal("1000000.5")]) == 1
     assert derived(with_derived_quarters(rows, counters=counters)) == []
     assert counters["quarters:ambiguous"] == 1
