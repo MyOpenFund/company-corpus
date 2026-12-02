@@ -464,3 +464,26 @@ def test_several_9m_unknown_start_does_not_count_as_sharing():
     s = _fy_9m({date(2020, 9, 30): 289.0, date(2020, 9, 27): 301.0},
                {date(2020, 9, 27): date(2019, 12, 29)})
     assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) is None
+
+
+# --- R3: several 9M sharing the FY start: the agreement step over the shared set -------------
+
+def test_two_equal_9m_both_sharing_the_fy_start_give_q4():
+    s = _fy_9m({date(2020, 9, 30): 300.0, date(2020, 9, 27): 300.0},
+               {date(2020, 9, 30): date(2020, 1, 1), date(2020, 9, 27): date(2020, 1, 1)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) == 100.0
+
+
+def test_two_disagreeing_9m_both_sharing_the_fy_start_give_none():
+    s = _fy_9m({date(2020, 9, 30): 300.0, date(2020, 9, 27): 287.0},
+               {date(2020, 9, 30): date(2020, 1, 1), date(2020, 9, 27): date(2020, 1, 1)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) is None
+
+
+def test_agreement_is_over_the_shared_9ms_only_when_several_share():
+    """Two 9M share the FY start and agree; a third, starting elsewhere, disagrees: it is not
+    one of the fiscal year's, so the shared two give Q4 (the earliest-ending one)."""
+    a, b, c = date(2020, 9, 27), date(2020, 9, 30), date(2020, 10, 2)
+    s = _fy_9m({a: 300.0, b: 300.0, c: 250.0},
+               {a: date(2020, 1, 1), b: date(2020, 1, 1), c: date(2019, 12, 29)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) == 100.0

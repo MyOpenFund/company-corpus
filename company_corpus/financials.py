@@ -939,25 +939,26 @@ def _standalone_quarter(
         # 80-100 days before the FY end. Exactly one such 9M: use it, whatever its start (52/53-week
         # filers tag it a few days off the FY start: ConAgra 05-28 vs 05-30). Several: (1) exactly
         # one whose KNOWN start equals the KNOWN FY start (an unknown start never counts as
-        # sharing); else (2) if all their Q4 agree within the D4 rounding tolerance (Jacobs: two
-        # 9M, same start, FY start tagged apart), the earliest-ending one (deterministic, no pick
-        # is made as the values agree); else None. Never "the latest".
+        # sharing); else (2) the agreement step, over the 9Ms sharing the FY start when two or
+        # more do, else over all of them (Jacobs: two 9M, same start, FY start tagged apart): if
+        # their Q4 agree within the D4 rounding tolerance, the earliest-ending one
+        # (deterministic, no pick is made as the values agree); else None. Never "the latest".
         ytd9 = series.ytd9.get(key, {})
         fy_start = series.annual_start.get(key, {}).get(end)
         ytd9_start = series.ytd9_start.get(key, {})
-        q3_ends = [q3_end for q3_end in ytd9 if 80 <= (end - q3_end).days <= 100]
+        q3_ends = sorted(q3_end for q3_end in ytd9 if 80 <= (end - q3_end).days <= 100)
         if len(q3_ends) == 1:
             return fy - ytd9[q3_ends[0]]
         if len(q3_ends) > 1:
             shared = [q for q in q3_ends if fy_start is not None and ytd9_start.get(q) == fy_start]
             if len(shared) == 1:
                 return fy - ytd9[shared[0]]
-            if not shared:
-                from .concepts.quarters import ROUNDING_UNITS, _rounding_unit  # lazy: no cycle
-                q4s = [fy - ytd9[q] for q in q3_ends]
-                unit = _rounding_unit([fy, *(ytd9[q] for q in q3_ends)])
-                if max(q4s) - min(q4s) <= ROUNDING_UNITS * unit:
-                    return fy - ytd9[min(q3_ends)]
+            pool = shared or q3_ends
+            from .concepts.quarters import ROUNDING_UNITS, _rounding_unit  # lazy: no cycle
+            q4s = [fy - ytd9[q] for q in pool]
+            unit = _rounding_unit([fy, *(ytd9[q] for q in pool)])
+            if max(q4s) - min(q4s) <= ROUNDING_UNITS * unit:
+                return fy - ytd9[pool[0]]
         return None
     quarters = {q: v for q, v in series.quarterly.get(key, {}).items() if (key, q) not in blocked}
     prior = sorted(q for q in quarters if 0 < (end - q).days < _PRIOR_QUARTERS_DAYS)[-3:]
