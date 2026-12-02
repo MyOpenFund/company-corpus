@@ -14,6 +14,7 @@ from company_corpus.concepts.quarters import (
     AMBIGUOUS,
     ambiguous_quarters,
     hidden_semiannual,
+    metrics_from_ambiguous,
     metrics_from_derived,
     with_derived_quarters,
 )
@@ -942,3 +943,38 @@ def test_ambiguities_return_derived_shaped_candidate_rows():
                                        load_dictionary())
     assert [r["derived"] for r in cand_rows] == ["9M - 6M", "FY - 9M"]
     assert all(r["frequency"] == "quarterly" for r in cand_rows)
+
+
+def test_margin_needing_an_ambiguous_revenue_is_marked():
+    s = _summary({"net_income": _v(30000)})
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(1000), _v(1200)]})
+    assert marks["net_margin"] == ("revenue",)
+
+
+def test_metric_not_needing_it_is_not_marked():
+    s = _summary({"cfo": _v(100), "capex": _v(40)})
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(1000), _v(1200)]})
+    assert "free_cash_flow" not in marks
+
+
+def test_metric_missing_another_input_is_not_marked():
+    s = _summary({"cfo": _v(100)})
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(1000), _v(1200)]})
+    assert "net_margin" not in marks
+
+
+def test_metrics_from_ambiguous_no_alternatives_and_leave_one_out():
+    s = _summary({"net_income": _v(30000), "cfo": _v(5)})
+    assert metrics_from_ambiguous(s, {}) == {}
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(1000)], "capex": [_v(1), _v(2)]})
+    assert marks["net_margin"] == ("revenue",)
+    assert marks["free_cash_flow"] == ("capex",)
+
+
+def test_metrics_from_ambiguous_past_the_bound(monkeypatch):
+    import company_corpus.concepts.quarters as quarters
+    monkeypatch.setattr(quarters, "MAX_COMBINATIONS", 1)
+    s = _summary({"net_income": _v(30000), "cfo": _v(5)})
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(1000), _v(1200)]})
+    assert marks["net_margin"] == ("revenue",)
+    assert "free_cash_flow" not in marks

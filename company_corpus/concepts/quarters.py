@@ -20,17 +20,20 @@ The store is never touched.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+import itertools
+import math
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from company_corpus.concepts.dictionary import Dictionary, load_dictionary
 from company_corpus.concepts.summaries import (F1_DURATION_BANDS, _derived_inputs,
                                                derived_formula)
-from company_corpus.financials import PeriodSummary, compute_derived
+from company_corpus.financials import MAX_COMBINATIONS, PeriodSummary, compute_derived
 
 __all__ = ["AMBIGUOUS", "FORMULA_Q2", "FORMULA_Q3", "FORMULA_Q4", "PAIRS", "QUARTER_BAND",
-           "ambiguous_quarters", "hidden_semiannual", "metrics_from_derived",
+           "ambiguous_quarters", "hidden_semiannual", "metrics_from_ambiguous",
+           "metrics_from_derived",
            "with_derived_quarters"]
 
 FORMULA_Q2 = "6M - Q1"
@@ -374,3 +377,47 @@ def metrics_from_derived(summary: PeriodSummary) -> frozenset[str]:
                               summary.debt_rule)
     return frozenset(k for k, m in full.items()
                      if k not in without or without[k].get("value") != m.get("value"))
+
+
+def metrics_from_ambiguous(summary: PeriodSummary,
+                           alternatives: Mapping[str, Sequence[dict]]) -> dict[str, tuple[str, ...]]:
+    """Point-in-time metrics of ``summary`` left without a value that rest on ambiguous
+    concepts (spec 14 §5.3). ``alternatives`` maps a concept with no value (competing
+    derivations disagree) to its candidate entries, shaped like ``summary.values``. Nothing
+    picks a candidate: this only marks.
+
+    A metric is marked when, without the ambiguous concepts, it is absent or None, and with
+    some combination of one candidate per concept it is present and not None. It then holds
+    the concepts whose insertion changes that metric (leave-one-out: dropping one concept from
+    that combination loses the metric), sorted; all of them when none can be isolated. A metric
+    missing another input stays unmarked. Past :data:`MAX_COMBINATIONS` combinations (read at
+    call time) no combination is tried: a metric is marked, with all the concepts, when it is
+    absent without them and is not impossible whatever the flows, tested as present with the
+    first candidate of every concept.
+    """
+    concepts = sorted(c for c, cands in alternatives.items() if cands)
+    if not concepts:
+        return {}
+    base = {k: v for k, v in summary.values.items() if k not in alternatives}
+
+    def derive(values: dict) -> dict:
+        d = compute_derived(values, summary.frequency, summary.currency, summary.is_financial,
+                            summary.debt_rule)
+        return {k: m for k, m in d.items() if m.get("value") is not None}
+
+    absent = derive(base)
+    names = tuple(concepts)
+    out: dict[str, tuple[str, ...]] = {}
+    if math.prod(len(alternatives[c]) for c in concepts) > MAX_COMBINATIONS:
+        first = derive({**base, **{c: alternatives[c][0] for c in concepts}})
+        return {k: names for k in first if k not in absent}
+    for combo in itertools.product(*(alternatives[c] for c in concepts)):
+        with_all = derive({**base, **dict(zip(concepts, combo))})
+        for key in with_all:
+            if key in absent or key in out:
+                continue
+            kept = tuple(c for c in concepts
+                         if key not in derive({**base, **{x: v for x, v in zip(concepts, combo)
+                                                          if x != c}}))
+            out[key] = kept or names
+    return dict(sorted(out.items()))
