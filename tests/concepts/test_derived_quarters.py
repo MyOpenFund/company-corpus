@@ -946,9 +946,10 @@ def test_ambiguous_quarters_is_deterministic_and_leaves_counters_alone():
 
 def test_ambiguities_return_derived_shaped_candidate_rows():
     from company_corpus.concepts.quarters import _ambiguities
-    ((rec, cand_rows),) = _ambiguities(_fiscal_year_change(fy_value=59931),
+    ((rec, cand_rows, seen),) = _ambiguities(_fiscal_year_change(fy_value=59931),
                                        load_dictionary())
     assert [r["derived"] for r in cand_rows] == ["9M - 6M", "FY - 9M"]
+    assert seen is cand_rows[1] and seen["filing_ref"] == rec["filing_ref"] == "FY-old"
     assert all(r["frequency"] == "quarterly" for r in cand_rows)
 
 

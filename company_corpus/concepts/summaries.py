@@ -286,7 +286,7 @@ def _ambiguous_flows(rows: Sequence[dict],
     from .quarters import _ambiguities  # quarters imports this module's bands
 
     out: dict[tuple[str, date], tuple[float, ...]] = {}
-    for rec, candidates in _ambiguities(list(rows), d):
+    for rec, candidates, _ in _ambiguities(list(rows), d):
         key = (rec["concept"], rec["valid_date"])
         out[key] = out.get(key, ()) + tuple(float(c["value"]) for c in candidates)
     return out

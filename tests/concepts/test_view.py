@@ -292,6 +292,24 @@ def test_ambiguous_quarter_at_a_6m_end_keeps_the_6m_visible():
     assert len(_concepts(out, "capex", "2024-06-30", "semiannual")) == 2
 
 
+
+def test_concept_gap_row_has_every_key_of_a_filed_row():
+    """M3: a gap row carries every key a selection row has, ``review_status`` from the candidate
+    that made the gap visible (FY - 9M, known with ``FY-old``) and ``dictionary_version`` from
+    its inputs. Only ``candidates`` is its own; ``value`` and ``period_start`` are None."""
+    from .test_derived_quarters import _fiscal_year_change
+
+    rows = [{**r, "dictionary_version": "9.9",
+             "review_status": "pending" if r["filing_ref"] == "FY-old" else "reviewed"}
+            for r in _fiscal_year_change(fy_value=59931, filed_q1=True)]
+    out = fundamentals_rows(rows, _summaries(rows))
+    (gap,) = _gap(out)
+    filed = next(r for r in out if r["kind"] == KIND_CONCEPT and r["derived"] is None)
+    assert set(gap) >= set(filed)
+    assert set(gap) - set(filed) == {"candidates"}
+    assert gap["filing_ref"] == "FY-old"
+    assert (gap["review_status"], gap["dictionary_version"]) == ("pending", "9.9")
+
 def test_view_rejects_rows_of_two_entities():
     rows = _ttm_rows_for((2024,))
     other = [{**r, "entity_value": "0000000002"} for r in rows]

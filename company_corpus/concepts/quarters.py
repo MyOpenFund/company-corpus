@@ -153,10 +153,12 @@ _INPUT_FIELDS = ("frequency", "period_start", "valid_date", "value", "original_t
                  "filing_ref", "source_doc_id", "known_at")
 
 
-def _ambiguities(rows: list[dict], d: Dictionary) -> list[tuple[dict, list[dict]]]:
+def _ambiguities(rows: list[dict], d: Dictionary) -> list[tuple[dict, list[dict], dict]]:
     """Each quarter key whose candidates disagree (the keys :func:`with_derived_quarters` drops),
-    as ``(record, candidate derived rows)``, sorted like derived rows; candidates in D4 order.
-    Uses :func:`_candidates` with a throwaway counter."""
+    as ``(record, candidate derived rows, seen)``, sorted like derived rows; candidates in D4
+    order; ``seen`` the candidate row that makes the ambiguity visible (the record's
+    ``known_at``, ``filing_ref`` and ``source_doc_id`` are its). Uses :func:`_candidates` with a
+    throwaway counter."""
     out = []
     for found in _candidates(rows, d, Counter()).values():
         if _agree(found):
@@ -173,7 +175,7 @@ def _ambiguities(rows: list[dict], d: Dictionary) -> list[tuple[dict, list[dict]
         rec.update(frequency="quarterly", known_at=seen["known_at"],
                    filing_ref=seen.get("filing_ref"), source_doc_id=seen.get("source_doc_id"),
                    candidates=[_candidate_record(c) for c in found])
-        out.append((rec, [c[1] for c in found]))
+        out.append((rec, [c[1] for c in found], seen))
     out.sort(key=lambda t: _derived_order(t[0]))
     return out
 
@@ -195,7 +197,7 @@ def ambiguous_quarters(rows: Iterable[dict], dictionary: Dictionary | None = Non
     disagreeing input is selected; before that the quarter is an ordinary derived row.
     """
     d = dictionary if dictionary is not None else load_dictionary()
-    return [rec for rec, _ in _ambiguities(list(rows), d)]
+    return [rec for rec, _, _ in _ambiguities(list(rows), d)]
 
 
 def _rounding_unit(values: Iterable[Decimal | float | int]) -> int:

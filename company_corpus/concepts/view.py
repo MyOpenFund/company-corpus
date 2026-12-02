@@ -95,25 +95,30 @@ def _concept_rows(rows: list[dict], summaries: list[PeriodSummary],
     return out
 
 
-def _gap_rows(ambiguities: list[tuple[dict, list[dict]]]) -> list[dict]:
+def _gap_rows(ambiguities: list[tuple[dict, list[dict], dict]]) -> list[dict]:
     """The concept gap rows (spec 14 §5.4) of ``_ambiguities``' records, shaped as
-    :func:`with_quarters` rows: no value, no start (the candidates may start on different days),
-    ``conflict`` the OR and ``on_statement`` the AND of all the candidates' inputs."""
+    :func:`with_quarters` rows, with every key a selection row has: no value, no start (the
+    candidates may start on different days), ``conflict`` the OR and ``on_statement`` the AND of
+    all the candidates' inputs, ``review_status`` and ``dictionary_version`` from the candidate
+    that makes the gap visible (as its ``known_at``, ``filing_ref`` and ``source_doc_id``; a
+    candidate takes them from its inputs)."""
     return [{**rec, "value": None, "period_start": None, "derived": AMBIGUOUS,
              "location": "derived", "original_tag": None,
              "conflict": any(bool(c.get("conflict")) for c in cands),
-             "on_statement": all(bool(c.get("on_statement")) for c in cands)}
-            for rec, cands in ambiguities]
+             "on_statement": all(bool(c.get("on_statement")) for c in cands),
+             "review_status": seen.get("review_status"),
+             "dictionary_version": seen.get("dictionary_version")}
+            for rec, cands, seen in ambiguities]
 
 
-def _point_in_time_gaps(ambiguities: list[tuple[dict, list[dict]]], d: Dictionary
+def _point_in_time_gaps(ambiguities: list[tuple[dict, list[dict], dict]], d: Dictionary
                         ) -> dict[date, dict[str, list[dict]]]:
     """Per quarter end, each ambiguous concept's candidates as summary values (the
     ``alternatives`` of :func:`~company_corpus.concepts.quarters.metrics_from_ambiguous`); keys of
     two units on one date pool their candidates."""
     namespaces = sorted({t.ns for t in d.tag_specs().values()})
     out: dict[date, dict[str, list[dict]]] = {}
-    for rec, cands in ambiguities:
+    for rec, cands, _ in ambiguities:
         out.setdefault(rec["valid_date"], {}).setdefault(rec["concept"], []).extend(
             _value(c, d, namespaces) for c in cands)
     return out
@@ -196,9 +201,11 @@ def fundamentals_rows(rows: Iterable[dict], summaries: Iterable[PeriodSummary], 
       rows as a derived row of its key would be: the record's key fields, ``known_at``,
       ``filing_ref``, ``source_doc_id`` and ``candidates``, with ``value`` and ``period_start``
       None, ``derived`` :data:`AMBIGUOUS`, ``location`` ``"derived"``, ``original_tag`` None,
-      ``conflict`` the OR and ``on_statement`` the AND of all its candidates' inputs, and its
-      period's ``period_published`` / ``period_accession`` as any row. Other concept rows have
-      no ``candidates`` key.
+      ``conflict`` the OR and ``on_statement`` the AND of all its candidates' inputs,
+      ``review_status`` and ``dictionary_version`` from the candidate that makes the gap
+      visible, and its period's ``period_published`` / ``period_accession`` as any row: every
+      key a selection row has, plus ``candidates``. Other concept rows have no ``candidates``
+      key.
     - **Metric rows**, summaries in the given order (no period end, or a hidden 6-month end,
       skipped), each summary's point-in-time block then its TTM block, values that are not
       None: ``kind`` ``"metric"``, ``entity_scheme`` / ``entity_value`` (the rows' entity, else
