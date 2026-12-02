@@ -61,14 +61,18 @@ def _routes() -> dict[str, bytes]:
 class FakeFetcher:
     """Serves bytes by exact URL as real ``requests.Response`` objects; 404 otherwise."""
 
-    def __init__(self, routes: dict[str, bytes]):
+    def __init__(self, routes: dict[str, bytes], status: dict[str, int] | None = None):
         self.routes = routes
+        self.status = status or {}  # url -> an HTTP error status served instead
         self.calls: list[str] = []
 
     def get(self, url, **_):
         self.calls.append(url)
         resp = requests.Response()
         resp.url = url
+        if url in self.status:
+            resp.status_code = self.status[url]
+            raise requests.HTTPError(f"{resp.status_code} for {url}", response=resp)
         if url not in self.routes:
             resp.status_code = 404
             raise requests.HTTPError(f"404 for {url}", response=resp)
@@ -317,8 +321,9 @@ def test_config_validates_the_conversion_parameters():
         with pytest.raises(ValueError, match="max_html_bytes"):
             Config(max_html_bytes=bad)
     assert Config().filings_md_max_consecutive_errors == 20
-    with pytest.raises(ValueError, match="filings_md_max_consecutive_errors"):
-        Config(filings_md_max_consecutive_errors=0)
+    for bad in (0, True, 2.5):
+        with pytest.raises(ValueError, match="filings_md_max_consecutive_errors"):
+            Config(filings_md_max_consecutive_errors=bad)
 
 
 def test_lean_path_round_trip_invents_no_primary_hash(corpus):
@@ -558,10 +563,92 @@ def test_consecutive_errors_abort_the_run(tmp_path):
     routes[SUBMISSIONS] = json.dumps({"filings": {"recent": {
         "accessionNumber": [r.accession for r in recs],
         "acceptanceDateTime": ["2024-11-01T20:01:36.000Z"] * 4}, "files": []}}).encode()
-    fetcher = FakeFetcher(routes)  # every index page answers 403-like errors (no route)
+    blocked = {f"{ARCH}/{r.accession.replace('-', '')}/{r.accession}-index.htm": 403
+               for r in recs}
+    fetcher = FakeFetcher(routes, status=blocked)  # an EDGAR block
     rep, _ = _run(cfg, storage, fetcher=fetcher)
     assert rep.errors == 2 and rep.aborted and "2 consecutive errors" in rep.aborted
+    assert "403" in rep.aborted
     assert len(fetcher.document_calls()) == 2  # the run stopped: no third index page
+
+
+def _many(tmp_path, n, **cfg_kw):
+    cfg = Config(data_dir=tmp_path / "d", **cfg_kw)
+    storage = Storage(cfg)
+    recs = [_record(f"0000320193-{10 + i // 4:02d}-0000{i:02d}", date(2000 + i // 4, 1 + i % 4, 2),
+                    date(1999 + i // 4, 12, 31)) for i in range(n)]
+    storage.save_records(recs, dry_run=False)
+    return cfg, storage, recs
+
+
+def test_issuer_level_failure_counts_once_and_does_not_abort(tmp_path):
+    cfg, storage, _recs = _many(tmp_path, 25)
+    fetcher = FakeFetcher(_routes(), status={SUBMISSIONS: 503})
+    rep, _ = _run(cfg, storage, fetcher=fetcher)
+    assert rep.aborted is None and rep.errors == 25 and rep.converted == 0
+    assert fetcher.calls == [SUBMISSIONS]  # cached: one attempt, no document fetched
+
+
+def test_not_found_and_absent_accessions_do_not_abort(tmp_path):
+    cfg, storage, recs = _many(tmp_path, 3, filings_md_max_consecutive_errors=2)
+    routes = _routes()
+    routes[SUBMISSIONS] = json.dumps({"filings": {"recent": {
+        "accessionNumber": [r.accession for r in recs[1:]],  # recs[0] absent
+        "acceptanceDateTime": [""] * 2}, "files": []}}).encode()
+    rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))  # index pages: 404
+    assert rep.aborted is None and rep.errors == 3
+    assert len(fetcher.document_calls()) == 2
+
+
+def test_unexpected_exception_counts_toward_the_abort(tmp_path, monkeypatch):
+    cfg, storage, recs = _many(tmp_path, 3, filings_md_max_consecutive_errors=2)
+    routes = _routes()
+    routes[SUBMISSIONS] = json.dumps({"filings": {"recent": {
+        "accessionNumber": [r.accession for r in recs],
+        "acceptanceDateTime": [""] * 3}, "files": []}}).encode()
+
+    def boom(*a, **k):
+        raise RuntimeError("parser exploded")
+
+    monkeypatch.setattr(pipeline_mod, "parse_index_page", boom)
+    for r in recs:
+        routes[f"{ARCH}/{r.accession.replace('-', '')}/{r.accession}-index.htm"] = b"<html/>"
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.errors == 2 and "parser exploded" in rep.aborted
+
+
+def test_cli_abort_is_identifiable(tmp_path, monkeypatch, capsys):
+    data = tmp_path / "data"
+    recs = [_record(f"0000320193-2{i}-00000{i}", date(2020 + i, 11, 1), date(2020 + i, 9, 28))
+            for i in range(3)]
+    Storage(Config(data_dir=data)).save_records(recs, dry_run=False)
+    monkeypatch.setenv("COMPANY_DATA_DIR", str(data))
+    routes = _routes()
+    routes[SUBMISSIONS] = json.dumps({"filings": {"recent": {
+        "accessionNumber": [r.accession for r in recs],
+        "acceptanceDateTime": [""] * 3}, "files": []}}).encode()
+    blocked = {f"{ARCH}/{r.accession.replace('-', '')}/{r.accession}-index.htm": 403
+               for r in recs}
+    monkeypatch.setattr(pipeline_mod, "Fetcher",
+                        lambda config: FakeFetcher(routes, status=blocked))
+    monkeypatch.setattr(Config, "__post_init__", _with(filings_md_max_consecutive_errors=2))
+    rc = _cli(tmp_path, "--write")
+    assert rc == 1
+    report = json.loads((data / "runs.jsonl").read_text().splitlines()[-1])
+    assert report["outcome"] == "failed"
+    assert "aborted after 2 consecutive errors" in report["fatal"] and "403" in report["fatal"]
+    assert report["details"]["filings_markdown"]["aborted"].startswith("aborted after 2")
+    assert "aborted after 2 consecutive errors" in capsys.readouterr().err
+
+
+def _with(**overrides):
+    real = Config.__post_init__
+
+    def post_init(self):
+        for k, v in overrides.items():
+            setattr(self, k, v)
+        real(self)
+    return post_init
 
 
 def test_progress_line_every_n_filings(corpus, capsys):
@@ -647,3 +734,38 @@ def test_cli_refusal_is_a_local_refusal(tmp_path, monkeypatch, capsys):
 def test_cli_rejects_a_negative_limit(tmp_path, capsys):
     with pytest.raises(SystemExit):
         _cli(tmp_path, "--limit", "-1")
+
+
+def test_sgml_ex27_table_stays_text_with_its_tag_labels(tmp_path):
+    cfg = Config(data_dir=tmp_path / "d")
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_1999)], dry_run=False)
+    routes = _routes()
+    routes[f"{BASE_1999}/{ACC_1999}.txt"] = (FIX / "sgml_1999_ex27_table.txt").read_bytes()
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    ex27 = md[md.index("# EX-27"):]
+    for label in ("<TABLE> <S> <C>", "<TOTAL-ASSETS> 5,161,000", "<NET-INCOME> 601,000",
+                  "<EPS-PRIMARY> 4.20", "</TABLE>"):
+        assert label in ex27
+    assert "~~" not in md  # no <S> read as strikethrough
+    assert "<html" not in md.lower()  # the HTML 10-K body is still converted as HTML
+
+
+def test_same_name_entries_are_told_apart_by_sequence(tmp_path):
+    cfg = Config(data_dir=tmp_path / "d")
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_1999)], dry_run=False)
+    sgml = (FIX / "sgml_1999.txt").read_text().replace(
+        "<FILENAME>ex13.txt\n", "<FILENAME>doc3.txt\n").replace(
+        "Plain text exhibit.\nSecond line.", "   ")  # EX-13 empty and named like EX-27
+    routes = _routes()
+    routes[f"{BASE_1999}/{ACC_1999}.txt"] = sgml.encode()
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    marks = [(s["seq"], s["name"], s["kept"], s["reason"]) for s in rec.sources[:3]]
+    assert marks == [(1, "doc1.txt", "markdown", None), (2, "doc3.txt", "skipped", "empty"),
+                     (3, "doc3.txt", "markdown", None)]

@@ -276,7 +276,9 @@ class Config:
         if isinstance(self.max_html_bytes, bool) or not isinstance(self.max_html_bytes, int) \
                 or self.max_html_bytes <= 0:
             raise ValueError(f"max_html_bytes must be a positive int, got {self.max_html_bytes!r}")
-        if self.filings_md_max_consecutive_errors < 1:
+        if isinstance(self.filings_md_max_consecutive_errors, bool) \
+                or not isinstance(self.filings_md_max_consecutive_errors, int) \
+                or self.filings_md_max_consecutive_errors < 1:
             raise ValueError("filings_md_max_consecutive_errors must be >= 1, got "
                              f"{self.filings_md_max_consecutive_errors!r}")
         try:

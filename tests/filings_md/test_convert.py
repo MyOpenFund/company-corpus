@@ -109,9 +109,11 @@ def test_kind_overrides_the_suffix():
 
 
 @pytest.mark.parametrize("body,expected", [
-    (b"  \n<HTML><BODY>x</BODY></HTML>", True), (b"<p>x</p>", True), (b"<Table><tr>", True),
-    (b"<div>x</div>", True), (b"<!DOCTYPE html><html>", True), (b"<body>", True),
-    (b"Plain text <p> later", False), (b"<ARTICLE> 5", False), (b"", False),
+    (b"  \n<HTML><BODY>x</BODY></HTML>", True), (b"<!DOCTYPE html><html>", True),
+    (b"<body>", True), (b"<HEAD><TITLE>x</TITLE>", True),
+    # Pre-2001 plain-text layout markers, never HTML openers (EX-27: <TABLE> <S> <C>).
+    (b"<TABLE> <S> <C>\n<TOTAL-ASSETS> 5", False), (b"<p>x</p>", False), (b"<div>x</div>", False),
+    (b"<HTMLX>", False), (b"Plain text <html> later", False), (b"<ARTICLE> 5", False), (b"", False),
     (b" " * 3000 + b"<html>", False),
 ])
 def test_looks_like_html(body, expected):

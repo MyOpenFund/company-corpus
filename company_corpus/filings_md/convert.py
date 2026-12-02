@@ -97,13 +97,15 @@ def markdown_words(markdown: str) -> int:
 
 #: :func:`looks_like_html` reads at most this many leading bytes.
 HTML_SNIFF_BYTES = 2048
-_HTML_START = re.compile(rb"<(?:!doctype\s+html|html|body|p|table|div)\b", re.IGNORECASE)
+_HTML_START = re.compile(rb"<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE)
 
 
 def looks_like_html(data: bytes, *, sniff_bytes: int = HTML_SNIFF_BYTES) -> bool:
     """True when the first non-blank characters within the first ``sniff_bytes`` bytes open an
-    HTML document or block (``<!DOCTYPE html``, ``<html``, ``<body``, ``<p``, ``<table``,
-    ``<div``; any case). Used for SGML documents, which carry no file name suffix to go by."""
+    HTML document (``<!DOCTYPE html``, ``<html``, ``<head``, ``<body``; any case). Used for SGML
+    documents, which carry no file name suffix to go by. Block tags (``<table>``, ``<p>``) are
+    NOT openers: pre-2001 plain-text documents use ``<TABLE> <CAPTION> <S> <C>`` as layout
+    markers, and the EX-27 financial data schedule opens with ``<TABLE> <S> <C>``."""
     head = data[:sniff_bytes].lstrip()
     return bool(head) and _HTML_START.match(head) is not None
 

@@ -12,6 +12,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+
+try:  # POSIX only; fcntl.F_FULLFSYNC exists on macOS
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 import tempfile
 import warnings
 from collections.abc import Iterable, Sequence
@@ -66,12 +71,26 @@ def data_file_mode() -> int:
     return 0o666 & ~_UMASK
 
 
+def _full_fsync(fd: int) -> None:
+    """Flush ``fd`` to stable storage. On macOS ``os.fsync`` only reaches the drive's cache;
+    ``fcntl(F_FULLFSYNC)`` asks the drive to flush it, so it is used when available (falling
+    back to ``os.fsync`` when the filesystem refuses it)."""
+    full = getattr(fcntl, "F_FULLFSYNC", None) if fcntl is not None else None
+    if full is not None:
+        try:
+            fcntl.fcntl(fd, full)
+            return
+        except OSError:
+            pass
+    os.fsync(fd)
+
+
 def _atomic_write_text(path: Path, data: str, *, durable: bool = False) -> None:
     """Write ``data`` to ``path`` atomically: a UNIQUE tmp sibling + ``os.replace``.
 
-    ``durable=True`` also ``fsync``s the file before the rename and its directory after it,
-    so a power loss or a frozen host cannot leave an empty or truncated file under the final
-    name (``filings-markdown`` writes its Markdown and sidecars this way). Off by default:
+    ``durable=True`` also flushes the file to stable storage before the rename and its
+    directory after it (:func:`_full_fsync`: ``F_FULLFSYNC`` on macOS, else ``fsync``), so a
+    power loss or a frozen host cannot leave an empty or truncated file under the final name (``filings-markdown`` writes its Markdown and sidecars this way). Off by default:
     the other writers keep their cost.
 
     An interrupt mid-write leaves a tmp file behind, never a truncated
@@ -91,12 +110,12 @@ def _atomic_write_text(path: Path, data: str, *, durable: bool = False) -> None:
             os.fchmod(fd, data_file_mode())
             if durable:
                 fh.flush()
-                os.fsync(fd)
+                _full_fsync(fd)
         os.replace(tmp, path)  # atomic on the same filesystem (tmp is a sibling)
         if durable:
             dir_fd = os.open(path.parent, os.O_RDONLY)
             try:
-                os.fsync(dir_fd)
+                _full_fsync(dir_fd)
             finally:
                 os.close(dir_fd)
     except BaseException:

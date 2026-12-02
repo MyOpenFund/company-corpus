@@ -120,6 +120,21 @@ class _CountingFetcher:
         return self.get(url, **kw).json()
 
 
+class _NamedError(Exception):
+    """A known per-filing condition (absent accession, empty index page, bad accession): an
+    error of that filing, never a sign the run should stop."""
+
+
+def _counts_toward_abort(exc: BaseException) -> bool:
+    """Network/HTTP failures (after the fetcher's retries) and unexpected exceptions count
+    toward ``Config.filings_md_max_consecutive_errors``; a 404 (one missing document) and a
+    :class:`_NamedError` do not."""
+    if isinstance(exc, _NamedError):
+        return False
+    response = getattr(exc, "response", None)
+    return getattr(response, "status_code", None) != 404
+
+
 class _Refused(Exception):
     def __init__(self, reason: str, detail: str):
         super().__init__(detail)
@@ -192,11 +207,11 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
     """The filing's text documents with their bytes (primary first), and the inventory."""
     url = index_url(rec.cik, rec.accession)
     if url is None:
-        raise ValueError(f"not an EDGAR accession: {rec.accession!r}")
+        raise _NamedError(f"not an EDGAR accession: {rec.accession!r}")
     base = url.rsplit("/", 1)[0]
     rows = parse_index_page(fetcher.get_text(url), base_url=base)
     if not rows:
-        raise ValueError(f"the index page lists no document: {url}")
+        raise _NamedError(f"the index page lists no document: {url}")
     if not needs_complete_submission(rows):
         chosen = _ordered(rows, rec)
         for d in chosen:  # refused before anything is downloaded
@@ -234,7 +249,7 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
 
 def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dict],
                           config: Config) -> tuple[str, dict]:
-    by_name = {s["name"]: s for s in sources}
+    by_key = {(s["seq"], s["name"]): s for s in sources}
     converted = []
     for position, doc in enumerate(docs):
         try:
@@ -244,7 +259,7 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
                                     kind=doc.kind)
         except ConversionRefused as exc:
             if exc.reason == "empty" and position > 0:  # an empty exhibit is left out
-                entry = by_name[doc.source.name]
+                entry = by_key[(doc.source.sequence, doc.source.name)]
                 entry["kept"], entry["reason"] = "skipped", "empty"
                 continue
             raise _Refused(exc.reason, str(exc)) from None
@@ -287,41 +302,53 @@ def markdown_universe(
     scope_set = set(scope)
     accepted: dict[str, dict[str, str | None] | Exception] = {}
 
-    selection: list[FilingRecord] = []
-    for cik in ciks:
+    def selected(cik: str) -> list[FilingRecord]:
         records = [r for r in storage.load_manifest(cik).values()
                    if r.form_type in scope_set and _in_years(r, year_min, year_max)]
         records.sort(key=lambda r: (r.filing_date or date.min, r.accession), reverse=True)
-        selection.extend(records)
+        return records
+
+    ciks = list(ciks)
+    # Only the count is kept: one issuer's records are held at a time (each carries its
+    # ``sources`` inventory; ~17,000 of them would not be small).
+    total = sum(len(selected(cik)) for cik in ciks) if progress_every else 0
 
     def attempted() -> int:
         return report.converted + report.would_convert + report.refused_total + report.errors
 
     consecutive = 0
-    for walked, rec in enumerate(selection, start=1):
-        if _up_to_date(config, rec):
-            report.skipped += 1
-        elif limit is not None and attempted() >= limit:
-            pass
-        elif dry_run:
-            report.would_convert += 1
-        else:
-            outcome = _one(rec, http=http, config=config, storage=storage, report=report,
-                           accepted=accepted, run_id=run_id)
-            consecutive = consecutive + 1 if outcome == "error" else 0
-            if consecutive >= config.filings_md_max_consecutive_errors:
-                report.aborted = (
-                    f"aborted after {consecutive} consecutive errors "
-                    f"(Config.filings_md_max_consecutive_errors); last: "
-                    f"{report.error_items[-1]['error']}")
-                log.error("filings-markdown %s", report.aborted)
-                break
-        if progress_every and walked % progress_every == 0:
-            print(f"filings-markdown progress {walked}/{len(selection)} — "
-                  f"converted={report.converted} skipped={report.skipped} "
-                  f"would-convert={report.would_convert} refused={report.refused_total} "
-                  f"errors={report.errors} requests={report.requests}",
-                  file=sys.stderr, flush=True)
+    walked = 0
+    for cik in ciks:
+        if report.aborted:
+            break
+        for rec in selected(cik):
+            walked += 1
+            if _up_to_date(config, rec):
+                report.skipped += 1
+            elif limit is not None and attempted() >= limit:
+                pass
+            elif dry_run:
+                report.would_convert += 1
+            else:
+                outcome = _one(rec, http=http, config=config, storage=storage, report=report,
+                               accepted=accepted, run_id=run_id)
+                if outcome == "error":
+                    consecutive += 1
+                elif outcome != "error_not_counted":
+                    consecutive = 0
+                if consecutive >= config.filings_md_max_consecutive_errors:
+                    report.aborted = (
+                        f"aborted after {consecutive} consecutive errors "
+                        f"(Config.filings_md_max_consecutive_errors); last: "
+                        f"{report.error_items[-1]['error']}")
+                    log.error("filings-markdown %s", report.aborted)
+                    break
+            if progress_every and walked % progress_every == 0:
+                print(f"filings-markdown progress {walked}/{total} — "
+                      f"converted={report.converted} skipped={report.skipped} "
+                      f"would-convert={report.would_convert} refused={report.refused_total} "
+                      f"errors={report.errors} requests={report.requests}",
+                      file=sys.stderr, flush=True)
     return report
 
 
@@ -337,14 +364,17 @@ def _trail(storage: Storage, item: dict, *, run_id: str | None, report: Markdown
 
 def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: Storage,
          report: MarkdownReport, accepted: dict, run_id: str | None) -> str:
-    """Fetch, convert, write and record one filing; returns ``"converted"``, ``"refused"`` or
-    ``"error"``. Fetch and conversion failures are counted and the run goes on; a failed write
+    """Fetch, convert, write and record one filing; returns ``"converted"``, ``"refused"``,
+    ``"error"`` (counts toward the abort) or ``"error_not_counted"`` (a 404, a named per-filing
+    condition, or a filing of an issuer whose submissions JSON already failed: that failure
+    counted once, for its first filing). Fetch and conversion failures are counted and the run goes on; a failed write
     or manifest save propagates (the run stops, and the next run redoes this filing: it is
     not up to date until its row is saved)."""
     url = index_url(rec.cik, rec.accession) or rec.accession
     submissions = _SUBMISSIONS.format(cik=rec.cik)
+    first_of_issuer = rec.cik not in accepted
     try:
-        if rec.cik not in accepted:
+        if first_of_issuer:
             try:
                 accepted[rec.cik] = acceptance_datetimes(
                     rec.cik, http, clock_zone=config.accepted_at_zone,
@@ -359,7 +389,7 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
             raise stamps
         if rec.accession not in stamps:
             url = submissions
-            raise LookupError(f"accession {rec.accession} is absent from the submissions JSON "
+            raise _NamedError(f"accession {rec.accession} is absent from the submissions JSON "
                               f"of CIK {rec.cik}")
         docs, sources = _fetch(rec, http, config)
         markdown, sidecar = _convert_and_assemble(rec, docs, sources, config)
@@ -377,7 +407,9 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
                 "error": f"{type(exc).__name__}: {exc}"}
         report.error_items.append(item)
         _trail(storage, item, run_id=run_id, report=report)
-        return "error"
+        issuer_failed = isinstance(accepted.get(rec.cik), Exception)
+        counted = (first_of_issuer if issuer_failed else _counts_toward_abort(exc))
+        return "error" if counted else "error_not_counted"
 
     accepted_at = stamps[rec.accession]
     sidecar["accepted_at"] = accepted_at

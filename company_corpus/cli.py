@@ -888,6 +888,11 @@ def _cmd_download(args: argparse.Namespace) -> int:
     return 0
 
 
+class FilingsMarkdownAborted(RuntimeError):
+    """``filings-markdown`` stopped after too many consecutive errors (an EDGAR block, a dead
+    network); the message is the reason, recorded as the run report's ``fatal``."""
+
+
 def _cmd_filings_markdown(args: argparse.Namespace) -> int:
     from .filings_md.pipeline import markdown_universe  # lean path, loaded on use
 
@@ -928,8 +933,8 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
                  errors=rep.error_items)
     _feed_local_refusals(report, rep.refused_items)
     if rep.aborted:
-        print(f"filings-markdown: {rep.aborted}", file=sys.stderr)
-        return 1
+        # Raised, not returned: the run report's ``fatal`` then carries the reason.
+        raise FilingsMarkdownAborted(rep.aborted)
     return 0
 
 

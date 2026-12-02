@@ -171,8 +171,9 @@ class FilingRecord:
     #: ISO datetime with offset EDGAR accepted the filing; None when unknown.
     accepted_at: str | None = None
     #: Inventory of every document of the filing's EDGAR index, skipped ones included:
-    #: ``{"seq", "type", "name", "url", "sha256" (None if not fetched), "bytes", "kept"}`` with
-    #: ``kept`` in {"markdown", "skipped"}. None until the Markdown acquisition fills it.
+    #: ``{"seq", "type", "name", "url", "sha256" (None if not fetched), "bytes", "kept",
+    #: "reason"}`` with ``kept`` in {"markdown", "skipped"} and ``reason`` None, or "empty" for an
+    #: exhibit left out because it has no text. None until the Markdown acquisition fills it.
     sources: list[dict] | None = None
 
     language: str = "en"
