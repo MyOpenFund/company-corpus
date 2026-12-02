@@ -72,6 +72,11 @@ PUBLIC: list[tuple[str, str, list | None]] = [
     ("company_corpus.live.documents", "filing_document", [call(2)]),
     ("company_corpus.live.documents", "FilingDocument", None),
     ("company_corpus.live.documents", "priority_sections", [call(1)]),
+    # 0.6.0, not called by the MCP: the lean 10-K path (docs/FILINGS_MARKDOWN.md)
+    ("company_corpus.live.documents", "all_items_rules", [call(1)]),
+    ("company_corpus.filings_md", "filing_title", [call(4)]),
+    ("company_corpus.filings_md", "refetch_sources", [call(1, "config", "fetcher", "out_dir", "names", "cik")]),
+    ("company_corpus.filings_md", "RefetchMismatch", None),
 ]
 
 _IDS = [f"{m}.{n}" for m, n, _ in PUBLIC]

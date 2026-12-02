@@ -137,10 +137,12 @@ documents converts to fewer than `Config.conversion_min_word_ratio` (default `0.
 source's visible words, is an HTML document over `Config.max_html_bytes` (default
 `20_000_000`, checked against the index Size before downloading, never truncated), or when its
 primary document is empty; an empty exhibit is left out (`kept: skipped`, `reason: empty`).
-It stops after `Config.filings_md_max_consecutive_errors` (default `20`) errors in a row (an
-EDGAR block must not burn the whole run; exit 1), and prints a progress line to stderr every
-`--progress-every` filings (default `50`). The three parameters are validated when the
-`Config` is built.
+It stops after `Config.filings_md_max_consecutive_errors` (default `20`) consecutive network or
+unexpected errors (an EDGAR block must not burn the whole run; exit 1, the reason in the run
+report's fatal text): an issuer whose submissions JSON fails counts once, and a 404 or an
+accession missing from that JSON is a named error that does not count. It prints a progress line
+to stderr every `--progress-every` filings (default `50`). The three parameters are validated when
+the `Config` is built. Details, the sidecar schema and `refetch`: `docs/FILINGS_MARKDOWN.md`.
 
 There is **no default contact** — without it the `User-Agent` carries only the
 tool name, so cloning the repo never leaks anyone's address. Regulators ask for a

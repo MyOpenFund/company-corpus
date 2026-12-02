@@ -893,6 +893,23 @@ class FilingsMarkdownAborted(RuntimeError):
     network); the message is the reason, recorded as the run report's ``fatal``."""
 
 
+def _cmd_refetch(args: argparse.Namespace) -> int:
+    """Read-only on the corpus (no lock): writes only under ``--out``."""
+    from .filings_md.refetch import RefetchMismatch, refetch_sources
+
+    cfg = _config(args)
+    try:
+        paths = refetch_sources(args.doc_id, config=cfg, fetcher=Fetcher(cfg),
+                                out_dir=Path(args.out), names=args.names, cik=args.cik)
+    except (RefetchMismatch, ValueError, LookupError) as exc:
+        print(f"refetch: {exc}", file=sys.stderr)
+        return 1
+    for path in paths:
+        print(f"  {path}")
+    print(f"refetch — {len(paths)} document(s) verified against their recorded sha256")
+    return 0
+
+
 def _cmd_filings_markdown(args: argparse.Namespace) -> int:
     from .filings_md.pipeline import markdown_universe  # lean path, loaded on use
 
@@ -1661,6 +1678,16 @@ def build_parser() -> argparse.ArgumentParser:
                     help="fetch, write the .md + .sections.json and the manifest (else dry-run: "
                          "no request at all)")
     fm.set_defaults(func=_cmd_filings_markdown)
+
+    rf = sub.add_parser("refetch",
+                        help="download a filing's original documents again, checked against "
+                             "the sha256 its Markdown inventory recorded (never into the corpus)")
+    rf.add_argument("--doc-id", required=True, dest="doc_id", help="the filing's doc_id")
+    rf.add_argument("--cik", default=None, help="its CIK (else every manifest is searched)")
+    rf.add_argument("--out", required=True, help="directory to write the originals to")
+    rf.add_argument("--name", action="append", dest="names", default=None,
+                    help="only this document (repeatable); default: every converted one")
+    rf.set_defaults(func=_cmd_refetch)
 
     rp = sub.add_parser("report", help="completeness matrix (issuer x form x year)")
     rsrc = rp.add_mutually_exclusive_group(required=True)

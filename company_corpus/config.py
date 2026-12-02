@@ -202,10 +202,11 @@ class Config:
     #: An HTML document larger than this many bytes is refused (``too_large``), never
     #: truncated. Same default as ``live.documents.MAX_HTML_BYTES``. Must be > 0.
     max_html_bytes: int = 20_000_000
-    #: ``filings-markdown`` stops after this many errors in a row (fetch or parse failures,
-    #: counted after the fetcher's own retries; a converted or refused filing resets the
-    #: count): an EDGAR block (403) or a dead network must not burn through 17,000 filings.
-    #: Must be >= 1.
+    #: ``filings-markdown`` stops after this many consecutive network or unexpected errors
+    #: (counted after the fetcher's own retries; an issuer whose submissions JSON fails counts
+    #: once; a 404 or an accession missing from that JSON does not count; a converted or refused
+    #: filing resets the count): an EDGAR block (403) or a dead network must not burn through
+    #: 17,000 filings. Must be an int >= 1.
     filings_md_max_consecutive_errors: int = 20
     edgar_country_codes: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_EDGAR_COUNTRY_CODES))
@@ -279,7 +280,7 @@ class Config:
         if isinstance(self.filings_md_max_consecutive_errors, bool) \
                 or not isinstance(self.filings_md_max_consecutive_errors, int) \
                 or self.filings_md_max_consecutive_errors < 1:
-            raise ValueError("filings_md_max_consecutive_errors must be >= 1, got "
+            raise ValueError("filings_md_max_consecutive_errors must be an int >= 1, got "
                              f"{self.filings_md_max_consecutive_errors!r}")
         try:
             time.fromisoformat(self.store_known_at_fallback_time)
