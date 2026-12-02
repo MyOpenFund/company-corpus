@@ -943,6 +943,27 @@ def test_unreadable_manifest_is_an_issuer_error_and_the_run_goes_on(tmp_path, co
     assert dry.errors == 1 and dry.skipped == 1
 
 
+def test_invalid_utf8_manifest_is_an_issuer_error_and_the_run_goes_on(tmp_path):
+    cfg = Config(data_dir=tmp_path / "d", filings_md_max_consecutive_errors=1)
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_2024)], dry_run=False)
+    fetcher = _two_issuers(cfg, storage)
+    content = b'{"cik": "320193", "company": "caf\xe9 \xff"}\n'
+    cfg.manifest_file(CIK).write_bytes(content)
+    rep = markdown_universe([CIK, OTHER], config=cfg, fetcher=fetcher, storage=storage,
+                            dry_run=False, run_id="r1")
+    assert rep.errors == 1 and rep.converted == 1 and rep.aborted is None  # not counted
+    assert rep.manifest_errors == 1
+    item = rep.error_items[0]
+    assert item["context"] == CIK and str(cfg.manifest_file(CIK)) in item["error"]
+    trail = [json.loads(line) for line in cfg.discovery_errors_path.read_text().splitlines()]
+    assert [(t["context"], t["run_id"]) for t in trail] == [(CIK, "r1")]
+    assert cfg.manifest_file(CIK).read_bytes() == content  # never rewritten
+    dry = markdown_universe([CIK, OTHER], config=cfg, storage=storage, dry_run=True,
+                            fetcher=FakeFetcher({}), progress_every=1)
+    assert dry.errors == 1 and dry.skipped == 1
+
+
 def test_limit_ignores_issuer_level_manifest_errors(tmp_path):
     cfg = Config(data_dir=tmp_path / "d")
     storage = Storage(cfg)
