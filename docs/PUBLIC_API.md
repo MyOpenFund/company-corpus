@@ -34,10 +34,15 @@ entry point, then deprecated.
 | `company_corpus.concepts.quarters` | `hidden_semiannual` | function | the 6-month period ends hidden from `companies_fundamentals` | |
 | `company_corpus.concepts.quarters` | `metrics_from_derived` | function | marks the metrics resting on a derived quarter | |
 | `company_corpus.concepts.quarters` | `FORMULA_Q2` | constant | the MCP's own hiding rule keeps derived Q2s only (replaced by the view at adoption) | |
+| `company_corpus.concepts.quarters` | `ambiguous_quarters` | function | 0.4.0: the ambiguous quarters (competing derivations that disagree) with their candidates, which `with_derived_quarters` leaves out | |
+| `company_corpus.concepts.quarters` | `metrics_from_ambiguous` | function | 0.4.0: marks the point-in-time metrics that would have a value with a candidate of an ambiguous quarter | |
+| `company_corpus.concepts.quarters` | `AMBIGUOUS` | constant | 0.4.0: the `derived` marker of an ambiguous quarter | |
 | `company_corpus.concepts.view` | `fundamentals_rows` | function | 0.4.0: the fundamentals view (concept and metric rows), replaces the MCP's assembly at adoption | |
 | `company_corpus.concepts.view` | `DERIVED_INPUT` | constant | 0.4.0: the marker of a metric resting on a derived quarter in the view's rows | |
 | `company_corpus.concepts.view` | `KIND_CONCEPT` | constant | 0.4.0: the view's `kind` of a concept row | |
 | `company_corpus.concepts.view` | `KIND_METRIC` | constant | 0.4.0: the view's `kind` of a metric row | |
+| `company_corpus.concepts.view` | `AMBIGUOUS` | constant | 0.4.0: the `derived` of a concept gap row (an ambiguous quarter: no value, its `candidates`) | |
+| `company_corpus.concepts.view` | `AMBIGUOUS_INPUT` | constant | 0.4.0: the `derived` of a metric gap row (no value; `ambiguous_inputs` points to the ambiguous quarters it needs) | |
 | `company_corpus.live.sec` | `SecClient` | class | the SEC client of the no-vault mode (`SecClient(contact, max_rps=, timeout_s=, retries=)`) | |
 | `company_corpus.live.sec` | `SecGet` | protocol | the type of the SEC access; the MCP's disk cache implements `get_bytes(url, *, max_age_s)` | |
 | `company_corpus.live.sec` | `SecContactMissing` | exception | mapped to the MCP's `SEC_CONTACT_MISSING` error code | |
@@ -65,6 +70,7 @@ entry point, then deprecated.
 Not imported but relied on (no import, so outside the contract test): the `q4_rule` values
 `"ytd9"` and `"sum_of_quarters"` (`company_corpus.financials.Q4Rule`, written out in the MCP's
 config), the `IssuerTables` attributes, `FilingRef`'s fields, `PeriodSummary`'s fields
-(`period_end`, `frequency`, `publication_date`, `accession`, `derived`, `ttm`) and the selection
+(`period_end`, `frequency`, `publication_date`, `accession`, `derived`, `ttm`; from 0.4.0
+also `ttm_ambiguous`, TTM key -> the `(concept, period_end)` ambiguous quarters it needs) and the selection
 row keys. The MCP pins `myopenfund-company-corpus[live]>=0.3.2,<0.4`: to adopt 0.4.0 (the view, this declared surface) it must lift that cap to `<0.5`. The live API's options are
 documented in [`LIVE.md`](LIVE.md).
