@@ -3,8 +3,8 @@
 The names below are the public surface of company-corpus: what other MyOpenFund code may import.
 Until now that was myopenfund-mcp only; the list is the surface as used by myopenfund-mcp
 `4ad0f28` (its 0.4.0 release, `git grep company_corpus` over `src/`), plus the fundamentals view
-of 0.4.0 (`company_corpus.concepts.view`, extended in 0.5.0 with gap rows), which the MCP adopts in its
-own chantier.
+of 0.4.0 (`company_corpus.concepts.view`, extended in 0.5.0 with gap rows), which the MCP adopts
+in its own chantier.
 
 **Promise.** Each name stays importable at the path below, and keeps accepting the calls listed in
 the table, within 0.x. A name is deprecated in one release before it is removed or its call
@@ -72,6 +72,11 @@ Not imported but relied on (no import, so outside the contract test): the `q4_ru
 `"ytd9"` and `"sum_of_quarters"` (`company_corpus.financials.Q4Rule`, written out in the MCP's
 config), the `IssuerTables` attributes, `FilingRef`'s fields, `PeriodSummary`'s fields
 (`period_end`, `frequency`, `publication_date`, `accession`, `derived`, `ttm`; from 0.5.0
-also `ttm_ambiguous`, TTM key -> the `(concept, period_end)` ambiguous quarters it needs) and the selection
-row keys. The MCP pins `myopenfund-company-corpus[live]>=0.3.2,<0.4`: to adopt 0.5.0 (the view with its gap rows, this declared surface) it must lift that cap to `<0.6`. The live API's options are
-documented in [`LIVE.md`](LIVE.md).
+also `ttm_ambiguous`, TTM key -> the `(concept, period_end)` ambiguous quarters it needs) and the
+selection row keys. The MCP pins `myopenfund-company-corpus[live]>=0.4.0,<0.5`: to adopt 0.5.0
+(the view with its gap rows, this declared surface) it must lift that cap to `<0.6`. The live
+API's options are documented in [`LIVE.md`](LIVE.md).
+
+`ROUNDING_UNITS`, `ROUNDING_CAP` (`company_corpus.concepts.quarters`) and `MAX_COMBINATIONS`
+(`company_corpus.financials`) are documented parameters, not public API: see
+[`FINANCIALS.md`](FINANCIALS.md).

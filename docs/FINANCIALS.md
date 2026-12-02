@@ -533,26 +533,33 @@ and start, then the later input's filing and document. Candidates that disagree 
 quarter, counted once per quarter in `quarters:ambiguous`. The derived quarters, hidden 6-month ends
 and summaries no longer depend on row order.
 
-*Rounding tolerance (0.5.0).* Candidates agree when `max(values) - min(values) <= ROUNDING_UNITS *
-unit`, where `unit` is the rounding unit of the reported scale, inferred from the inputs: the largest
-power of ten, capped at `ROUNDING_CAP`, that divides every input value of every candidate of the key
-(a non-integral input gives 1). Both are module-level parameters of `company_corpus.concepts.quarters`:
+*Rounding tolerance (0.5.0).* Candidates agree when
+`max(values) - min(values) <= ROUNDING_UNITS * unit`, where `unit` is the rounding unit of the
+reported scale, inferred from the inputs: the largest power of ten, capped at `ROUNDING_CAP`, that
+divides every input value of every candidate of the key (a non-integral input gives 1). Both are
+documented parameters of `company_corpus.concepts.quarters`, not public API (`PUBLIC_API.md`):
 `ROUNDING_UNITS = 1` (one rounding unit) and `ROUNDING_CAP = 10**6` (SEC filers report at most in
 millions; a run of round values such as 5,000,000,000 must not widen the tolerance to billions).
 Quarters recovered this way are counted in `quarters:agreed_within_rounding`.
 
 *Explained gaps (0.5.0).* An ambiguous quarter is no longer silently absent.
 `ambiguous_quarters(rows, dictionary=None)` returns one record per ambiguous key with its
-`candidates` (each: `value`, `formula`, `period_start`, and its two `inputs` with their filings), and
-`fundamentals_rows` inserts it as a concept **gap row**: `value` None, `period_start` None,
-`derived = "ambiguous"` (`AMBIGUOUS`), `location = "derived"`, plus `candidates`. Filed and derived
-concept rows carry no `candidates` key (read it with `.get`). A metric that would have a value with
-some candidate of an ambiguous quarter is a **metric gap row**: `value` None,
-`derived = "ambiguous input"` (`AMBIGUOUS_INPUT`), and `ambiguous_inputs`, the list of
-`{concept, period_end}` it needs (a pointer, not candidates). `metrics_from_ambiguous` computes the
-point-in-time marks. With several ambiguous inputs every combination of candidates is tried, up to
-`MAX_COMBINATIONS` (64, in `company_corpus.financials`); past it the key is marked without trying.
-The F1 HTML and the corpus `derived_ttm` rows do not show gap rows: the ambiguous metric stays absent
+`candidates` (each: `value`, `formula`, `period_start`, and its two `inputs` with their filings),
+and `fundamentals_rows` inserts it as a concept **gap row**: `value` None, `period_start` None,
+`derived = "ambiguous"` (`AMBIGUOUS`), `location = "derived"`, plus `candidates`. It has every key a
+selection row has: `review_status` and `dictionary_version` come, like `known_at`, `filing_ref` and
+`source_doc_id`, from the candidate that makes the gap visible. Filed and derived concept rows carry
+no `candidates` key (read it with `.get`). A metric that would have a value with some candidate of
+an ambiguous quarter is a **metric gap row**: `value` None, `derived = "ambiguous input"`
+(`AMBIGUOUS_INPUT`), and `ambiguous_inputs`, the list of `{concept, period_end}` it needs (a
+pointer, not candidates). `metrics_from_ambiguous` computes the point-in-time marks. With several
+ambiguous inputs every combination of candidates is tried, up to `MAX_COMBINATIONS` (64, a
+documented parameter of `company_corpus.financials`, read at call time, not public API). Past it, a
+point-in-time metric is found with the first candidate of every ambiguous concept, and points only
+to the concepts it needs there (those whose removal loses it; all of them when none can be
+isolated): the search runs over that subset alone, and when the subset is itself past the bound it
+is marked without trying. A metric that has a value only with another candidate is then missed. The
+F1 HTML and the corpus `derived_ttm` rows do not show gap rows: the ambiguous metric stays absent
 there.
 
 *`as_of`.* No special code: the rows passed in are the selection known at `as_of`, so an ambiguity
@@ -599,17 +606,17 @@ byte-identical, 0 errors). Only four issuers change, plus one added summary:
 - **No other issuer changes**, and the 6 measured multi-9M TTM cases are unchanged.
 - **New public names:** `ambiguous_quarters`, `metrics_from_ambiguous` and `AMBIGUOUS`
   (`company_corpus.concepts.quarters`), `AMBIGUOUS` and `AMBIGUOUS_INPUT`
-  (`company_corpus.concepts.view`), `ROUNDING_UNITS` and `ROUNDING_CAP` (quarters),
-  `MAX_COMBINATIONS` (`company_corpus.financials`), `PeriodSummary.ttm_ambiguous`; the counter
-  `quarters:agreed_within_rounding`.
+  (`company_corpus.concepts.view`), `PeriodSummary.ttm_ambiguous`; the counter
+  `quarters:agreed_within_rounding`. Documented parameters, not public API: `ROUNDING_UNITS` and
+  `ROUNDING_CAP` (quarters), `MAX_COMBINATIONS` (`company_corpus.financials`).
 - **Metric rows with a None value are not output, except gap rows** (`derived` "ambiguous input").
 - **`fundamentals_rows` raises on several entities** in its input rows instead of mixing them.
 - Concept gap rows have `value` None: readers summing or charting rows filter on `derived`.
 
 **Second halves (0.5.0, spec 14 section 5.5).** In `hidden_semiannual`, an H2 is hidden as a second
 half only when its fiscal year's quarters, filed or derived (any concept), cover it: a `quarterly`
-row of the entity starting on the H2's `period_start` and one ending on its `valid_date`. Otherwise it
-stays visible, so a reader can infer the missing quarter (H2 - Q3 = Q4). It narrows only the
+row of the entity starting on the H2's `period_start` and one ending on its `valid_date`. Otherwise
+it stays visible, so a reader can infer the missing quarter (H2 - Q3 = Q4). It narrows only the
 `second_halves` branch; the filed-quarter-at-that-end and derived-in-a-year-with-a-filed-quarter
 rules still apply first. This reverses the chantier 13 ruling that hid a lone H2 of a quarterly
 filer without a 9M. On the local corpus one semi-annual summary is added: ServiceNow, 2011-12-31.
@@ -652,18 +659,27 @@ Q4 never marks one. See [Derived quarters](#derived-quarters) and [Derived quart
 (0.4.0)](#derived-quarters-follow-ups-040).
 
 **FY - 9M fallback (0.5.0).** When several 9M year-to-date values qualify for a fiscal-year-end
-quarter (after a merger or a changed calendar), TTM no longer takes "the latest". A lone qualifying
-9M gives Q4 as before. With several, exactly one 9M with a KNOWN start shared by the candidates
-wins; if none shares it, and the candidate Q4 values agree within the D4 rounding
-(`ROUNDING_UNITS`, `ROUNDING_CAP`), the one of the earliest 9M end is used; with two or more
-sharing it, or no agreement, there is no Q4 and the TTM metric is absent. The 6 measured multi-9M cases keep their values.
+quarter (after a merger or a changed calendar), TTM no longer takes "the latest". A lone
+qualifying 9M gives Q4 as before. With several:
 
-**Ambiguous quarters block TTM (0.5.0).** A quarter that is D4-ambiguous is never read by TTM, neither
-as a derived Q2/Q3 nor through the fiscal-year-end rule. A TTM metric that would have a value with
-some candidate is absent from `ttm` and recorded in `PeriodSummary.ttm_ambiguous` (TTM key ->
-the `(concept, period_end)` ambiguous quarters it needs); the view turns it into a metric gap row.
-With several ambiguous inputs every combination is tried, up to `MAX_COMBINATIONS` (64); past it
-the key is marked without trying.
+1. exactly one 9M whose KNOWN start is equal to the fiscal year's known `period_start`: it gives
+   Q4 (an unknown start never counts as equal);
+2. otherwise (none, or two or more, have that start), the agreement step: over the 9Ms with that
+   start when two or more have it, else over all the qualifying 9Ms. If their Q4 values agree
+   within the D4 rounding (`ROUNDING_UNITS`, `ROUNDING_CAP`), the one of the earliest 9M end is
+   used (no pick: the values agree);
+3. otherwise there is no Q4 and the TTM metric is absent.
+
+The 6 measured multi-9M cases keep their values.
+
+**Ambiguous quarters block TTM (0.5.0).** A quarter that is D4-ambiguous is never read by TTM,
+neither as a derived Q2/Q3 nor through the fiscal-year-end rule. A TTM metric that would have a
+value with some candidate is absent from `ttm` and recorded in `PeriodSummary.ttm_ambiguous` (TTM
+key -> the `(concept, period_end)` ambiguous quarters it needs, all of them when none can be
+isolated, never an empty tuple); the view turns it into a metric gap row. Every non-annual summary
+is marked, semi-annual ones included (their TTM sums the same quarter window). With several
+ambiguous inputs every combination is tried, up to `MAX_COMBINATIONS` (64); past
+it the key is marked without trying.
 
 **Validation.** This reproduces Apple's published quarterly Return on Assets to
 four decimal places: **32.5629** at 2025-12-27 and **34.9060** at 2026-03-28

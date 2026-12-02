@@ -33,8 +33,9 @@ PUBLIC: list[tuple[str, str, list | None]] = [
     ("company_corpus.concepts.quarters", "hidden_semiannual", [call(1)]),
     ("company_corpus.concepts.quarters", "metrics_from_derived", [call(1)]),
     ("company_corpus.concepts.quarters", "FORMULA_Q2", None),
-    ("company_corpus.concepts.quarters", "ambiguous_quarters", None),
-    ("company_corpus.concepts.quarters", "metrics_from_ambiguous", None),
+    # not called by the MCP yet: the calls its adoption of 0.5.0 would make
+    ("company_corpus.concepts.quarters", "ambiguous_quarters", [call(1)]),
+    ("company_corpus.concepts.quarters", "metrics_from_ambiguous", [call(2)]),
     ("company_corpus.concepts.quarters", "AMBIGUOUS", None),
     # not called by the MCP yet: the call its adoption makes (spec 13 R5)
     ("company_corpus.concepts.view", "fundamentals_rows", [call(2)]),
