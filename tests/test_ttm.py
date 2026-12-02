@@ -487,3 +487,20 @@ def test_agreement_is_over_the_shared_9ms_only_when_several_share():
     s = _fy_9m({a: 300.0, b: 300.0, c: 250.0},
                {a: date(2020, 1, 1), b: date(2020, 1, 1), c: date(2019, 12, 29)})
     assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) == 100.0
+
+
+def test_ttm_gap_mark_is_never_an_empty_tuple():
+    """M4: when re-blocking any one ambiguous quarter keeps the value (here a ``ttm_from`` that
+    needs only one of the two), none can be isolated and the mark holds them all."""
+    from company_corpus.financials import _ttm_gaps
+
+    s = _q4_2024_summary()
+    series = _ambiguous_q4_series()
+    pairs = (("revenue", _Q_ENDS[1]), ("revenue", _Q_ENDS[-1]))
+    amb = {p: (100.0, 120.0) for p in pairs}
+
+    def ttm_from(_trial, blocked):
+        return {} if all(p in blocked for p in pairs) else {"net_margin_ttm": {"value": 1.0}}
+
+    marks = _ttm_gaps(series, s, {}, ttm_from, amb, {"net_margin_ttm": frozenset({"revenue"})})
+    assert marks == {"net_margin_ttm": pairs}

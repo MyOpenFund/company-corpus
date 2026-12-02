@@ -1135,9 +1135,9 @@ def _ttm_gaps(series: FlowSeries, s: "PeriodSummary", ttm: dict[str, dict], ttm_
     window is FY minus its three prior quarters). A key is marked when some combination of their
     candidates, inserted in the quarterly flows, gives it a value: it then holds those of them
     the value cannot do without (re-blocking one, the others kept at that combination, loses
-    it). Past :data:`MAX_COMBINATIONS` combinations a key is marked without trying, with all of
-    them. Only a non-annual summary is passed: annual TTM reads the fiscal year, never a
-    quarter."""
+    it), all of them when none can be isolated, so a mark is never empty. Past
+    :data:`MAX_COMBINATIONS` combinations a key is marked without trying, with all of them.
+    Only a non-annual summary is passed: annual TTM reads the fiscal year, never a quarter."""
     out: dict[str, tuple[tuple[str, date], ...]] = {}
     for key, flows in reads.items():
         if key in ttm:
@@ -1168,7 +1168,8 @@ def _ttm_gaps(series: FlowSeries, s: "PeriodSummary", ttm: dict[str, dict], ttm_
             trial = FlowSeries(quarterly, series.annual, series.ytd9, series.annual_start,
                                series.ytd9_start)
             if key in ttm_from(trial, blocked):
-                out[key] = tuple(p for p in pairs if key not in ttm_from(trial, blocked | {p}))
+                out[key] = (tuple(p for p in pairs if key not in ttm_from(trial, blocked | {p}))
+                            or tuple(pairs))  # none can be isolated: all of them
                 break
     return out
 
