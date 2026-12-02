@@ -500,7 +500,8 @@ sorting, paging and size caps. Deterministic for a given input order; the input 
   publication, not the row's.
 - **F1 HTML** of summaries with a marked TTM changes, so their hashes change. Corpus `derived_ttm`
   rows gain a `derived` key (read it with `.get`; older rows lack it).
-- **Competing derivations (D4) change four issuers.** Full-corpus scan of the D4 code (672
+- **Competing derivations (D4) change four issuers (0.4.0 figures; the 0.5.0 tolerance and gap rows
+  supersede them, see "Migration (0.5.0)" below).** Full-corpus scan of the D4 code (672
   issuers, two runs byte-identical, 0 errors) against the scans before D4: Deckers, Kyndryl,
   Regions Financial and Viatris lose their 26 ambiguous derived quarters, listed below, and the
   quarterly metrics resting on them. No summary is removed, no hidden 6-month end changes, and no
@@ -523,35 +524,95 @@ sorting, paging and size caps. Deterministic for a given input order; the input 
   assembly with `fundamentals_rows`. One difference to know: on duplicate `(period_end, frequency)`
   summaries the view keeps the first, the MCP's assembly kept the last.
 
-**Competing derivations give no quarter (spec 13 D4, 0.4.0).** Until 0.4.0, when several
-derivations competed for one quarter, `with_derived_quarters` kept whichever the input row order
-met first, so a value could change from one run to the next. It now collects every candidate of a
-quarter (all formulas, all input pairs) before emitting. Candidates that disagree give no derived
-quarter, counted once per quarter in `quarters:ambiguous`. Candidates that agree give one row: the
-first by formula order (`6M - Q1`, `9M - 6M`, `FY - 9M`), then the earlier input's end and start,
-then the later input's filing and document. The derived quarters, hidden 6-month ends and summaries
-no longer depend on row order. Under `as_of`, a derived quarter can exist at one date and vanish at
-a later one, once the inputs of a competing derivation with a different value are public. On the
-local corpus (full scan, 26 quarters on four issuers), the quarters now ambiguous are:
+**Competing derivations give no quarter (spec 13 D4, 0.4.0; explained gaps, 0.5.0).** Until 0.4.0,
+when several derivations competed for one quarter, `with_derived_quarters` kept whichever the input
+row order met first, so a value could change from one run to the next. It now collects every
+candidate of a quarter (all formulas, all input pairs) before emitting. Candidates that agree give
+one row: the first by formula order (`6M - Q1`, `9M - 6M`, `FY - 9M`), then the earlier input's end
+and start, then the later input's filing and document. Candidates that disagree give no derived
+quarter, counted once per quarter in `quarters:ambiguous`. The derived quarters, hidden 6-month ends
+and summaries no longer depend on row order.
 
-- Deckers (0000910521), fiscal-year change: Q 2013-12-31 `dep_amort`, `9M - 6M` 14,030,000 against
-  `FY - 9M` 13,961,000. Its quarterly `dep_amort` and `ebitda` at 2013-12-31 disappear. Its
-  `net_debt_to_ebitda_ttm` from 2013-12-31 to 2014-09-30 changes slightly (e.g. 0.153950 to
-  0.153991 at 2014-09-30): TTM's own FY − 9M rule (`q4_rule="ytd9"`) supplies that quarter, as
-  before chantier 12.
-- Kyndryl (0001867072), fiscal-year change: Q 2021-12-31 `cff`, 1,040,000,000 against
-  1,039,000,000, and `asset_sale_proceeds`, 5,000,000 against 6,000,000.
-- Regions Financial (0001281761): Q 2015-12-31 `buybacks`, `9M - 6M` 78,000,000 against
-  `FY - 9M` 79,000,000. Its quarterly `buybacks` at 2015-12-31 (79,000,000 in every run before
-  D4) disappears; no metric moves.
+*Rounding tolerance (0.5.0).* Candidates agree when `max(values) - min(values) <= ROUNDING_UNITS *
+unit`, where `unit` is the rounding unit of the reported scale, inferred from the inputs: the largest
+power of ten, capped at `ROUNDING_CAP`, that divides every input value of every candidate of the key
+(a non-integral input gives 1). Both are module-level parameters of `company_corpus.concepts.quarters`:
+`ROUNDING_UNITS = 1` (one rounding unit) and `ROUNDING_CAP = 10**6` (SEC filers report at most in
+millions; a run of round values such as 5,000,000,000 must not widen the tolerance to billions).
+Quarters recovered this way are counted in `quarters:agreed_within_rounding`.
+
+*Explained gaps (0.5.0).* An ambiguous quarter is no longer silently absent.
+`ambiguous_quarters(rows, dictionary=None)` returns one record per ambiguous key with its
+`candidates` (each: `value`, `formula`, `period_start`, and its two `inputs` with their filings), and
+`fundamentals_rows` inserts it as a concept **gap row**: `value` None, `period_start` None,
+`derived = "ambiguous"` (`AMBIGUOUS`), `location = "derived"`, plus `candidates`. Filed and derived
+concept rows carry no `candidates` key (read it with `.get`). A metric that would have a value with
+some candidate of an ambiguous quarter is a **metric gap row**: `value` None,
+`derived = "ambiguous input"` (`AMBIGUOUS_INPUT`), and `ambiguous_inputs`, the list of
+`{concept, period_end}` it needs (a pointer, not candidates). `metrics_from_ambiguous` computes the
+point-in-time marks. With several ambiguous inputs every combination of candidates is tried, up to
+`MAX_COMBINATIONS` (64, in `company_corpus.financials`); past it the key is marked without trying.
+The F1 HTML and the corpus `derived_ttm` rows do not show gap rows: the ambiguous metric stays absent
+there.
+
+*`as_of`.* No special code: the rows passed in are the selection known at `as_of`, so an ambiguity
+appears from the date its second, disagreeing input is selected. Before that the quarter is an
+ordinary derived row, so under `as_of` a derived quarter can exist at one date and become a gap at a
+later one. The gap row's `known_at`, `filing_ref` and `source_doc_id` are those of the first moment
+two candidates outside the tolerance are both known.
+
+On the local corpus (full scan, 672 issuers) 23 quarters remain ambiguous, all with exactly 2
+candidates, on two issuers:
+
+- Deckers (0000910521), fiscal-year change: 1 quarter, Q 2013-12-31 `dep_amort`, `9M - 6M`
+  14,030,000 against `FY - 9M` 13,961,000. Its quarterly `dep_amort` and `ebitda` at 2013-12-31
+  become gaps.
 - Viatris (0001792044), 2020 merger year with two sets of 6M/9M spans (Mylan predecessor to
   06-28/09-27, Viatris to 06-30/09-30): 22 quarters. `cfo`, `cfi` and `cff` at 2020-06-28,
   06-30, 09-27, 09-30 and 12-31; `debt_proceeds` at 09-27, 09-30 and 12-31; `revenue`,
   `pretax_income`, `income_tax` and `interest_expense` at 12-31. For example, Q4 2020 `revenue` is
   11,946,000,000 against 3,623,500,000. The Viatris Q4 2020 summary keeps its other values and is
   re-dated from 2021-03-01 to 2021-11-08: its remaining derived values rest on the predecessor
-  9M to 2020-09-27, first filed on that date. Its 9 revenue- and cash-flow-based metrics and the
-  2021-06-30 `fcf_margin_ttm` disappear (see the migration list).
+  9M to 2020-09-27, first filed on that date.
+- The view shows 33 metric gap rows over 18 keys: `capex_intensity` 1, `cash_conversion` 2,
+  `ebitda` 1, `ebitda_margin` 1, `ebitda_margin_ttm` 2, `fcf_margin` 3, `fcf_margin_ttm` 2,
+  `free_cash_flow` 3, `gross_margin` 1, `gross_margin_ttm` 2, `interest_coverage` 1,
+  `interest_coverage_ttm` 2, `net_debt_to_ebitda_ttm` 4, `operating_margin` 1,
+  `operating_margin_ttm` 2, `rnd_intensity` 1, `sga_ratio` 1, `total_payout` 3.
+- Recovered by the rounding tolerance (agree within one rounding unit, so they have a derived value
+  again, the first by formula order): Kyndryl (0001867072) Q 2021-12-31 `cff`, 1,040,000,000
+  against 1,039,000,000, and `asset_sale_proceeds`, 5,000,000 against 6,000,000; Regions Financial
+  (0001281761) Q 2015-12-31 `buybacks`, 78,000,000 against 79,000,000.
+
+**Migration (0.5.0).** Full-corpus scan against 0.4.0 (`d687d68`; 672 issuers, two runs
+byte-identical, 0 errors). Only four issuers change, plus one added summary:
+
+- **TTM values removed (now gaps).** Deckers `net_debt_to_ebitda_ttm` at 2013-12-31, 2014-03-31,
+  2014-06-30 and 2014-09-30 (0.4.0 gave the second candidate of each pair, e.g. 0.153991 at
+  2014-09-30) are absent from the summaries and F1 and appear as metric gap rows in the view.
+  Viatris at 2021-06-30 loses `ebitda_margin_ttm`, `gross_margin_ttm`, `interest_coverage_ttm` and
+  `operating_margin_ttm`; at 2021-09-30 it loses those four and `fcf_margin_ttm`.
+- **Recovered values.** Regions Financial Q 2015-12-31 `buybacks` and Kyndryl Q 2021-12-31 `cff` and
+  `asset_sale_proceeds` have a derived value again (3 quarters).
+- **ServiceNow (0001373715) gains a semi-annual summary at 2011-12-31** (H2 rule below). Royalty
+  Pharma 2020-12-31 stays hidden by the unchanged derived-Q4 rule.
+- **No other issuer changes**, and the 6 measured multi-9M TTM cases are unchanged.
+- **New public names:** `ambiguous_quarters`, `metrics_from_ambiguous` and `AMBIGUOUS`
+  (`company_corpus.concepts.quarters`), `AMBIGUOUS` and `AMBIGUOUS_INPUT`
+  (`company_corpus.concepts.view`), `ROUNDING_UNITS` and `ROUNDING_CAP` (quarters),
+  `MAX_COMBINATIONS` (`company_corpus.financials`), `PeriodSummary.ttm_ambiguous`; the counter
+  `quarters:agreed_within_rounding`.
+- **Metric rows with a None value are not output, except gap rows** (`derived` "ambiguous input").
+- **`fundamentals_rows` raises on several entities** in its input rows instead of mixing them.
+- Concept gap rows have `value` None: readers summing or charting rows filter on `derived`.
+
+**Second halves (0.5.0, spec 14 section 5.5).** In `hidden_semiannual`, an H2 is hidden as a second
+half only when its fiscal year's quarters, filed or derived (any concept), cover it: a `quarterly`
+row of the entity starting on the H2's `period_start` and one ending on its `valid_date`. Otherwise it
+stays visible, so a reader can infer the missing quarter (H2 - Q3 = Q4). It narrows only the
+`second_halves` branch; the filed-quarter-at-that-end and derived-in-a-year-with-a-filed-quarter
+rules still apply first. This reverses the chantier 13 ruling that hid a lone H2 of a quarterly
+filer without a 9M. On the local corpus one semi-annual summary is added: ServiceNow, 2011-12-31.
 
 ## Trailing-twelve-month (TTM) ratios — Bloomberg-aligned
 
@@ -563,8 +624,7 @@ of the current and year-ago period-end.
 ```
 T12(X)  = sum of the 4 trailing standalone quarters ending at t
           (the unreported fiscal-year-end quarter is derived as Annual − the 9M YTD
-          ending 80–100 days earlier; if two qualify, after a merger or a
-          changed calendar, the latest)
+          ending 80–100 days earlier; see "FY - 9M fallback" below when several qualify)
 AVG(B)  = (B at t + B one year earlier) / 2          # same frequency
 PIT(B)  = B at t
 
@@ -590,6 +650,20 @@ rule (`ytd9` or `sum_of_quarters`), never by the derived Q4 row. Since 0.4.0 a T
 value moves or disappears without the derived Q2/Q3 is marked (`ttm_from_derived`), so a derived
 Q4 never marks one. See [Derived quarters](#derived-quarters) and [Derived quarters follow-ups
 (0.4.0)](#derived-quarters-follow-ups-040).
+
+**FY - 9M fallback (0.5.0).** When several 9M year-to-date values qualify for a fiscal-year-end
+quarter (after a merger or a changed calendar), TTM no longer takes "the latest". A lone qualifying
+9M gives Q4 as before. With several, exactly one 9M with a KNOWN start shared by the candidates
+wins; otherwise, if the candidate Q4 values agree within the D4 rounding (`ROUNDING_UNITS`,
+`ROUNDING_CAP`), the one of the earliest 9M end is used; otherwise there is no Q4 and the TTM metric
+is absent. The 6 measured multi-9M cases keep their values.
+
+**Ambiguous quarters block TTM (0.5.0).** A quarter that is D4-ambiguous is never read by TTM, neither
+as a derived Q2/Q3 nor through the fiscal-year-end rule. A TTM metric that would have a value with
+some candidate is absent from `ttm` and recorded in `PeriodSummary.ttm_ambiguous` (TTM key ->
+the `(concept, period_end)` ambiguous quarters it needs); the view turns it into a metric gap row.
+With several ambiguous inputs every combination is tried, up to `MAX_COMBINATIONS` (64); past it
+the key is marked without trying.
 
 **Validation.** This reproduces Apple's published quarterly Return on Assets to
 four decimal places: **32.5629** at 2025-12-27 and **34.9060** at 2026-03-28

@@ -97,4 +97,4 @@ __all__ = [
     "parse_former_names",
 ]
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
