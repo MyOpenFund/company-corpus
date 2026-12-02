@@ -144,8 +144,10 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
     under ``min_word_ratio`` AND more than ``missing_words_tolerance`` words missing: an
     absolute tolerance, so a 200-word exhibit is not refused for three words),
     ``replacement_chars`` (a Markdown, from text or HTML, with more than
-    ``max_replacement_chars`` U+FFFD: bytes that did not decode, which the word ratio cannot
-    see; for HTML, bytes neither the declared charset, UTF-8 nor windows-1252 decodes)."""
+    ``max_replacement_chars`` U+FFFD, which the word ratio cannot see: bytes that did not
+    decode (for HTML, bytes neither the declared charset, UTF-8 nor windows-1252 decodes), a
+    U+FFFD of the source itself (literal or ``&#65533;``), or one the HTML parser makes (a NUL
+    byte, ``&#0;``, an out-of-range or surrogate numeric reference))."""
     lower = name.lower()
     if kind is None:
         if not lower.endswith(_HTML_SUFFIXES + (".txt",)):
