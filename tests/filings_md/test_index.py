@@ -7,25 +7,42 @@ from company_corpus.filings_md import (
     text_documents)
 
 FIX = Path(__file__).parent.parent / "fixtures" / "filings_md"
-BASE = "https://www.sec.gov/Archives/edgar/data/789019/000095017024087843"
+BASE = "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123"
 
 
 def _index(name):
     return parse_index_page((FIX / name).read_text(), base_url=BASE)
 
 
-def test_parse_keeps_every_row_including_excluded():
-    names = [d.name for d in _index("index_2024.htm")]
-    assert "R1.htm" in names and "FilingSummary.xml" in names and "logo.jpg" in names
-    assert len(names) == 12
+def test_parse_keeps_every_row_of_both_tables():
+    docs = _index("index_2024.htm")
+    names = [d.name for d in docs]
+    assert len(docs) == 24
+    # "Document Format Files" table
+    assert "aapl-20240928_g1.jpg" in names and "0000320193-24-000123.txt" in names
+    # "Data Files" table, same header
+    assert {"aapl-20240928.xsd", "aapl-20240928_lab.xml", "aapl-20240928_htm.xml"} <= set(names)
+    xsd = next(d for d in docs if d.name.endswith(".xsd"))
+    assert (xsd.type, xsd.sequence) == ("EX-101.SCH", 14)
+    primary = docs[0]
+    assert (primary.name, primary.type, primary.sequence) == ("aapl-20240928.htm", "10-K", 1)
+    assert primary.url == f"{BASE}/aapl-20240928.htm"  # not the /ix?doc= viewer link
+    complete = next(d for d in docs if d.name.endswith(".txt"))
+    assert (complete.type, complete.sequence) == ("", 0)
 
 
 def test_selects_primary_then_text_exhibits_in_order():
     docs = text_documents(_index("index_2024.htm"), primary_type="10-K")
-    assert [d.type for d in docs] == ["10-K", "EX-10.1", "EX-10.2", "EX-13", "EX-21", "EX-31.1", "EX-32"]
+    assert [d.type for d in docs] == [
+        "10-K", "EX-4.1", "EX-10.19", "EX-10.20", "EX-10.21", "EX-10.22", "EX-19.1", "EX-21.1",
+        "EX-23.1", "EX-31.1", "EX-31.2", "EX-32.1", "EX-97.1"]
     assert all(d.url.startswith(BASE + "/") for d in docs)
-    assert docs[0].url == f"{BASE}/exco-10k_20240630.htm"
-    assert docs[0].sequence == 1
+    assert [d.sequence for d in docs] == list(range(1, 14))
+
+
+def test_text_documents_excludes_data_files_graphics_and_complete_submission():
+    names = {d.name for d in text_documents(_index("index_2024.htm"), primary_type="10-K")}
+    assert not any(n.endswith((".xsd", ".xml", ".jpg", ".txt")) for n in names)
 
 
 def test_primary_is_first_even_when_listed_later():
@@ -37,15 +54,19 @@ def test_primary_is_first_even_when_listed_later():
 
 def test_old_index_needs_complete_submission():
     docs = _index("index_1999.htm")
-    assert [d.type for d in docs] == ["10-K", "EX-13", "EX-27"]
+    assert len(docs) == 9
+    assert [d.type for d in docs][:3] == ["10-K", "EX-3.3", "EX-10.A-6"]
+    assert all(d.name == "" and d.url == "" for d in docs[:-1])  # empty links, no names
     assert needs_complete_submission(docs) is True
     assert needs_complete_submission(_index("index_2024.htm")) is False
+    # the complete submission row exists but is never a text document
+    assert docs[-1].name.endswith(".txt")
+    assert all(d.name != docs[-1].name for d in text_documents(docs, primary_type="10-K"))
 
 
 def test_excludes_r_pages_xbrl_images_index():
     names = {d.name for d in text_documents(_index("index_2024.htm"), primary_type="10-K")}
-    for bad in ("R1.htm", "logo.jpg", "exco-20240630.xsd", "exco-20240630_lab.xml", "FilingSummary.xml"):
-        assert bad not in names
+    assert not names & {"R1.htm", "FilingSummary.xml", "aapl-20240928.xsd"}
     extra = [SourceDoc("0001-index.htm", "", "", "u", 0), SourceDoc("r12.htm", "XML", "", "u", 9),
              SourceDoc("report.htm", "EX-101.INS", "", "u", 9), SourceDoc("x.htm", "GRAPHIC", "", "u", 9),
              SourceDoc("a.htm", "10-K", "", "u", 1)]
@@ -64,16 +85,17 @@ def test_sgml_only_filing_split():
     assert out[1][0].description == "ANNUAL REPORT TO SHAREHOLDERS"
     assert out[0][1] == b"<HTML><BODY>Annual report body.</BODY></HTML>"
     assert out[1][1] == b"Plain text exhibit.\nSecond line."
+    assert out[2][1] == b"<ARTICLE> 5"
     assert [d.type for d in text_documents([d for d, _ in out], primary_type="10-K")] == [
         "10-K", "EX-13", "EX-27"]
 
 
 def test_no_text_document_raises():
     docs = _index("index_xml_only.htm")
-    with pytest.raises(FilingIndexError, match="0000950170-24-087843"):
-        text_documents(docs, primary_type="10-K", accession="0000950170-24-087843")
-    with pytest.raises(FilingIndexError, match="0000950170-24-087843"):
-        sgml_documents("<SEC-DOCUMENT>nothing</SEC-DOCUMENT>", accession="0000950170-24-087843")
+    with pytest.raises(FilingIndexError, match="0000320193-24-000123"):
+        text_documents(docs, primary_type="10-K", accession="0000320193-24-000123")
+    with pytest.raises(FilingIndexError, match="0000320193-24-000123"):
+        sgml_documents("<SEC-DOCUMENT>nothing</SEC-DOCUMENT>", accession="0000320193-24-000123")
 
 
 def test_old_index_is_not_an_error():

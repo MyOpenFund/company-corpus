@@ -46,11 +46,17 @@ def _int(text: str) -> int:
     return int(text) if text.isdigit() else 0
 
 
+def _cell(cells, cols: dict[str, int], key: str) -> str:
+    return _cell_text(cells[cols[key]]) if key in cols and len(cells) > cols[key] else ""
+
+
 def parse_index_page(html: str, *, base_url: str) -> list[SourceDoc]:
-    """The rows of the "Document Format Files" table (``tableFile``; columns found by their
-    header text), excluded ones included. ``base_url`` is the filing folder."""
+    """The rows of every ``tableFile`` table with Document and Type columns ("Document Format
+    Files" and "Data Files"; columns found by their header text), excluded rows included, in
+    page order. ``base_url`` is the filing folder."""
     soup = BeautifulSoup(html, "html.parser")
     base = base_url.rstrip("/")
+    out: list[SourceDoc] = []
     for table in soup.find_all("table", class_="tableFile"):
         rows = table.find_all("tr")
         if not rows:
@@ -59,7 +65,6 @@ def parse_index_page(html: str, *, base_url: str) -> list[SourceDoc]:
         if "document" not in header or "type" not in header:
             continue
         cols = {h: header.index(h) for h in ("seq", "description", "document", "type") if h in header}
-        out: list[SourceDoc] = []
         for row in rows[1:]:
             cells = row.find_all("td")
             if len(cells) <= max(cols["document"], cols["type"]):
@@ -68,11 +73,11 @@ def parse_index_page(html: str, *, base_url: str) -> list[SourceDoc]:
             name = _cell_text(link) if link is not None else ""
             if "/" in name or ".." in name:
                 name = ""
-            cell = lambda key: _cell_text(cells[cols[key]]) if key in cols and len(cells) > cols[key] else ""  # noqa: E731
-            out.append(SourceDoc(name=name, type=cell("type"), description=cell("description"),
-                                 url=f"{base}/{name}" if name else "", sequence=_int(cell("seq"))))
-        return out
-    return []
+            out.append(SourceDoc(name=name, type=_cell(cells, cols, "type"),
+                                 description=_cell(cells, cols, "description"),
+                                 url=f"{base}/{name}" if name else "",
+                                 sequence=_int(_cell(cells, cols, "seq"))))
+    return out
 
 
 def _is_text(doc: SourceDoc, extensions: tuple[str, ...]) -> bool:
