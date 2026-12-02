@@ -654,9 +654,9 @@ Q4 never marks one. See [Derived quarters](#derived-quarters) and [Derived quart
 **FY - 9M fallback (0.5.0).** When several 9M year-to-date values qualify for a fiscal-year-end
 quarter (after a merger or a changed calendar), TTM no longer takes "the latest". A lone qualifying
 9M gives Q4 as before. With several, exactly one 9M with a KNOWN start shared by the candidates
-wins; otherwise, if the candidate Q4 values agree within the D4 rounding (`ROUNDING_UNITS`,
-`ROUNDING_CAP`), the one of the earliest 9M end is used; otherwise there is no Q4 and the TTM metric
-is absent. The 6 measured multi-9M cases keep their values.
+wins; if none shares it, and the candidate Q4 values agree within the D4 rounding
+(`ROUNDING_UNITS`, `ROUNDING_CAP`), the one of the earliest 9M end is used; with two or more
+sharing it, or no agreement, there is no Q4 and the TTM metric is absent. The 6 measured multi-9M cases keep their values.
 
 **Ambiguous quarters block TTM (0.5.0).** A quarter that is D4-ambiguous is never read by TTM, neither
 as a derived Q2/Q3 nor through the fiscal-year-end rule. A TTM metric that would have a value with
