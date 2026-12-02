@@ -1065,6 +1065,19 @@ def test_past_the_bound_a_metric_defined_only_with_a_later_candidate_is_marked(m
     assert (s.values, alternatives) == before
 
 
+def test_past_the_bound_a_metric_the_placeholder_misses_is_found_by_a_candidate_probe(
+        monkeypatch):
+    """``total_payout`` divides by ``fcf = cfo - capex``: with ``cfo`` at the 1.0 placeholder and
+    a real ``capex`` of 100, ``fcf`` is negative and the metric is absent, but the candidate
+    probes (every concept at its i-th candidate) find it, so it is marked (Viatris, F3)."""
+    import company_corpus.financials as financials
+
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    s = _summary({"capex": _v(100), "dividends_paid": _v(50), "buybacks": _v(20)})
+    marks = metrics_from_ambiguous(s, {"cfo": [_v(5000), _v(6000)]})
+    assert marks["total_payout"] == ("cfo",)
+
+
 def test_past_the_bound_a_metric_impossible_with_all_placeholders_stays_unmarked(monkeypatch):
     """``free_cash_flow`` needs ``cfo``, present nowhere: absent even with every ambiguous
     concept at a placeholder, it is impossible for another reason and is not marked."""

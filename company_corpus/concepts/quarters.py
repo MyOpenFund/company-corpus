@@ -411,15 +411,18 @@ def metrics_from_ambiguous(summary: PeriodSummary, alternatives: Mapping[str, Se
     missing another input stays unmarked.
 
     The combinations are bounded by ``financials.MAX_COMBINATIONS`` (read at call time). Past
-    it, each metric's read-set is found structurally, as TTM finds ``financials._flows_read``:
-    every ambiguous concept takes a placeholder value of 1.0, and a metric present then reads
-    the concepts whose removal loses it. The search runs per metric over that subset alone (the
-    other concepts held at their placeholder, so a fallback input such as ``cash`` else
+    it, metrics are detected under probes, in order: for each candidate index i, every
+    ambiguous concept at its i-th candidate (clamped to its last), then every concept at a
+    placeholder value of 1.0 (structural, as TTM finds ``financials._flows_read``). A metric
+    present under any probe is possibly present (a superset of the first-candidate and the
+    placeholder detections), and reads the concepts whose removal loses it under the first
+    probe where it is present. The search runs per metric over that subset alone (the other
+    concepts held at that probe, so a fallback input such as ``cash`` else
     ``cash_and_st_investments`` does not hide it); when the subset is itself past the bound,
-    the metric is marked with it without trying. A metric absent even with every placeholder is impossible for
-    another reason and stays unmarked; one present with no concept to isolate points to all of
-    them. So a metric never points to an ambiguous concept it does not read, and none is missed
-    because its first candidate gives no value.
+    the metric is marked with it without trying. A metric present under no probe stays
+    unmarked; one present with no concept to isolate points to all of them. So a metric never
+    points to an ambiguous concept it does not read, and none is missed because its first
+    candidate (e.g. 0) or the placeholder's magnitude against the real inputs gives no value.
     """
     concepts = sorted(c for c, cands in alternatives.items() if cands)
     if not concepts:
@@ -454,17 +457,27 @@ def metrics_from_ambiguous(summary: PeriodSummary, alternatives: Mapping[str, Se
     if math.prod(len(alternatives[c]) for c in concepts) <= bound:
         out = {k: kept or names for k, kept in search(concepts, {}).items()}
         return dict(sorted(out.items()))
-    # placeholders: the shape of a candidate with a positive non-zero value (copies, the
-    # inputs stay untouched), so a metric's read-set does not hang on a candidate's value
-    placeholder = {c: {**alternatives[c][0], "value": 1.0} for c in concepts}
-    for key in sorted(derive({**base, **placeholder}) - absent):
-        subset = needs(key, {**base, **placeholder}, concepts)
+    # probes, in order: every concept at its i-th candidate (clamped to its last), then a
+    # placeholder (the shape of its first candidate, value 1.0; copies, the inputs stay
+    # untouched). A metric present under any probe is possibly present; its read-set is taken
+    # under the first probe where it is present, so neither a candidate's value (0 or negative)
+    # nor the placeholder's magnitude against real inputs hides it.
+    probes = [{c: alternatives[c][min(i, len(alternatives[c]) - 1)] for c in concepts}
+              for i in range(max(len(alternatives[c]) for c in concepts))]
+    probes.append({c: {**alternatives[c][0], "value": 1.0} for c in concepts})
+    first_probe: dict[str, dict] = {}
+    for probe in probes:
+        for key in derive({**base, **probe}) - absent:
+            first_probe.setdefault(key, probe)
+    for key in sorted(first_probe):
+        probe = first_probe[key]
+        subset = needs(key, {**base, **probe}, concepts)
         if not subset:
             out[key] = names
         elif math.prod(len(alternatives[c]) for c in subset) > bound:
             out[key] = subset
         else:
-            others = {c: v for c, v in placeholder.items() if c not in subset}
+            others = {c: v for c, v in probe.items() if c not in subset}
             found = search(subset, others, only=key).get(key)
             if found is not None:
                 out[key] = found or subset
