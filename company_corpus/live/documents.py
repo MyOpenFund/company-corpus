@@ -546,6 +546,20 @@ def find_sections(markdown: str, form: str, *, rules: SectionRules | None = None
     return _sections(boundaries, headings, rules, len(markdown))
 
 
+_EDGAR_WRAPPER = re.compile(rb"\A\s*<DOCUMENT>.*?<TEXT>[ \t]*\r?\n?(.*?)(?:</TEXT>.*)?\Z",
+                            re.IGNORECASE | re.DOTALL)
+
+
+def unwrap_edgar_html(data: bytes) -> bytes:
+    """The body of a document served inside EDGAR's per-document wrapper
+    (``<DOCUMENT><TYPE>…<SEQUENCE>…<FILENAME>…<DESCRIPTION>…<TEXT>`` … ``</TEXT></DOCUMENT>``),
+    as a byte slice: nothing is decoded, so the body's own ``<meta charset>`` still holds. Any
+    other bytes are returned unchanged (the same object). Without it the pseudo-tags and the
+    ``<title>`` (pushed into the body by them) leak into the Markdown."""
+    m = _EDGAR_WRAPPER.match(data)
+    return m.group(1) if m else data
+
+
 def _decode(html: bytes) -> str:
     m = _DECLARED.search(html[:4096])
     if m:
@@ -696,7 +710,8 @@ def filing_document(ref: FilingRef, sec: SecGet, *,
     are immutable: every fetch is made with ``max_age_s=None``. A non-HTML primary document,
     or a ``primary_document`` holding ``/`` or ``..``, raises :class:`UnsupportedDocument`
     without being fetched; one over ``max_html_bytes``
-    raises :class:`DocumentTooLarge` before conversion."""
+    raises :class:`DocumentTooLarge` before conversion. A document served inside EDGAR's
+    per-document wrapper is converted from its body (:func:`unwrap_edgar_html`)."""
     name = ref.primary_document
     if name and ("/" in name or ".." in name):
         raise UnsupportedDocument(f"primary document {name!r} is not a plain file name")
@@ -705,7 +720,7 @@ def filing_document(ref: FilingRef, sec: SecGet, *,
     if not name:
         index = sec.get_bytes(f"{ref.url}/{ref.accession}-index.html", max_age_s=None)
         name = primary_document_name(index, ref.form)
-    html = sec.get_bytes(f"{ref.url}/{name}", max_age_s=None)
+    html = unwrap_edgar_html(sec.get_bytes(f"{ref.url}/{name}", max_age_s=None))
     markdown, anchors = _convert(html, max_html_bytes)
     return FilingDocument(ref=ref, markdown=markdown,
                           sections=find_sections(markdown, ref.form, anchors=anchors))

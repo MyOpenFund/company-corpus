@@ -382,7 +382,9 @@ class Storage:
         """Return ``{doc_id: FilingRecord}`` for an issuer's manifest (empty if none).
 
         ``strict=True`` raises :class:`ManifestUnreadable` for a file that exists but holds no
-        record, or for any line that is not a record (instead of the default skip-and-warn).
+        record, for any line that is not a record (instead of the default skip-and-warn), or
+        for a file that is not UTF-8 (``empty=False``; the default read raises
+        ``UnicodeDecodeError`` as before).
 
         Never an F1 record: F1 lives in its own index (:meth:`load_f1`); an F1 row here raises
         :class:`MisplacedRecord`. A row in the pre-contract form raises
@@ -405,7 +407,15 @@ class Storage:
         records: dict[str, FilingRecord] = {}
         if not path.exists():
             return records
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+        try:
+            content = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            if not strict:
+                raise
+            raise ManifestUnreadable(
+                f"{path}: not UTF-8 ({exc}); the file may have been damaged by a crash: "
+                "restore it before rerunning", empty=False) from None
+        for lineno, line in enumerate(content.split("\n"), 1):
             line = line.strip()
             if not line:
                 continue

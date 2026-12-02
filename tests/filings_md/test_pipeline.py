@@ -943,6 +943,27 @@ def test_unreadable_manifest_is_an_issuer_error_and_the_run_goes_on(tmp_path, co
     assert dry.errors == 1 and dry.skipped == 1
 
 
+def test_invalid_utf8_manifest_is_an_issuer_error_and_the_run_goes_on(tmp_path):
+    cfg = Config(data_dir=tmp_path / "d", filings_md_max_consecutive_errors=1)
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_2024)], dry_run=False)
+    fetcher = _two_issuers(cfg, storage)
+    content = b'{"cik": "320193", "company": "caf\xe9 \xff"}\n'
+    cfg.manifest_file(CIK).write_bytes(content)
+    rep = markdown_universe([CIK, OTHER], config=cfg, fetcher=fetcher, storage=storage,
+                            dry_run=False, run_id="r1")
+    assert rep.errors == 1 and rep.converted == 1 and rep.aborted is None  # not counted
+    assert rep.manifest_errors == 1
+    item = rep.error_items[0]
+    assert item["context"] == CIK and str(cfg.manifest_file(CIK)) in item["error"]
+    trail = [json.loads(line) for line in cfg.discovery_errors_path.read_text().splitlines()]
+    assert [(t["context"], t["run_id"]) for t in trail] == [(CIK, "r1")]
+    assert cfg.manifest_file(CIK).read_bytes() == content  # never rewritten
+    dry = markdown_universe([CIK, OTHER], config=cfg, storage=storage, dry_run=True,
+                            fetcher=FakeFetcher({}), progress_every=1)
+    assert dry.errors == 1 and dry.skipped == 1
+
+
 def test_limit_ignores_issuer_level_manifest_errors(tmp_path):
     cfg = Config(data_dir=tmp_path / "d")
     storage = Storage(cfg)
@@ -998,3 +1019,116 @@ def test_cli_overwrite_and_summary_counts(corpus, tmp_path, monkeypatch, capsys)
     details = report["details"]["filings_markdown"]
     assert details["no_items"] == 1 and len(details["no_items_doc_ids"]) == 1
     assert details["left_by_limit"] == 0
+
+
+# ---- follow-up: charsets ----
+
+_META_LATIN1 = b'<META http-equiv="Content-Type" content="text/html; charset=iso-8859-1">'
+
+
+def _latin1_html(meta: bool) -> bytes:
+    return (b"<HTML><HEAD>" + (_META_LATIN1 if meta else b"") + b"</HEAD><BODY>"
+            b"<P>Exhibit caf\xe9 cr\xe8me agreement between the parties.</P></BODY></HTML>")
+
+
+@pytest.mark.parametrize("meta", [True, False])
+def test_wrapped_txt_latin1_html_body_keeps_its_accents(tmp_path, meta):
+    cfg, storage = _only_2024(tmp_path)
+    body = (b"<DOCUMENT>\n<TYPE>EX-4.1\n<SEQUENCE>2\n<FILENAME>a.txt\n<TEXT>\n"
+            + _latin1_html(meta) + b"\n</TEXT>\n</DOCUMENT>\n")
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(_txt_routes(body)))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    assert "café crème" in md and "Ã" not in md
+    entry = next(s for s in rec.sources if s["name"] == "a10-kexhibit4109282024.txt")
+    assert entry["sha256"] == hashlib.sha256(body).hexdigest()  # the bytes as fetched
+
+
+def _latin1_sgml(meta: bool) -> bytes:
+    return (FIX / "sgml_1999.txt").read_bytes().replace(
+        b"<HTML><BODY>Annual report body.</BODY></HTML>", _latin1_html(meta))
+
+
+@pytest.mark.parametrize("meta", [True, False])
+def test_sgml_latin1_html_part_keeps_its_accents(tmp_path, meta):
+    cfg = Config(data_dir=tmp_path / "d")
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_1999)], dry_run=False)
+    routes = _routes()
+    sgml = _latin1_sgml(meta)
+    routes[f"{BASE_1999}/{ACC_1999}.txt"] = sgml
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    assert "café crème" in md and "Ã" not in md
+    assert "Plain text exhibit." in md  # text parts unchanged
+    primary = next(s for s in rec.sources if s["seq"] == 1)
+    assert primary["sha256"] == hashlib.sha256(_latin1_html(meta)).hexdigest()  # original bytes
+
+
+def test_wrapped_plain_text_txt_drops_the_wrapper_lines(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    body = (b"<DOCUMENT>\n<TYPE>EX-4.1\n<SEQUENCE>2\n<FILENAME>a.txt\n<DESCRIPTION>INDENTURE\n"
+            b"<TEXT>\nExhibit words of the indenture here.\nSecond line.\n</TEXT>\n</DOCUMENT>\n")
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(_txt_routes(body)))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    assert "Exhibit words of the indenture here.\nSecond line." in md
+    for tag in ("<DOCUMENT>", "<TYPE>", "<SEQUENCE>", "<FILENAME>", "<DESCRIPTION>", "<TEXT>",
+                "</TEXT>", "</DOCUMENT>"):
+        assert tag not in md, tag
+    entry = next(s for s in rec.sources if s["name"] == "a10-kexhibit4109282024.txt")
+    assert entry["sha256"] == hashlib.sha256(body).hexdigest()  # the bytes as fetched
+
+
+# ---- fix round 1: EDGAR's per-document wrapper on .htm files ----
+
+def test_wrapped_htm_exhibit_is_converted_without_its_wrapper(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    url = f"{BASE_2024}/a10-kexhibit31109282024.htm"
+    wrapped = (FIX / "ex31_wrapped.htm").read_bytes()  # a real exhibit as EDGAR serves it
+    routes[url] = wrapped
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    sidecar = json.loads((cfg.data_dir / rec.sections_path).read_text())
+    (section,) = [s for s in sidecar["sections"] if s["source"] == "a10-kexhibit31109282024.htm"]
+    text = md[section["start"]:section["end"]]
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    assert lines[0].startswith("#") and lines[1] == "Exhibit 31.1"  # our heading, then the text
+    for residue in ("10", "a10-kexhibit31109282024.htm", "Document"):
+        assert residue not in lines, residue
+    assert lines.count("EX-31.1") == 0
+    entry = next(s for s in rec.sources if s["name"] == "a10-kexhibit31109282024.htm")
+    assert entry["sha256"] == hashlib.sha256(wrapped).hexdigest()  # the bytes as fetched
+
+
+# ---- fix round 1: a lossy decode is never hidden as "?" ----
+
+def test_sgml_html_part_with_undecodable_bytes_is_refused_not_hidden(tmp_path):
+    cfg = Config(data_dir=tmp_path / "d")
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_1999)], dry_run=False)
+    routes = _routes()
+    url = f"{BASE_1999}/{ACC_1999}.txt"
+    routes[url] = (FIX / "sgml_1999.txt").read_bytes().replace(
+        b"Annual report body.", b"Annual caf\x81 report body.")  # 0x81: undefined in cp1252
+    fetcher = FakeFetcher(routes, types={url: "text/plain; charset=windows-1252"})
+    rep, _ = _run(cfg, storage, fetcher=fetcher)
+    assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
+
+
+def test_wrapped_txt_html_body_with_undecodable_bytes_is_refused_not_hidden(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    url = f"{BASE_2024}/a10-kexhibit4109282024.txt"
+    body = (b"<DOCUMENT>\n<TYPE>EX-4.1\n<SEQUENCE>2\n<FILENAME>a.txt\n<TEXT>\n"
+            b"<HTML><BODY><P>Exhibit caf\x81 words of the indenture.</P></BODY></HTML>\n"
+            b"</TEXT>\n</DOCUMENT>\n")
+    fetcher = FakeFetcher(_txt_routes(body), types={url: "text/plain; charset=windows-1252"})
+    rep, _ = _run(cfg, storage, fetcher=fetcher)
+    assert rep.refused == {"replacement_chars": 1} and rep.converted == 0

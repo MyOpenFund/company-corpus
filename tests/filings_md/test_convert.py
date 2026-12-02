@@ -4,7 +4,7 @@ import pytest
 
 import company_corpus.filings_md.convert as convert_mod
 from company_corpus.filings_md import ConversionRefused, convert_document, visible_words
-from company_corpus.filings_md.convert import looks_like_html, unwrap_edgar_document
+from company_corpus.filings_md.convert import looks_like_html, unwrap_edgar_document, unwrap_edgar_html
 
 FIX = Path(__file__).parent.parent / "fixtures" / "filings_md"
 KW = dict(max_html_bytes=20_000_000, min_word_ratio=0.98, missing_words_tolerance=0,
@@ -57,7 +57,7 @@ def test_txt_kept_verbatim():
     assert out.ratio == 1.0
     assert out.markdown.split() == data.decode().split()
     bad = convert_document("x.txt", b"caf\xe9 bar", **{**KW, "max_replacement_chars": 1})
-    assert "�" in bad.markdown  # undecodable bytes are visible, and refused by default
+    assert "\ufffd" in bad.markdown  # undecodable bytes are visible, and refused by default
 
 
 def test_empty_refused():
@@ -164,3 +164,75 @@ def test_unwrap_edgar_document():
                "<HTML><BODY>x</BODY></HTML>\n</TEXT>\n</DOCUMENT>\n")
     assert unwrap_edgar_document(wrapped).strip() == "<HTML><BODY>x</BODY></HTML>"
     assert unwrap_edgar_document("plain <TEXT> text") == "plain <TEXT> text"
+
+
+# ---- follow-up: U+FFFD on the HTML path ----
+
+def _html(body: bytes, meta: bytes = b"") -> bytes:
+    return b"<html><head>" + meta + b"</head><body><p>" + body + b"</p></body></html>"
+
+
+def test_html_with_undecodable_bytes_is_refused():
+    # declared UTF-8, and bytes no charset rule decodes (0x81, 0x8D: undefined in cp1252)
+    data = _html(b"Exhibit caf\x81 cr\x8dme words of the agreement.", b"<meta charset=utf-8>")
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("x.htm", data, **KW)
+    assert e.value.reason == "replacement_chars" and "2" in str(e.value)
+    out = convert_document("x.htm", data, **{**KW, "max_replacement_chars": 2})
+    assert out.markdown.count("\ufffd") == 2
+
+
+def test_html_declared_utf8_holding_latin1_is_decoded_not_refused():
+    # the declared charset fails, so the HTML rule falls back to windows-1252: no U+FFFD
+    data = _html(b"Exhibit caf\xe9 cr\xe8me words.", b"<meta charset=utf-8>")
+    assert "café crème" in convert_document("x.htm", data, **KW).markdown
+
+
+def test_html_with_a_literal_replacement_character_is_refused():
+    data = _html("Exhibit \ufffd words.".encode())
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("x.htm", data, **KW)
+    assert e.value.reason == "replacement_chars"
+
+
+def test_modern_html_fixture_is_not_refused_for_replacement_chars():
+    out = convert_document("primary_small.htm", _small(), **KW)
+    assert "\ufffd" not in out.markdown
+
+
+# ---- fix round 1: EDGAR's per-document wrapper on .htm files ----
+
+_WRAPPER_LINES = ("EX-31.1", "10", "a10-kexhibit31109282024.htm", "Document")
+
+
+def test_unwrap_edgar_html_bytes_on_a_real_wrapped_exhibit():
+    data = (FIX / "ex31_wrapped.htm").read_bytes()
+    body = unwrap_edgar_html(data)
+    assert body.startswith(b"<html>") and body.rstrip().endswith(b"</html>")
+    assert b"<TYPE>" not in body and b"</TEXT>" not in body
+    assert data.find(body) > 0  # a byte slice: no decode, the body's own <meta charset> holds
+
+
+def test_unwrap_edgar_html_bytes_leaves_other_bytes_unchanged():
+    plain = b"<html><body><p>plain <TEXT> words</p></body></html>"
+    assert unwrap_edgar_html(plain) is plain
+    latin = b"<DOCUMENT>\r\n<TYPE>EX-4\r\n<TEXT>\r\n<p>caf\xe9</p>\r\n</TEXT>\r\n</DOCUMENT>\r\n"
+    assert unwrap_edgar_html(latin) == b"<p>caf\xe9</p>\r\n"
+
+
+def test_wrapped_exhibit_converted_from_its_body_has_no_wrapper_lines():
+    body = unwrap_edgar_html((FIX / "ex31_wrapped.htm").read_bytes())
+    md = convert_document("a10-kexhibit31109282024.htm", body, **KW).markdown
+    assert md.lstrip().startswith("Exhibit 31.1")
+    lines = {line.strip() for line in md.splitlines()}
+    assert not lines & set(_WRAPPER_LINES)
+
+
+def test_html_from_a_lossy_decode_is_refused_on_its_decoded_text():
+    # the decoded text held U+FFFD that the part's charset (windows-1252) turned into "?"
+    data = b"<html><body><p>Exhibit caf? words of the agreement.</p></body></html>"
+    text = "<html><body><p>Exhibit caf� words of the agreement.</p></body></html>"
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("doc1.txt", data, kind="html", text=text, **KW)
+    assert e.value.reason == "replacement_chars"
+    assert convert_document("doc1.txt", data, kind="html", text=text.replace("�", "e"), **KW)

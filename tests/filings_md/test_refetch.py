@@ -8,7 +8,8 @@ import pytest
 from company_corpus import cli
 from company_corpus.filings_md.refetch import RefetchMismatch, find_record, refetch_sources
 
-from .test_pipeline import ACC_1999, ACC_2024, CIK, FakeFetcher, _routes, _rows, _run, corpus  # noqa: F401
+from .test_pipeline import (  # noqa: F401
+    ACC_1999, ACC_2024, BASE_1999, CIK, FakeFetcher, _latin1_sgml, _routes, _rows, _run, corpus)
 
 
 def _doc_id(cfg, accession: str) -> str:
@@ -99,3 +100,19 @@ def test_cli_refetch(corpus, tmp_path, monkeypatch, capsys):  # noqa: F811
     assert rc == 0
     assert "verified" in capsys.readouterr().out
     assert any(out.iterdir())
+
+
+def test_refetch_verifies_a_latin1_sgml_part_with_its_meta(corpus, tmp_path):  # noqa: F811
+    cfg, storage = corpus
+    routes = _routes()
+    routes[f"{BASE_1999}/{ACC_1999}.txt"] = _latin1_sgml(meta=True)
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 2
+    row = _rows(cfg)[ACC_1999]
+    kept = [s for s in row["sources"] if s["kept"] == "markdown"]
+    paths = refetch_sources(row["doc_id"], config=cfg, fetcher=FakeFetcher(routes),
+                            out_dir=tmp_path / "o")
+    assert sorted(p.name for p in paths) == sorted(s["name"] for s in kept)
+    primary = next(p for p in paths if p.name == "doc1.txt")
+    assert primary.read_bytes() in routes[f"{BASE_1999}/{ACC_1999}.txt"]  # original bytes
+    assert b"caf\xe9 cr\xe8me" in primary.read_bytes()

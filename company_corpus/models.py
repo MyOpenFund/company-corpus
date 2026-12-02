@@ -257,21 +257,20 @@ class FilingRecord:
         # byte for byte the row it was before they existed (the vault's golden rows included).
         # With Markdown chosen the row's ``sha256`` is the Markdown's, so the primary
         # document's hash travels under its own name or a round-trip would replace it.
-        for name, value in (
-                ("primary_sha256", self.primary_sha256 if markdown else None),
-                ("markdown_path", self.markdown_path),
-                ("markdown_sha256", self.markdown_sha256),
-                ("sections_path", self.sections_path),
-                ("sections_sha256", self.sections_sha256),
-                ("accepted_at", self.accepted_at),
+        # ``accepted_at`` is the exception: a Markdown row states "acceptance time unknown"
+        # explicitly (null, at the same key position as a known one); rows without Markdown
+        # keep omitting it.
+        for name, value, keep_null in (
+                ("primary_sha256", self.primary_sha256 if markdown else None, False),
+                ("markdown_path", self.markdown_path, False),
+                ("markdown_sha256", self.markdown_sha256, False),
+                ("sections_path", self.sections_path, False),
+                ("sections_sha256", self.sections_sha256, False),
+                ("accepted_at", self.accepted_at, bool(self.markdown_path)),
                 ("sources", ([dict(s) for s in self.sources]
-                             if self.sources is not None else None))):
-            if value is not None:
+                             if self.sources is not None else None), False)):
+            if value is not None or keep_null:
                 row[name] = value
-        if self.markdown_path and "accepted_at" not in row:
-            # A Markdown row states "acceptance time unknown" explicitly; rows without
-            # Markdown keep omitting it (byte-identical to before).
-            row["accepted_at"] = None
         return row
 
     @classmethod

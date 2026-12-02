@@ -37,7 +37,13 @@ about 7 hours. A dry run fetches nothing. Measurements (real EDGAR, 2026-12):
 
 How each document is read:
 
-- `.htm`/`.html`: HTML, converted with MarkItDown.
+- `.htm`/`.html`: HTML, converted with MarkItDown. EDGAR serves each exhibit (and may serve a
+  primary) inside its per-document `<DOCUMENT><TYPE>…<SEQUENCE>…<FILENAME>…<DESCRIPTION>…<TEXT>`
+  wrapper: only the body inside it is converted (a byte slice, so its own `<meta charset>`
+  holds), never the pseudo-tags nor the `<title>` they push into the body. The inventory
+  sha256 stays that of the bytes as fetched. Filings converted before the wrapper was stripped
+  (2026-12) carry its lines under each exhibit heading: rerun with `--overwrite` to re-convert
+  them (their Markdown hash changes).
 - `.txt` fetched by URL: decoded with the fetcher's charset rule (declared charset, else strict
   UTF-8, else the header default, ISO-8859-1), as the complete submission is. Old per-document
   `.txt` files carry EDGAR's `<DOCUMENT><TYPE>…<TEXT>` wrapper: when the body inside it opens an
@@ -82,7 +88,11 @@ The parts of a split complete submission (before ~2001) have an **empty `url`**:
 URL of their own, their source is the complete submission (the `.txt` row of the same
 inventory, `kept: skipped`). A consumer that needs a source URL for such a part falls back to
 the row's `document_url` or to that complete submission URL; `refetch` downloads the `.txt` and
-splits it again.
+splits it again. The inventory sha256 of a split part is the sha256 of its text encoded back
+with the charset the `.txt` was decoded with: the part's original bytes when the decode was
+lossless (otherwise a deterministic re-encoding, which `refetch` still verifies; a part whose
+decode lost bytes holds U+FFFD and is refused, see the threshold below). Those bytes are what an
+HTML part is converted from, so its own `<meta charset>` holds.
 
 `accepted_at` is EDGAR's acceptance time. The submissions JSON writes it in UTC (`…Z`); it is
 stored as that instant in New York time with its offset (`Config.accepted_at_zone`). Old filings
@@ -95,7 +105,7 @@ was public earlier than it was.
 | Check | Parameter (default) | Outcome |
 |---|---|---|
 | A document's Markdown has fewer than this share of the source's visible words **and** more than `conversion_missing_words_tolerance` words are missing | `Config.conversion_min_word_ratio` (`0.98`; real 10-Ks measure 0.997–1.000) and `Config.conversion_missing_words_tolerance` (`20`: an absolute tolerance, so a short EX-31 at 0.989 is not refused) | the filing is refused (`low_word_ratio`) |
-| A text document holds more than this many U+FFFD (bytes the charset rule could not decode; the word ratio of a text is 1.0 by construction and cannot see them) | `Config.conversion_max_replacement_chars` (`0`) | the filing is refused (`replacement_chars`) |
+| A document's Markdown holds more than this many U+FFFD (bytes the charset rule could not decode, a U+FFFD of the source itself — literal or `&#65533;` — or one the HTML parser makes from a NUL byte, `&#0;` or an out-of-range or surrogate numeric reference; the word ratio cannot see them: a text's is 1.0 by construction, an HTML's compares two texts that carry the same ones). `0` fails closed on all of them: check the `replacement_chars` refusals of a pilot run over older years before the full run | `Config.conversion_max_replacement_chars` (`0`) | the filing is refused (`replacement_chars`) |
 | An HTML document is larger than this (checked against the index Size before downloading) | `Config.max_html_bytes` (`20_000_000`) | refused, never truncated |
 | The primary document is empty, or no primary is found | — | refused |
 | An exhibit is empty | — | left out (`kept: skipped`, `reason: empty`) |

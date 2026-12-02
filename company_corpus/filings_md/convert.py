@@ -22,7 +22,7 @@ from dataclasses import dataclass
 import lxml.etree
 import lxml.html
 
-from ..live.documents import _decode, _reduced_html, html_to_markdown
+from ..live.documents import _decode, _reduced_html, html_to_markdown, unwrap_edgar_html
 
 _HTML_SUFFIXES = (".htm", ".html")
 _INLINE = frozenset({"a", "abbr", "b", "big", "cite", "code", "del", "em", "font", "i", "ins", "label",
@@ -118,9 +118,16 @@ _WRAPPER = re.compile(r"\A\s*<DOCUMENT>.*?<TEXT>[ \t]*\r?\n?(.*?)(?:</TEXT>.*)?\
 def unwrap_edgar_document(text: str) -> str:
     """The body of a document that carries EDGAR's ``<DOCUMENT><TYPE>…<TEXT>`` wrapper (old
     per-document ``.txt`` files do), i.e. what lies between ``<TEXT>`` and ``</TEXT>``; any
-    other text unchanged."""
+    other text unchanged. :func:`unwrap_edgar_html` is its bytes twin, for ``.htm`` files."""
     m = _WRAPPER.match(text)
     return m.group(1) if m else text
+
+
+def _check_replacements(name: str, markdown: str, max_replacement_chars: int) -> None:
+    bad = markdown.count("\ufffd")
+    if bad > max_replacement_chars:
+        raise ConversionRefused("replacement_chars", f"{name}: {bad} undecodable characters "
+                                f"(U+FFFD) > max_replacement_chars={max_replacement_chars}")
 
 
 def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ratio: float,
@@ -128,7 +135,9 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
                      kind: str | None = None, text: str | None = None) -> Converted:
     """Convert one filing document. HTML goes through ``html_to_markdown``. Text is ``text``
     when the caller decoded it (the fetcher's charset rule), else ``data`` decoded as UTF-8 with
-    replacement; its newlines are normalised to ``\\n``. ``kind`` is ``"html"`` or ``"text"``;
+    replacement; its newlines are normalised to ``\\n``. For HTML, ``text`` is the decoded text
+    ``data`` was encoded back from (an SGML part, a ``.txt`` body): its U+FFFD are counted too,
+    since a charset that cannot hold U+FFFD (windows-1252) encodes them as ``?``. ``kind`` is ``"html"`` or ``"text"``;
     None decides by the suffix of ``name`` (``.htm``/``.html`` HTML, ``.txt`` text, any other
     raises ValueError).
 
@@ -136,8 +145,11 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
     truncated), ``empty`` (no visible word), ``low_word_ratio`` (markdown words / source words
     under ``min_word_ratio`` AND more than ``missing_words_tolerance`` words missing: an
     absolute tolerance, so a 200-word exhibit is not refused for three words),
-    ``replacement_chars`` (a text with more than ``max_replacement_chars`` U+FFFD: bytes that
-    did not decode, which the word ratio cannot see)."""
+    ``replacement_chars`` (a Markdown, from text or HTML, with more than
+    ``max_replacement_chars`` U+FFFD, which the word ratio cannot see: bytes that did not
+    decode (for HTML, bytes neither the declared charset, UTF-8 nor windows-1252 decodes), a
+    U+FFFD of the source itself (literal or ``&#65533;``), or one the HTML parser makes (a NUL
+    byte, ``&#0;``, an out-of-range or surrogate numeric reference))."""
     lower = name.lower()
     if kind is None:
         if not lower.endswith(_HTML_SUFFIXES + (".txt",)):
@@ -151,7 +163,10 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
         source = visible_words(data)
         if source == 0:
             raise ConversionRefused("empty", f"{name}: no visible text")
+        if text is not None:  # a lossy decode the bytes no longer show (U+FFFD encoded as "?")
+            _check_replacements(name, text, max_replacement_chars)
         markdown = html_to_markdown(data, max_html_bytes=max_html_bytes)
+        _check_replacements(name, markdown, max_replacement_chars)
         words = markdown_words(markdown)
         ratio = words / source
         if ratio < min_word_ratio and source - words > missing_words_tolerance:
@@ -161,10 +176,7 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
         return Converted(markdown, source, words, ratio)
     markdown = data.decode("utf-8", errors="replace") if text is None else text
     markdown = markdown.replace("\r\n", "\n").replace("\r", "\n")
-    bad = markdown.count("\ufffd")
-    if bad > max_replacement_chars:
-        raise ConversionRefused("replacement_chars", f"{name}: {bad} undecodable characters "
-                                f"(U+FFFD) > max_replacement_chars={max_replacement_chars}")
+    _check_replacements(name, markdown, max_replacement_chars)
     words = len(markdown.split())
     if words == 0:
         raise ConversionRefused("empty", f"{name}: no text")

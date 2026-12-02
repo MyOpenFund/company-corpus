@@ -221,3 +221,18 @@ def test_a_title_with_unicode_line_separators_survives_a_round_trip(config):
     from company_corpus.migrate import migrate_contract
     rep = migrate_contract(config, dry_run=True)
     assert (rep.counts["rows"], rep.counts["issuers_refused"]) == (2, 0)
+
+
+def test_strict_read_of_invalid_utf8_manifest_is_unreadable(tmp_path):
+    from company_corpus.storage import ManifestUnreadable
+
+    cfg = Config(data_dir=tmp_path / "d")
+    storage = Storage(cfg)
+    path = cfg.manifest_file("0000320193")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'{"cik": "caf\xe9 \xff\xfe"}\n')
+    with pytest.raises(ManifestUnreadable) as raised:
+        storage.load_manifest("0000320193", strict=True)
+    assert raised.value.empty is False and str(path) in str(raised.value)
+    with pytest.raises(UnicodeDecodeError):  # non-strict callers: unchanged
+        storage.load_manifest("0000320193")
