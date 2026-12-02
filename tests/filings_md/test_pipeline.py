@@ -416,7 +416,8 @@ def test_cli_dry_run_prints_the_summary(corpus, tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert rc == 0
     assert ("filings-markdown [DRY-RUN (nothing written)] — converted=0 skipped=0 "
-            "would-convert=2 refused=0 errors=0 no-items=0 left-by-limit=0 requests=0 fetched=0B "
+            "would-convert=2 refused=0 errors=0 no-items=0 left-by-limit=0 empty-manifests=0 "
+            "requests=0 fetched=0B "
             "markdown=0B") in out
     report = json.loads((tmp_path / "data" / "runs.jsonl").read_text().splitlines()[-1])
     assert report["command"] == "filings-markdown"
@@ -431,7 +432,7 @@ def test_cli_write_uses_the_fetcher_and_reports(corpus, tmp_path, monkeypatch, c
     out = capsys.readouterr().out
     assert rc == 0
     assert "filings-markdown [WROTE] — converted=1 skipped=0 would-convert=0 refused=0 " \
-           "errors=0 no-items=0 left-by-limit=0 requests=15 " in out
+           "errors=0 no-items=0 left-by-limit=0 empty-manifests=0 requests=15 " in out
     report = json.loads((tmp_path / "data" / "runs.jsonl").read_text().splitlines()[-1])
     assert report["outcome"] == "ok" and report["totals"]["docs_new"] == 1
 
@@ -884,15 +885,85 @@ def test_filings_markdown_saves_manifests_durably(corpus, monkeypatch):
     assert [d for name, d in seen if name == f"{CIK}.jsonl"] == [False]
 
 
-@pytest.mark.parametrize("content", ["", "\n\n", '{"truncated": '])
-def test_damaged_manifest_is_refused_loudly(corpus, content):
-    from company_corpus.storage import ManifestUnreadable
+OTHER = "0000789019"
+
+
+def _two_issuers(cfg, storage):
+    """CIK (damaged below) and OTHER, whose 2024 filing is served under OTHER's own paths."""
+    acc = "0000789019-24-000001"
+    storage.save_records([FilingRecord(
+        cik=OTHER, form_type=FormType.A1, sec_form="10-K", accession=acc, company="Other Co",
+        filing_date=date(2024, 7, 30), period_of_report=date(2024, 6, 30))], dry_run=False)
+    base = f"https://www.sec.gov/Archives/edgar/data/789019/{acc.replace('-', '')}"
+    routes = _routes()
+    routes[f"{base}/{acc}-index.htm"] = routes[INDEX_2024].replace(
+        b"/320193/000032019324000123/", f"/789019/{acc.replace('-', '')}/".encode())
+    for name, body in list(routes.items()):
+        if name.startswith(BASE_2024 + "/") and not name.endswith("-index.htm"):
+            routes[name.replace(BASE_2024, base)] = body
+    routes["https://data.sec.gov/submissions/CIK0000789019.json"] = json.dumps(
+        {"filings": {"recent": {"accessionNumber": [acc],
+                                "acceptanceDateTime": ["2024-07-30T20:01:36.000Z"]},
+                     "files": []}}).encode()
+    return FakeFetcher(routes)
+
+
+@pytest.mark.parametrize("content", ["", "\n  \n"])
+def test_empty_manifest_is_skipped_and_counted(corpus, content, capsys):
     cfg, storage = corpus
+    fetcher = _two_issuers(cfg, storage)
     cfg.manifest_file(CIK).write_text(content)
-    with pytest.raises(ManifestUnreadable, match=CIK):
-        _run(cfg, storage)
-    with pytest.raises(ManifestUnreadable):
-        _run(cfg, storage, dry_run=True)
+    rep = markdown_universe([CIK, OTHER], config=cfg, fetcher=fetcher, storage=storage,
+                            dry_run=False)
+    assert rep.empty_manifests == 1 and rep.empty_manifest_ciks == [CIK]
+    assert rep.errors == 0 and rep.converted == 1  # the run went on to OTHER
+    assert "empty manifest" in capsys.readouterr().err
+    assert cfg.manifest_file(CIK).read_text() == content  # never rewritten
+    dry = markdown_universe([CIK, OTHER], config=cfg, storage=storage, dry_run=True,
+                            fetcher=FakeFetcher({}))
+    assert dry.empty_manifests == 1 and dry.skipped == 1
+
+
+@pytest.mark.parametrize("content", ['{"truncated": ', '{"cik": "320193"}\n{"doc'])
+def test_unreadable_manifest_is_an_issuer_error_and_the_run_goes_on(tmp_path, content):
+    cfg = Config(data_dir=tmp_path / "d", filings_md_max_consecutive_errors=1)
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_2024)], dry_run=False)
+    fetcher = _two_issuers(cfg, storage)
+    cfg.manifest_file(CIK).write_text(content)
+    rep = markdown_universe([CIK, OTHER], config=cfg, fetcher=fetcher, storage=storage,
+                            dry_run=False, run_id="r1")
+    assert rep.errors == 1 and rep.converted == 1 and rep.aborted is None  # not counted
+    assert rep.error_items[0]["context"] == CIK and "manifest" in rep.error_items[0]["error"]
+    trail = [json.loads(line) for line in cfg.discovery_errors_path.read_text().splitlines()]
+    assert [(t["context"], t["run_id"]) for t in trail] == [(CIK, "r1")]
+    assert cfg.manifest_file(CIK).read_text() == content  # never read as {} nor rewritten
+    dry = markdown_universe([CIK, OTHER], config=cfg, storage=storage, dry_run=True,
+                            fetcher=FakeFetcher({}))
+    assert dry.errors == 1 and dry.skipped == 1
+
+
+def test_limit_ignores_issuer_level_manifest_errors(tmp_path):
+    cfg = Config(data_dir=tmp_path / "d")
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_2024)], dry_run=False)
+    fetcher = _two_issuers(cfg, storage)
+    cfg.manifest_file(CIK).write_text('{"truncated": ')
+    rep = markdown_universe([CIK, OTHER], config=cfg, fetcher=fetcher, storage=storage,
+                            dry_run=False, limit=1)
+    assert rep.errors == 1 and rep.converted == 1 and rep.left_by_limit == 0
+
+
+def test_cli_reports_empty_manifests(corpus, tmp_path, monkeypatch, capsys):
+    cfg, _ = corpus
+    monkeypatch.setenv("COMPANY_DATA_DIR", str(tmp_path / "data"))
+    cfg.manifest_file(CIK).write_text("")
+    assert _cli(tmp_path) in (0, 3)
+    captured = capsys.readouterr()
+    assert "empty-manifests=1" in captured.out
+    report = json.loads((tmp_path / "data" / "runs.jsonl").read_text().splitlines()[-1])
+    details = report["details"]["filings_markdown"]
+    assert details["empty_manifests"] == 1 and details["empty_manifest_ciks"] == [CIK]
 
 
 def test_new_conversion_parameters_validated():

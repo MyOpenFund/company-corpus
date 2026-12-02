@@ -40,7 +40,7 @@ from pathlib import Path
 from ..config import Config
 from ..http import Fetcher
 from ..models import FilingRecord, index_url
-from ..storage import Storage, _atomic_write_text, text_sha256
+from ..storage import ManifestUnreadable, Storage, _atomic_write_text, text_sha256
 from ..taxonomy import FormType
 from .accepted import acceptance_datetimes
 from .assemble import assemble_filing, filing_title
@@ -88,6 +88,9 @@ class MarkdownReport:
     ``no_items`` counts the filings written whose Markdown has no Item section (an
     unrecognised layout: the RAG gets ``Other`` sections only), ``no_items_items`` names them;
     ``left_by_limit`` counts the filings ``--limit`` left for a later run.
+    ``empty_manifests`` counts the issuers whose manifest file is empty (skipped, named in
+    ``empty_manifest_ciks``); a manifest that does not parse is an error of its issuer
+    (``errors``, ``manifest_errors``), never read as "no record".
     """
 
     converted: int = 0
@@ -105,6 +108,9 @@ class MarkdownReport:
     no_items: int = 0
     no_items_items: list[str] = field(default_factory=list)
     left_by_limit: int = 0
+    empty_manifests: int = 0
+    empty_manifest_ciks: list[str] = field(default_factory=list)
+    manifest_errors: int = 0
 
     @property
     def refused_total(self) -> int:
@@ -327,7 +333,8 @@ def markdown_universe(
     skipped whatever the limit, at no cost. Records are walked newest first, issuer by issuer.
     ``progress_every`` (>= 1) prints a progress line to stderr every that many filings walked.
     ``overwrite`` re-converts up-to-date filings too (same writes: durable, no original kept).
-    A manifest that exists but cannot be read whole raises ``storage.ManifestUnreadable``.
+    Manifests are read strictly: an empty one skips its issuer (``empty_manifests``), one
+    that does not parse is an error of its issuer; neither stops the run.
     """
     if limit is not None and limit < 0:
         raise ValueError(f"limit must be >= 0, got {limit}")
@@ -340,8 +347,31 @@ def markdown_universe(
     scope_set = set(scope)
     accepted: dict[str, dict[str, str | None] | Exception] = {}
 
-    def selected(cik: str) -> list[FilingRecord]:
-        records = [r for r in storage.load_manifest(cik, strict=True).values()
+    def selected(cik: str, *, record: bool) -> list[FilingRecord]:
+        """The issuer's selected records, newest first. An empty manifest file is skipped
+        (counted, warned); one that does not parse is an error of this issuer only, which never
+        counts toward the abort (``record`` False: the progress pre-count, nothing counted)."""
+        try:
+            manifest = storage.load_manifest(cik, strict=True)
+        except ManifestUnreadable as exc:
+            if not record:
+                return []
+            if exc.empty:
+                report.empty_manifests += 1
+                report.empty_manifest_ciks.append(cik)
+                print(f"filings-markdown: warning: empty manifest for CIK {cik}, issuer skipped "
+                      f"({exc})", file=sys.stderr, flush=True)
+            else:
+                report.errors += 1
+                report.manifest_errors += 1
+                item = {"source": TRAIL_SOURCE, "context": cik,
+                        "url": str(config.manifest_file(cik)),
+                        "error": f"unreadable manifest: {exc}"}
+                report.error_items.append(item)
+                if not dry_run:
+                    _trail(storage, item, run_id=run_id, report=report)
+            return []
+        records = [r for r in manifest.values()
                    if r.form_type in scope_set and _in_years(r, year_min, year_max)]
         records.sort(key=lambda r: (r.filing_date or date.min, r.accession), reverse=True)
         return records
@@ -349,17 +379,18 @@ def markdown_universe(
     ciks = list(ciks)
     # Only the count is kept: one issuer's records are held at a time (each carries its
     # ``sources`` inventory; ~17,000 of them would not be small).
-    total = sum(len(selected(cik)) for cik in ciks) if progress_every else 0
+    total = sum(len(selected(cik, record=False)) for cik in ciks) if progress_every else 0
 
-    def attempted() -> int:
-        return report.converted + report.would_convert + report.refused_total + report.errors
+    def attempted() -> int:  # filings fetched (an issuer's unreadable manifest is not one)
+        return (report.converted + report.would_convert + report.refused_total
+                + report.errors - report.manifest_errors)
 
     consecutive = 0
     walked = 0
     for cik in ciks:
         if report.aborted:
             break
-        for rec in selected(cik):
+        for rec in selected(cik, record=True):
             walked += 1
             if not overwrite and _up_to_date(config, rec):
                 report.skipped += 1

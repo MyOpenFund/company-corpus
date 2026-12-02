@@ -249,7 +249,14 @@ class ManifestUnreadable(RuntimeError):
     """A manifest file that exists but holds no record, or a line that is not one, read
     strictly (``filings-markdown``): after a hard freeze a renamed-but-unflushed manifest can be
     empty or truncated, and reading it as "no record" would let the next save rewrite the
-    issuer's manifest from almost nothing. Restore the file (backup, snapshot) and rerun."""
+    issuer's manifest from almost nothing. Restore the file (backup, snapshot) and rerun.
+
+    ``empty`` is True for a file of zero bytes or whitespace only (which may also be legitimate:
+    an issuer whose rows all moved to the F1 index), False for a line that is not a record."""
+
+    def __init__(self, message: str, *, empty: bool):
+        super().__init__(message)
+        self.empty = empty
 
 
 class ShrinkGuardError(RuntimeError):
@@ -410,7 +417,8 @@ class Storage:
                 if strict:
                     raise ManifestUnreadable(
                         f"{path}:{lineno}: not a manifest record ({exc}); the file may have "
-                        "been truncated by a crash: restore it before rerunning") from None
+                        "been truncated by a crash: restore it before rerunning",
+                        empty=False) from None
                 # One corrupt line (e.g. from an interrupted legacy write) must not
                 # take down the whole issuer's manifest -- skip it and warn.
                 warnings.warn(f"{path}:{lineno}: skipping unparseable manifest row ({exc})",
@@ -426,7 +434,7 @@ class Storage:
         if strict and not records:
             raise ManifestUnreadable(
                 f"{path}: the file exists but holds no record (empty or truncated by a crash?): "
-                "restore it before rerunning")
+                "restore it before rerunning", empty=True)
         return records
 
     def save_records(

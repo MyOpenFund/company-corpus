@@ -926,6 +926,7 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
     print(f"filings-markdown [{mode}] — converted={rep.converted} skipped={rep.skipped} "
           f"would-convert={rep.would_convert} refused={rep.refused_total} "
           f"errors={rep.errors} no-items={rep.no_items} left-by-limit={rep.left_by_limit} "
+          f"empty-manifests={rep.empty_manifests} "
           f"requests={rep.requests} fetched={rep.bytes_fetched}B "
           f"markdown={rep.markdown_bytes}B")
     if rep.refused:
@@ -945,7 +946,9 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
                                                "aborted": rep.aborted,
                                                "no_items": rep.no_items,
                                                "no_items_doc_ids": rep.no_items_items,
-                                               "left_by_limit": rep.left_by_limit}}
+                                               "left_by_limit": rep.left_by_limit,
+                                               "empty_manifests": rep.empty_manifests,
+                                               "empty_manifest_ciks": rep.empty_manifest_ciks}}
     # Fetch/parse errors are the SEC row's failures; a refusal is the corpus's own decision,
     # a local refusal (source "filings_md"), counted in totals.docs_failed all the same.
     _feed_report(report, "sec",

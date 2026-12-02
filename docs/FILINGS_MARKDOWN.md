@@ -114,9 +114,14 @@ and `no_items_doc_ids` in the run report.
   redone. Rerun the same command after any interruption.
 - Errors are written to the trail as they happen.
 - Each manifest save is durable (fsync; `F_FULLFSYNC` on macOS), and the run reads manifests
-  strictly: an existing manifest that is empty or holds a line that is not a record (truncated
-  by a freeze) stops the run with `ManifestUnreadable` instead of being read as "no record" and
-  rewritten from almost nothing. Restore it from a backup or snapshot, then rerun.
+  strictly, never as a silent "no record" that the next save would rewrite from almost nothing:
+  - an existing manifest that is empty (0 bytes or whitespace only, which can be legitimate) is
+    skipped for its issuer, with a warning on stderr, counted as `empty-manifests=` and listed
+    in `details.filings_markdown.empty_manifest_ciks`;
+  - a non-empty manifest with a line that is not a record (truncated by a freeze) is an error
+    of that issuer only: named in the trail, counted in `errors=`, not counted toward the
+    consecutive-error stop, and the run goes on. Restore the file from a backup or snapshot,
+    then rerun.
 - `--limit N` caps the filings fetched; the ones it leaves are counted (`left-by-limit=`).
 - `--overwrite` re-converts filings that are already up to date (same durable writes; the
   original HTML is still never stored).

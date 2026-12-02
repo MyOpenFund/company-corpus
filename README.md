@@ -144,8 +144,9 @@ unexpected errors (an EDGAR block must not burn the whole run; exit 1, the reaso
 report's fatal text): an issuer whose submissions JSON fails counts once, and a 404 or an
 accession missing from that JSON is a named error that does not count. It prints a progress line
 to stderr every `--progress-every` filings (default `50`); `--overwrite` re-converts filings
-already up to date. Its manifest saves are durable (fsync) and it refuses to read an existing
-manifest that is empty or truncated (`ManifestUnreadable`). The parameters are validated when
+already up to date. Its manifest saves are durable (fsync); an existing manifest that is empty
+skips its issuer (`empty-manifests=`), one that does not parse is an error of that issuer
+(never read as "no record"), and the run goes on. The parameters are validated when
 the `Config` is built. Details, the sidecar schema and `refetch`: `docs/FILINGS_MARKDOWN.md`.
 
 There is **no default contact** — without it the `User-Agent` carries only the
