@@ -29,7 +29,8 @@ from decimal import Decimal
 from company_corpus.concepts.dictionary import Dictionary, load_dictionary
 from company_corpus.concepts.summaries import (F1_DURATION_BANDS, _derived_inputs,
                                                derived_formula)
-from company_corpus.financials import MAX_COMBINATIONS, PeriodSummary, compute_derived
+from company_corpus import financials
+from company_corpus.financials import PeriodSummary, compute_derived
 
 __all__ = ["AMBIGUOUS", "FORMULA_Q2", "FORMULA_Q3", "FORMULA_Q4", "PAIRS", "QUARTER_BAND",
            "ambiguous_quarters", "hidden_semiannual", "metrics_from_ambiguous",
@@ -418,7 +419,7 @@ def metrics_from_ambiguous(summary: PeriodSummary,
     absent = derive(base)
     names = tuple(concepts)
     out: dict[str, tuple[str, ...]] = {}
-    if math.prod(len(alternatives[c]) for c in concepts) > MAX_COMBINATIONS:
+    if math.prod(len(alternatives[c]) for c in concepts) > financials.MAX_COMBINATIONS:
         first = derive({**base, **{c: alternatives[c][0] for c in concepts}})
         return {k: names for k in first if k not in absent}
     for combo in itertools.product(*(alternatives[c] for c in concepts)):

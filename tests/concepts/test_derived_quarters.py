@@ -979,9 +979,24 @@ def test_metrics_from_ambiguous_no_alternatives_and_leave_one_out():
 
 
 def test_metrics_from_ambiguous_past_the_bound(monkeypatch):
-    import company_corpus.concepts.quarters as quarters
-    monkeypatch.setattr(quarters, "MAX_COMBINATIONS", 1)
+    import company_corpus.financials as financials
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
     s = _summary({"net_income": _v(30000), "cfo": _v(5)})
     marks = metrics_from_ambiguous(s, {"revenue": [_v(1000), _v(1200)]})
     assert marks["net_margin"] == ("revenue",)
     assert "free_cash_flow" not in marks
+
+
+
+# --- final review I2: the combination bound is read from financials at call time ----------
+
+def test_patching_the_bound_in_financials_changes_the_point_in_time_marks(monkeypatch):
+    """The bound is read from ``financials`` at call time. A first candidate of 0 gives no
+    margin: below the bound the second one is tried and marks it; past it only the first is."""
+    import company_corpus.financials as financials
+
+    s = _summary({"net_income": _v(30)})
+    alternatives = {"revenue": [_v(0), _v(1200)]}
+    assert metrics_from_ambiguous(s, alternatives)["net_margin"] == ("revenue",)
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    assert "net_margin" not in metrics_from_ambiguous(s, alternatives)
