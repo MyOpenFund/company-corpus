@@ -100,3 +100,14 @@ def test_no_text_document_raises():
 
 def test_old_index_is_not_an_error():
     assert text_documents(_index("index_1999.htm"), primary_type="10-K") == []
+
+
+def test_size_column_read_but_not_part_of_equality():
+    docs = _index("index_2024.htm")
+    by_name = {d.name: d for d in docs}
+    assert by_name["aapl-20240928.htm"].size == 1503780
+    assert by_name["0000320193-24-000123.txt"].size == 9759333
+    assert by_name["aapl-20240928.htm"] == SourceDoc(
+        name="aapl-20240928.htm", type="10-K", description="10-K",
+        url=f"{BASE}/aapl-20240928.htm", sequence=1)
+    assert _index("index_1999.htm")[0].size == 319684  # nameless old rows keep their size

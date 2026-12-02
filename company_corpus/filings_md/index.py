@@ -7,7 +7,7 @@ link empty: their documents are then read from the complete submission ``.txt``.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from bs4 import BeautifulSoup
 
@@ -26,6 +26,8 @@ class SourceDoc:
     description: str
     url: str  # absolute; "" when there is no name
     sequence: int  # 0 when the index page gives none
+    #: Bytes from the index page's Size column; None when absent. Not part of equality.
+    size: int | None = field(default=None, compare=False)
 
 
 #: Document names that are never text documents to convert (matched on the lowercase name):
@@ -46,6 +48,10 @@ def _int(text: str) -> int:
     return int(text) if text.isdigit() else 0
 
 
+def _size(text: str) -> int | None:
+    return int(text) if text.isdigit() else None
+
+
 def _cell(cells, cols: dict[str, int], key: str) -> str:
     return _cell_text(cells[cols[key]]) if key in cols and len(cells) > cols[key] else ""
 
@@ -53,7 +59,7 @@ def _cell(cells, cols: dict[str, int], key: str) -> str:
 def parse_index_page(html: str, *, base_url: str) -> list[SourceDoc]:
     """The rows of every ``tableFile`` table with Document and Type columns ("Document Format
     Files" and "Data Files"; columns found by their header text), excluded rows included, in
-    page order. ``base_url`` is the filing folder."""
+    page order, with the Size column when the page has one. ``base_url`` is the filing folder."""
     soup = BeautifulSoup(html, "html.parser")
     base = base_url.rstrip("/")
     out: list[SourceDoc] = []
@@ -64,7 +70,8 @@ def parse_index_page(html: str, *, base_url: str) -> list[SourceDoc]:
         header = [_cell_text(c).lower() for c in rows[0].find_all(["th", "td"])]
         if "document" not in header or "type" not in header:
             continue
-        cols = {h: header.index(h) for h in ("seq", "description", "document", "type") if h in header}
+        cols = {h: header.index(h) for h in ("seq", "description", "document", "type", "size")
+                if h in header}
         for row in rows[1:]:
             cells = row.find_all("td")
             if len(cells) <= max(cols["document"], cols["type"]):
@@ -76,7 +83,8 @@ def parse_index_page(html: str, *, base_url: str) -> list[SourceDoc]:
             out.append(SourceDoc(name=name, type=_cell(cells, cols, "type"),
                                  description=_cell(cells, cols, "description"),
                                  url=f"{base}/{name}" if name else "",
-                                 sequence=_int(_cell(cells, cols, "seq"))))
+                                 sequence=_int(_cell(cells, cols, "seq")),
+                                 size=_size(_cell(cells, cols, "size"))))
     return out
 
 

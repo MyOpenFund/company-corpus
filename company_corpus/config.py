@@ -193,6 +193,14 @@ class Config:
     #: Old filings carry a date-only placeholder (T05:00:00Z = midnight Eastern). True: an
     #: ``accepted_at`` that is exactly 00:00:00 in ``accepted_at_zone`` means "no time" -> None.
     accepted_at_midnight_is_placeholder: bool = True
+    #: Lean filing Markdown (``filings-markdown``). A document whose Markdown keeps fewer than
+    #: this share of the source's visible words is refused, and its filing is not written
+    #: (``filings_md.convert``; recorded in the sidecar's ``conversion.min_word_ratio``).
+    #: Within (0, 1]; real 10-Ks measure 0.997-1.000.
+    conversion_min_word_ratio: float = 0.98
+    #: An HTML document larger than this many bytes is refused (``too_large``), never
+    #: truncated. Same default as ``live.documents.MAX_HTML_BYTES``. Must be > 0.
+    max_html_bytes: int = 20_000_000
     edgar_country_codes: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_EDGAR_COUNTRY_CODES))
 
@@ -256,6 +264,12 @@ class Config:
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError(
                 f"accepted_at_zone: unknown time zone {self.accepted_at_zone!r}") from exc
+        if not 0.0 < self.conversion_min_word_ratio <= 1.0:
+            raise ValueError(f"conversion_min_word_ratio must be within (0, 1], "
+                             f"got {self.conversion_min_word_ratio!r}")
+        if isinstance(self.max_html_bytes, bool) or not isinstance(self.max_html_bytes, int) \
+                or self.max_html_bytes <= 0:
+            raise ValueError(f"max_html_bytes must be a positive int, got {self.max_html_bytes!r}")
         try:
             time.fromisoformat(self.store_known_at_fallback_time)
         except ValueError as exc:

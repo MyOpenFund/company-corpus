@@ -23,6 +23,9 @@ discover-index        sec        manifest records seen        records added     
 download              sec        downloaded+skipped+empty+err files downloaded        download errors
 render-pdf            sec        rendered+would+skipped+
                                  no_primary+errors            rendered + would_render render errors
+filings-markdown      sec        converted+would+skipped+     converted               fetch/parse errors
+                                 refused+errors               + would_convert (dry)   (refusals: in
+                                                                                      details only)
 xbrl                  sec        issuers processed            period summaries        companyfacts errors
                                                                                       (f1_prune: local
                                                                                       refusals, see below)
@@ -196,6 +199,7 @@ REPORTING_CMDS = {
     "discover", "discover-index", "download", "render-pdf", "xbrl",
     "ownership", "enrich-openfigi", "eu-financials", "register-financials",
     "eu-acquire", "build-universe", "store-batches", "statements", "migrate-contract",
+    "filings-markdown",
 }
 
 
@@ -881,6 +885,43 @@ def _cmd_download(args: argparse.Namespace) -> int:
     _feed_report(getattr(args, "report", None), "sec",
                  seen=dl.downloaded + dl.repaired + dl.skipped + dl.empty + dl.errors,
                  new=dl.downloaded + dl.repaired, failed=dl.errors, errors=dl.error_items)
+    return 0
+
+
+def _cmd_filings_markdown(args: argparse.Namespace) -> int:
+    from .filings_md.pipeline import markdown_universe  # lean path, loaded on use
+
+    cfg = _config(args)
+    ciks = _ciks_for(args, cfg)
+    scope = parse_scope(args.forms)
+    year_min, year_max, _since, _until = _period_args(args)
+    dry_run = not args.write
+    rep = markdown_universe(ciks, scope=scope, year_min=year_min, year_max=year_max,
+                            dry_run=dry_run, limit=args.limit, config=cfg,
+                            run_id=_run_id(args))
+    mode = "DRY-RUN (nothing written)" if dry_run else "WROTE"
+    print(f"filings-markdown [{mode}] — converted={rep.converted} skipped={rep.skipped} "
+          f"would-convert={rep.would_convert} refused={rep.refused_total} "
+          f"errors={rep.errors} requests={rep.requests} fetched={rep.bytes_fetched}B "
+          f"markdown={rep.markdown_bytes}B")
+    if rep.refused:
+        print("  refused: " + " ".join(f"{k}={v}" for k, v in sorted(rep.refused.items()))
+              + (" (see discovery_errors.jsonl)" if not dry_run else ""))
+    if rep.error_items:
+        print(f"  errors logged: {len(rep.error_items)} (see discovery_errors.jsonl)")
+    report = getattr(args, "report", None)
+    if report is not None:
+        report.details = {"filings_markdown": {"refused": dict(sorted(rep.refused.items())),
+                                               "requests": rep.requests,
+                                               "bytes_fetched": rep.bytes_fetched,
+                                               "markdown_bytes": rep.markdown_bytes}}
+    # A refusal is the corpus declining a document it fetched (not an SEC failure): it is
+    # seen, not new, and listed in details.filings_markdown.refused.
+    _feed_report(report, "sec",
+                 seen=rep.converted + rep.would_convert + rep.skipped + rep.refused_total
+                 + rep.errors,
+                 new=rep.converted + rep.would_convert, failed=rep.errors,
+                 errors=rep.error_items)
     return 0
 
 
@@ -1575,6 +1616,22 @@ def build_parser() -> argparse.ArgumentParser:
                          "document from bytes already on disk, reported as repaired=. "
                          "--limit 0 is therefore a download-free convergence pass)")
     dl.set_defaults(func=_cmd_download)
+
+    fm = sub.add_parser("filings-markdown",
+                        help="build each filing's Markdown + sections sidecar from EDGAR's text "
+                             "documents (A1; dry-run by default)")
+    fmsrc = fm.add_mutually_exclusive_group(required=True)
+    fmsrc.add_argument("--universe", help="universe name")
+    fmsrc.add_argument("--ciks", help="comma-separated CIKs")
+    fm.add_argument("--forms", default="A1", help="scope selector (default: A1, the 10-K)")
+    fm.add_argument("--years", default=None, help="filing-year filter, e.g. 2016-2026 or 2024")
+    fm.add_argument("--limit", type=int, default=None,
+                    help="cap the filings fetched (converted, refused or failed); up-to-date "
+                         "filings are skipped at no cost whatever the cap")
+    fm.add_argument("--write", action="store_true",
+                    help="fetch, write the .md + .sections.json and the manifest (else dry-run: "
+                         "no request at all)")
+    fm.set_defaults(func=_cmd_filings_markdown)
 
     rp = sub.add_parser("report", help="completeness matrix (issuer x form x year)")
     rsrc = rp.add_mutually_exclusive_group(required=True)

@@ -131,6 +131,12 @@ python -m pytest -q                       # network-free test suite
 export COMPANY_CORPUS_CONTACT="you@example.com"   # required before any live crawl
 ```
 
+`filings-markdown` refuses a filing (nothing written, counted under `refused=` and in the
+error trail with `status: refused`) when one of its documents converts to fewer than
+`Config.conversion_min_word_ratio` (default `0.98`) of the source's visible words, or is an
+HTML document over `Config.max_html_bytes` (default `20_000_000`, never truncated). Both are
+validated when the `Config` is built.
+
 There is **no default contact** — without it the `User-Agent` carries only the
 tool name, so cloning the repo never leaks anyone's address. Regulators ask for a
 real contact, so set it before crawling.
@@ -139,6 +145,10 @@ real contact, so set it before crawling.
 # SEC: build a tiny universe, discover + download
 python -m company_corpus build-universe --tickers AAPL,MSFT --name demo --write
 python -m company_corpus discover --universe demo --download --since 2015-01-01 --write
+# SEC, lean 10-K path: Markdown + sections sidecar from the text documents only (no HTML
+# kept); dry run first (no request at all), then --write; re-runs skip what is done
+python -m company_corpus filings-markdown --universe demo --years 2016-2026
+python -m company_corpus filings-markdown --universe demo --years 2016-2026 --write
 
 # EU: acquire one issuer's regulated filings by ISIN (resolves the LEI via GLEIF);
 # dry-run by default (discovery only, nothing written), --write downloads
@@ -405,7 +415,7 @@ never exit `0`.
 ### `data/runs.jsonl`
 
 Every work command — `build-universe`, `discover`, `discover-index`, `download`,
-`render-pdf`, `xbrl`, `ownership`, `enrich-openfigi`, `eu-financials`,
+`render-pdf`, `filings-markdown`, `xbrl`, `ownership`, `enrich-openfigi`, `eu-financials`,
 `eu-acquire`, `register-financials`, `store-batches`, `statements` — appends one JSON line (atomic `O_APPEND`
 write) before returning:
 
@@ -447,6 +457,7 @@ a green "nothing to do":
 | `discover-index` | sec | records added |
 | `download` | sec | files downloaded |
 | `render-pdf` | sec | rendered + would_render |
+| `filings-markdown` | sec | converted + would_convert (a refused filing is seen, not failed: `details.filings_markdown.refused` counts them by reason, with the run's requests and bytes) |
 | `xbrl` | sec | period summaries (a stale-F1 prune refusal is a local refusal, not a `sec` failure; `details.xbrl.prune` carries the prune counters) |
 | `ownership` | sec | insider + 13F + passthrough filings (+ would-download on a dry run) |
 | `enrich-openfigi` | sec | identifiers mapped (no-match ≠ error) |
@@ -502,13 +513,14 @@ takes **no corpus lock**, so it is safe to run beside a nightly crawl.
 | `stale-doc-id` | a stored id the current identity rule does not reproduce (a pre-period-keyed F1 id, an EU manifest with no `native_id`) |
 | `foreign-row` | a row filed under an entity other than the one naming its file |
 | `invalid-identifier` | a filename or row id that is not a usable CIK / LEI / path component |
-| `incomplete-record` | a submission is stored but `submission_sha256` is unset, or (no submission: an F1 summary) an artefact is stored and no hash is (half-processed; `download` repairs it from disk) |
+| `incomplete-record` | a submission is stored but `submission_sha256` is unset, or (no submission: an F1 summary) an artefact is stored and no hash is (half-processed; `download` repairs it from disk), or `markdown_path` is set without `markdown_sha256` (`filings-markdown --write` redoes it) |
 | `pre-contract-row` | a manifest row in the pre-contract form; `migrate-contract --write` rewrites it, every other command that reads the manifest refuses it until then (the orphan check is dropped: what the row points at is not read) |
 | `missing-primary-hash` | a row with a primary document but no `sha256` (its hash); `migrate-contract --write` computes it from the files on disk |
 | `f1-in-manifest` | an F1 row in `manifest/` (its place is `derived/f1/`; `migrate-contract --write` moves it); the other commands refuse that manifest |
 | `not-f1-in-f1-index` | a row of another family in `derived/f1/` |
 | `submission-hash-mismatch` | `--hash` only: the stored submission no longer hashes to `submission_sha256` |
 | `primary-hash-mismatch` | `--hash` only: the primary document hashes neither on disk nor re-derived from the submission to `sha256` (the file at `primary_path` may legitimately be an ownership summary that superseded the filed XML: the submission then decides) |
+| `markdown-hash-mismatch` | `--hash` only: the filing Markdown at `markdown_path` no longer hashes to `markdown_sha256` (`filings-markdown --write` redoes it) |
 | `hash-mismatch` | `--hash` only: an EU file no longer hashes to its manifest's `sha256` |
 | `unreadable-row` / `unreadable-file` | a line or a file that could not be parsed or read — reported, never a crash |
 
@@ -595,7 +607,8 @@ still reports the errors in `runs.jsonl`, but leaves no trail file — "DRY-RUN
 (nothing written)" means exactly that). In a register's own coverage file,
 `source-error` is a distinct status from `no-financials` / `unbalanced`: "the
 register could not be read" is a fact about the source, never confused with
-"the issuer filed nothing."
+"the issuer filed nothing." `filings-markdown --write` also appends the filings it refused
+(`status: refused`, with the `reason`), so every filing it did not write is named.
 
 Every coverage file (`reports/eu_coverage.jsonl`,
 `reports/eu_financials_coverage.jsonl`, `reports/register_coverage_<source>.jsonl`)

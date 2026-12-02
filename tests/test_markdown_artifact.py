@@ -2,6 +2,7 @@
 travel with it: ``sections_path``, ``accepted_at`` and the ``sources`` inventory."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -143,7 +144,8 @@ def test_verify_hash_reports_no_primary_mismatch_with_markdown_rows(config, samp
     rec = _rec()
     st.fetch_and_store(rec, _Fetcher(sample_submission))
     rec.markdown_path = rec.text_path  # a real file on disk
-    rec.markdown_sha256 = "c" * 64
+    # its real hash: verify --hash re-hashes the Markdown too
+    rec.markdown_sha256 = hashlib.sha256((config.data_dir / rec.text_path).read_bytes()).hexdigest()
     st.save_records([rec], dry_run=False)
     assert verify(config, check_hashes=True) == []
     # a load + save cycle must not turn the stored primary hash into the Markdown one
