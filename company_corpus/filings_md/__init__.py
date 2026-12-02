@@ -1,10 +1,11 @@
 """Lean 10-K acquisition: EDGAR filing -> text documents -> Markdown + sections sidecar."""
+from .accepted import acceptance_datetimes
 from .convert import ConversionRefused, Converted, convert_document, markdown_words, visible_words
 from .index import (
     EXCLUDED_NAME_PATTERNS, EXCLUDED_TYPE_PATTERNS, FilingIndexError, SourceDoc, needs_complete_submission,
     parse_index_page, sgml_documents, text_documents)
 
-__all__ = ["ConversionRefused", "Converted", "convert_document", "markdown_words", "visible_words",
+__all__ = ["acceptance_datetimes", "ConversionRefused", "Converted", "convert_document", "markdown_words", "visible_words",
            "EXCLUDED_NAME_PATTERNS", "EXCLUDED_TYPE_PATTERNS",
            "FilingIndexError", "SourceDoc", "needs_complete_submission",
            "parse_index_page", "sgml_documents", "text_documents"]
