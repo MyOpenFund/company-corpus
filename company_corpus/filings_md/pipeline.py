@@ -49,6 +49,7 @@ from .convert import (
     convert_document,
     looks_like_html,
     unwrap_edgar_document,
+    unwrap_edgar_html,
 )
 from .index import (
     FilingIndexError,
@@ -166,7 +167,8 @@ class _Doc:
     data: bytes  # the inventoried bytes (sha256, size)
     kind: str | None  # convert_document's kind: None = by the name's suffix
     text: str | None = None  # decoded text of a text document (the fetcher's charset rule)
-    html: bytes | None = None  # bytes converted as HTML when not ``data`` (a .txt's body)
+    html: bytes | None = None  # bytes converted as HTML when not ``data`` (a body past
+    # EDGAR's per-document wrapper)
 
 
 def _in_years(rec: FilingRecord, year_min: int | None, year_max: int | None) -> bool:
@@ -275,12 +277,15 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
 
 
 def _fetched(doc: SourceDoc, resp) -> _Doc:
-    """A document fetched by URL. HTML by suffix. A ``.txt`` is decoded with the fetcher's
-    charset rule (as the SGML path is) and only its body is converted, past EDGAR's
-    ``<DOCUMENT><TYPE>…<TEXT>`` wrapper (as the SGML split strips it): as HTML from its original
-    bytes when it opens an HTML document, else as text."""
+    """A document fetched by URL. Only its body is converted, past EDGAR's per-document
+    ``<DOCUMENT><TYPE>…<TEXT>`` wrapper (as the SGML split strips it); ``data`` stays the bytes
+    as fetched (inventory hash, ``refetch``). HTML by suffix: the body is a byte slice, so its
+    own ``<meta charset>`` holds. A ``.txt`` is decoded with the fetcher's charset rule (as the
+    SGML path is): converted as HTML from its body's original bytes when it opens an HTML
+    document, else as text."""
     if doc.name.lower().endswith(_HTML_SUFFIXES):
-        return _Doc(doc, resp.content, None)
+        body = unwrap_edgar_html(resp.content)
+        return _Doc(doc, resp.content, None, html=body if body is not resp.content else None)
     text, encoding = decode_response(resp)
     body = unwrap_edgar_document(text)
     html = part_bytes(body, encoding)  # the body's original bytes: its own <meta charset> holds

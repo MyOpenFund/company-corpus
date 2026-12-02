@@ -698,3 +698,12 @@ def test_primary_document_with_a_path_component_is_refused_unfetched(name):
     with pytest.raises(UnsupportedDocument):
         filing_document(replace(REF, primary_document=name), sec)
     assert sec.calls == []
+
+
+def test_wrapped_primary_is_converted_without_its_wrapper():
+    body = (DOCS / "tenk.htm").read_bytes()
+    wrapped = (b"<DOCUMENT>\n<TYPE>10-K\n<SEQUENCE>1\n<FILENAME>" + PRIMARY.encode()
+               + b"\n<DESCRIPTION>10-K\n<TEXT>\n" + body + b"\n</TEXT>\n</DOCUMENT>\n")
+    plain = filing_document(REF, FakeSec({f"{FOLDER}/{PRIMARY}": body}))
+    doc = filing_document(REF, FakeSec({f"{FOLDER}/{PRIMARY}": wrapped}))
+    assert doc.markdown == plain.markdown and doc.sections == plain.sections

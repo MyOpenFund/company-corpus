@@ -22,7 +22,7 @@ from dataclasses import dataclass
 import lxml.etree
 import lxml.html
 
-from ..live.documents import _decode, _reduced_html, html_to_markdown
+from ..live.documents import _decode, _reduced_html, html_to_markdown, unwrap_edgar_html
 
 _HTML_SUFFIXES = (".htm", ".html")
 _INLINE = frozenset({"a", "abbr", "b", "big", "cite", "code", "del", "em", "font", "i", "ins", "label",
@@ -118,7 +118,7 @@ _WRAPPER = re.compile(r"\A\s*<DOCUMENT>.*?<TEXT>[ \t]*\r?\n?(.*?)(?:</TEXT>.*)?\
 def unwrap_edgar_document(text: str) -> str:
     """The body of a document that carries EDGAR's ``<DOCUMENT><TYPE>…<TEXT>`` wrapper (old
     per-document ``.txt`` files do), i.e. what lies between ``<TEXT>`` and ``</TEXT>``; any
-    other text unchanged."""
+    other text unchanged. :func:`unwrap_edgar_html` is its bytes twin, for ``.htm`` files."""
     m = _WRAPPER.match(text)
     return m.group(1) if m else text
 

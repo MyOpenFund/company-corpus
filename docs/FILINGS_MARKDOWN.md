@@ -37,7 +37,13 @@ about 7 hours. A dry run fetches nothing. Measurements (real EDGAR, 2026-12):
 
 How each document is read:
 
-- `.htm`/`.html`: HTML, converted with MarkItDown.
+- `.htm`/`.html`: HTML, converted with MarkItDown. EDGAR serves each exhibit (and may serve a
+  primary) inside its per-document `<DOCUMENT><TYPE>…<SEQUENCE>…<FILENAME>…<DESCRIPTION>…<TEXT>`
+  wrapper: only the body inside it is converted (a byte slice, so its own `<meta charset>`
+  holds), never the pseudo-tags nor the `<title>` they push into the body. The inventory
+  sha256 stays that of the bytes as fetched. Filings converted before the wrapper was stripped
+  (2026-12) carry its lines under each exhibit heading: rerun with `--overwrite` to re-convert
+  them (their Markdown hash changes).
 - `.txt` fetched by URL: decoded with the fetcher's charset rule (declared charset, else strict
   UTF-8, else the header default, ISO-8859-1), as the complete submission is. Old per-document
   `.txt` files carry EDGAR's `<DOCUMENT><TYPE>…<TEXT>` wrapper: when the body inside it opens an

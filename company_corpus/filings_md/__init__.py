@@ -2,7 +2,7 @@
 from .accepted import acceptance_datetimes
 from .convert import (
     ConversionRefused, Converted, convert_document, looks_like_html, markdown_words,
-    unwrap_edgar_document, visible_words)
+    unwrap_edgar_document, unwrap_edgar_html, visible_words)
 from .assemble import filing_title
 from .index import (
     EXCLUDED_NAME_PATTERNS, EXCLUDED_TYPE_PATTERNS, FilingIndexError, SourceDoc, needs_complete_submission,
@@ -10,7 +10,7 @@ from .index import (
 from .refetch import RefetchMismatch, refetch_sources
 
 __all__ = ["acceptance_datetimes", "ConversionRefused", "Converted", "convert_document", "looks_like_html",
-           "unwrap_edgar_document",
+           "unwrap_edgar_document", "unwrap_edgar_html",
            "markdown_words", "visible_words",
            "EXCLUDED_NAME_PATTERNS", "EXCLUDED_TYPE_PATTERNS",
            "FilingIndexError", "SourceDoc", "needs_complete_submission",

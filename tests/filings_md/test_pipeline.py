@@ -1082,3 +1082,27 @@ def test_wrapped_plain_text_txt_drops_the_wrapper_lines(tmp_path):
         assert tag not in md, tag
     entry = next(s for s in rec.sources if s["name"] == "a10-kexhibit4109282024.txt")
     assert entry["sha256"] == hashlib.sha256(body).hexdigest()  # the bytes as fetched
+
+
+# ---- fix round 1: EDGAR's per-document wrapper on .htm files ----
+
+def test_wrapped_htm_exhibit_is_converted_without_its_wrapper(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    url = f"{BASE_2024}/a10-kexhibit31109282024.htm"
+    wrapped = (FIX / "ex31_wrapped.htm").read_bytes()  # a real exhibit as EDGAR serves it
+    routes[url] = wrapped
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    sidecar = json.loads((cfg.data_dir / rec.sections_path).read_text())
+    (section,) = [s for s in sidecar["sections"] if s["source"] == "a10-kexhibit31109282024.htm"]
+    text = md[section["start"]:section["end"]]
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    assert lines[0].startswith("#") and lines[1] == "Exhibit 31.1"  # our heading, then the text
+    for residue in ("10", "a10-kexhibit31109282024.htm", "Document"):
+        assert residue not in lines, residue
+    assert lines.count("EX-31.1") == 0
+    entry = next(s for s in rec.sources if s["name"] == "a10-kexhibit31109282024.htm")
+    assert entry["sha256"] == hashlib.sha256(wrapped).hexdigest()  # the bytes as fetched

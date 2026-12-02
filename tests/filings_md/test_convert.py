@@ -4,7 +4,7 @@ import pytest
 
 import company_corpus.filings_md.convert as convert_mod
 from company_corpus.filings_md import ConversionRefused, convert_document, visible_words
-from company_corpus.filings_md.convert import looks_like_html, unwrap_edgar_document
+from company_corpus.filings_md.convert import looks_like_html, unwrap_edgar_document, unwrap_edgar_html
 
 FIX = Path(__file__).parent.parent / "fixtures" / "filings_md"
 KW = dict(max_html_bytes=20_000_000, min_word_ratio=0.98, missing_words_tolerance=0,
@@ -198,3 +198,31 @@ def test_html_with_a_literal_replacement_character_is_refused():
 def test_modern_html_fixture_is_not_refused_for_replacement_chars():
     out = convert_document("primary_small.htm", _small(), **KW)
     assert "\ufffd" not in out.markdown
+
+
+# ---- fix round 1: EDGAR's per-document wrapper on .htm files ----
+
+_WRAPPER_LINES = ("EX-31.1", "10", "a10-kexhibit31109282024.htm", "Document")
+
+
+def test_unwrap_edgar_html_bytes_on_a_real_wrapped_exhibit():
+    data = (FIX / "ex31_wrapped.htm").read_bytes()
+    body = unwrap_edgar_html(data)
+    assert body.startswith(b"<html>") and body.rstrip().endswith(b"</html>")
+    assert b"<TYPE>" not in body and b"</TEXT>" not in body
+    assert data.find(body) > 0  # a byte slice: no decode, the body's own <meta charset> holds
+
+
+def test_unwrap_edgar_html_bytes_leaves_other_bytes_unchanged():
+    plain = b"<html><body><p>plain <TEXT> words</p></body></html>"
+    assert unwrap_edgar_html(plain) is plain
+    latin = b"<DOCUMENT>\r\n<TYPE>EX-4\r\n<TEXT>\r\n<p>caf\xe9</p>\r\n</TEXT>\r\n</DOCUMENT>\r\n"
+    assert unwrap_edgar_html(latin) == b"<p>caf\xe9</p>\r\n"
+
+
+def test_wrapped_exhibit_converted_from_its_body_has_no_wrapper_lines():
+    body = unwrap_edgar_html((FIX / "ex31_wrapped.htm").read_bytes())
+    md = convert_document("a10-kexhibit31109282024.htm", body, **KW).markdown
+    assert md.lstrip().startswith("Exhibit 31.1")
+    lines = {line.strip() for line in md.splitlines()}
+    assert not lines & set(_WRAPPER_LINES)
