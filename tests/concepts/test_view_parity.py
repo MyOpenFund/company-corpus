@@ -204,6 +204,8 @@ def test_period_published_never_after_first_filing_on_fixtures(name):
     fixture's own filings as vintages (the selection alone only holds the latest one)."""
     sel = selected(name)
     fx = fixture(name)
+    # Fabricated vintages: one per filed point, at 23:59:59 New York of its filing day (the
+    # fixtures carry no acceptance time), under the placeholder issuer "f1" of the selection.
     vintages = [{"valid_date": p.end, "frequency": p.frequency, "original_tag": f"{p.ns}:{p.tag}",
                  "known_at": dt.datetime.combine(p.filed, dt.time(23, 59, 59), _NEW_YORK),
                  "filing_ref": p.accn, "entity_scheme": "cik", "entity_value": "f1"}
@@ -215,7 +217,26 @@ def test_period_published_never_after_first_filing_on_fixtures(name):
             continue
         first = first_filed(name, r)
         if first is None:
+            # a legitimate skip only when the tag is not in the fixture (computed rows)
+            ns, _, tag = (r["original_tag"] or "").partition(":")
+            assert tag not in fx["facts"]["facts"].get(ns, {}), r
             continue
         assert r["valid_date"] <= r["period_published"] <= first, (r, first)
+        checked += 1
+    assert checked or not sel
+
+
+@pytest.mark.parametrize("name", FIXTURE_NAMES)
+def test_period_published_never_after_known_at_on_fixtures(name):
+    """The no-vintage path of `summaries_from_rows` (public): only the selected, usually latest,
+    vintage dates a period, so the bound is weaker than the first filing's (it can be later than
+    the real first publication): not before the period ended, not after the row's known_at."""
+    sel = selected(name)
+    checked = 0
+    for r in fundamentals_rows(sel, _summaries(name, sel)):
+        if (r["kind"] != KIND_CONCEPT or r["frequency"] == "instant" or r["derived"] is not None
+                or r["period_published"] is None):
+            continue
+        assert r["valid_date"] <= r["period_published"] <= _ny_date(r["known_at"]), r
         checked += 1
     assert checked or not sel
