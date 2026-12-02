@@ -324,7 +324,9 @@ def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
     ``quarterly`` row of the entity AND the entity has a ``quarterly`` row (filed or derived)
     starting on the H2's ``period_start`` and one ending on its ``valid_date``, i.e. its Q3 and Q4
     cover it (spec 14 §5.5, agent's call delegated by Marc). The H2 of a quarterly filer missing
-    its Q3 or Q4 stays visible, as it lets a reader infer the missing quarter; this reverses spec 13 ruling T2-2.
+    its Q3 or Q4 stays visible, as it lets a reader infer the missing quarter, unless the
+    derived-quarter rule above hides it (a derived Q4 at that end in a year with a filed
+    quarter); this reverses spec 13 ruling T2-2.
 
     So a quarterly filer's H1 is hidden, and so is its H2 when Q3 and Q4 (derived Q4 at the
     fiscal year-end from a 9M) cover it; a semiannual reporter that also files a 9M keeps its

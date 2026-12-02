@@ -131,7 +131,7 @@ def _gap_metric(s: PeriodSummary, key: str, is_ttm: bool) -> tuple[str | None, s
     m = (DERIVED_TTM_BY_KEY if is_ttm else DERIVED_BY_KEY).get(key)
     if m is None:
         return None, None
-    return m.label, m.unit if is_ttm else _metric_unit(m, getattr(s, "currency", "USD"))
+    return m.label, m.unit if is_ttm else _metric_unit(m, s.currency)
 
 
 def _metric_rows(summaries: list[PeriodSummary], hidden: set[date],
