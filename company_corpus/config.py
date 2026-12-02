@@ -41,7 +41,7 @@ def _default_contact() -> str:
 #: or a withdrawn ``period_of_report`` must still be clearable.
 STICKY_MANIFEST_FIELDS: tuple[str, ...] = (
     "submission_path", "submission_sha256", "primary_sha256", "primary_path", "text_path",
-    "pdf_path", "markdown_path", "markdown_sha256", "sections_path",
+    "pdf_path", "markdown_path", "markdown_sha256", "sections_path", "accepted_at", "sources",
 )
 
 #: The vault ``documents`` contract (chantier 4, spec §2 Q3): which stored artefact a manifest

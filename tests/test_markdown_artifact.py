@@ -48,8 +48,8 @@ def test_configuration_knows_markdown_first():
     assert DEFAULT_VAULT_ARTIFACT_PREFERENCE == ("markdown", "pdf", "text")
     for name in ("markdown_path", "markdown_sha256", "sections_path"):
         assert name in STICKY_MANIFEST_FIELDS
-    for name in ("sources", "accepted_at"):
-        assert name not in STICKY_MANIFEST_FIELDS
+    for name in ("sources", "accepted_at", "primary_sha256"):
+        assert name in STICKY_MANIFEST_FIELDS
     Config(vault_artifact_preference=("markdown", "text"))
 
 
@@ -59,6 +59,7 @@ def test_a1_with_pdf_and_markdown_offers_markdown(form_type):
     assert row["local_path"].endswith(".md")
     assert row["mime_type"] == "text/markdown"
     assert row["sha256"] == "c" * 64
+    assert row["primary_sha256"] == "a" * 64
     assert row["sections_path"].endswith(".sections.json")
     assert row["accepted_at"] == "2024-11-01T18:04:32+00:00"
 
@@ -73,6 +74,7 @@ def test_record_without_markdown_unchanged(form_type, pdf):
     assert after == before
     assert list(after) == list(before)
     assert not set(new) & set(after)
+    assert "primary_sha256" not in after
     assert after["local_path"] == before["local_path"]
     assert after["mime_type"] == before["mime_type"]
     assert after["sha256"] == before["sha256"] == "a" * 64
@@ -93,14 +95,71 @@ def test_markdown_pointer_is_sticky(config):
     assert kept.title == "corrected"
 
 
-def test_accepted_at_and_sources_are_refreshable(config):
+def test_accepted_at_and_sources_are_kept_when_empty_and_refreshed_when_set(config):
     st = Storage(config)
-    st.save_records([_with_markdown(sources=[{"seq": 1}])], dry_run=False)
-    newer = _with_markdown()
-    newer.accepted_at = None
+    old = [{"seq": 1, "kept": "markdown"}]
+    st.save_records([_with_markdown(sources=old)], dry_run=False)
+    # a later discovery: fresh record, both empty -> stored values survive
+    st.save_records([record(FormType.A1, title="corrected")], dry_run=False)
+    kept = next(iter(st.load_manifest("320193").values()))
+    assert (kept.accepted_at, kept.sources) == ("2024-11-01T18:04:32+00:00", old)
+    # a non-empty incoming value wins
+    newer = _with_markdown(sources=[{"seq": 2, "kept": "skipped"}])
+    newer.accepted_at = "2024-11-02T09:00:00+00:00"
     st.save_records([newer], dry_run=False)
     kept = next(iter(st.load_manifest("320193").values()))
-    assert (kept.accepted_at, kept.sources) == (None, None)
+    assert (kept.accepted_at, kept.sources) == ("2024-11-02T09:00:00+00:00",
+                                                [{"seq": 2, "kept": "skipped"}])
+
+
+def test_primary_hash_survives_a_roundtrip_with_markdown_chosen():
+    rec = _with_markdown()
+    row = rec.to_row()
+    assert row["sha256"] == "c" * 64 and row["primary_sha256"] == "a" * 64
+    back = FilingRecord.from_row(json.loads(json.dumps(row)))
+    assert back.primary_sha256 == "a" * 64
+    assert back.markdown_sha256 == "c" * 64
+    assert back.to_row() == row
+    assert back.to_row(artifact_preference=OLD_PREFERENCE)["sha256"] == "a" * 64
+
+
+def test_primary_hash_survives_a_storage_save_and_load(config):
+    st = Storage(config)
+    rec = _with_markdown()
+    st.save_records([rec], dry_run=False)
+    loaded = next(iter(Storage(config).load_manifest("320193").values()))
+    assert loaded.primary_sha256 == "a" * 64
+    assert loaded.to_row(artifact_preference=OLD_PREFERENCE)["sha256"] == "a" * 64
+    # saving the loaded records again changes nothing
+    assert Storage(config).save_records([loaded], dry_run=False).unchanged == 1
+    again = next(iter(Storage(config).load_manifest("320193").values()))
+    assert again.primary_sha256 == "a" * 64
+
+
+def test_verify_hash_reports_no_primary_mismatch_with_markdown_rows(config, sample_submission):
+    from tests.test_verify import _Fetcher, _rec
+    from company_corpus.verify import verify
+    st = Storage(config)
+    rec = _rec()
+    st.fetch_and_store(rec, _Fetcher(sample_submission))
+    rec.markdown_path = rec.text_path  # a real file on disk
+    rec.markdown_sha256 = "c" * 64
+    st.save_records([rec], dry_run=False)
+    assert verify(config, check_hashes=True) == []
+    # a load + save cycle must not turn the stored primary hash into the Markdown one
+    st.save_records(list(st.load_manifest("320193").values()), dry_run=False)
+    findings = verify(config, check_hashes=True)
+    assert [f.kind for f in findings if f.kind == "primary-hash-mismatch"] == []
+
+
+def test_markdown_without_its_hash_is_not_chosen():
+    rec = _with_markdown()
+    rec.markdown_sha256 = None
+    row = rec.to_row()
+    assert row["local_path"].endswith(".pdf")
+    assert row["mime_type"] == "application/pdf"
+    assert row["sha256"] == "a" * 64
+    assert "primary_sha256" not in row and "markdown_sha256" not in row
 
 
 def test_roundtrip_accepted_at_and_sections_path():

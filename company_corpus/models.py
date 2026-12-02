@@ -55,6 +55,23 @@ def index_url(cik: str, accession: str) -> str | None:
             f"{accession}-index.htm")
 
 
+def chosen_artifact_kind(record: "FilingRecord", preference: Sequence[str]) -> str | None:
+    """The first kind of ``preference`` the record points at, or None.
+
+    Decided by the pointer being set, never by a disk read. ``markdown`` also needs its
+    ``markdown_sha256``: a Markdown file with no hash cannot be a vault row (the row's
+    ``sha256`` would be empty or the wrong file's), so the choice falls through.
+    """
+    for kind in preference:
+        attr, _mime = VAULT_ARTIFACTS[kind]
+        if not getattr(record, attr):
+            continue
+        if kind == "markdown" and not record.markdown_sha256:
+            continue
+        return kind
+    return None
+
+
 def artifact_for_vault(record: "FilingRecord",
                        preference: Sequence[str]) -> tuple[str | None, str | None]:
     """``(local_path, mime_type)``: the first artefact of ``preference`` the record points at.
@@ -63,12 +80,12 @@ def artifact_for_vault(record: "FilingRecord",
     host. ``(None, None)`` when the record has none of them (not yet downloaded, or a filing
     with no primary document): the row stays in the manifest as inventory.
     """
-    for kind in preference:
-        attr, mime = VAULT_ARTIFACTS[kind]
-        path = getattr(record, attr)
-        if path:
-            return path, mime
-    return None, None
+    kind = chosen_artifact_kind(record, preference)
+    if kind is None:
+        return None, None
+    attr, mime = VAULT_ARTIFACTS[kind]
+    return getattr(record, attr), mime
+
 
 #: Taxonomy families whose ``doc_id`` also keys on the reported period, i.e. on
 #: the pair ``period_of_report | frequency``.
@@ -192,7 +209,9 @@ class FilingRecord:
         :func:`artifact_for_vault`).
         """
         dated = self.filing_date is not None
+        kind = chosen_artifact_kind(self, artifact_preference)
         local_path, mime_type = artifact_for_vault(self, artifact_preference)
+        markdown = kind == "markdown"
         row = {
             "doc_id": self.doc_id,
             "corpus": CORPUS,
@@ -208,8 +227,7 @@ class FilingRecord:
             "document_url": self.primary_doc_url or None,
             "source_url": index_url(self.cik, self.accession),
             "mime_type": mime_type,
-            "sha256": (self.markdown_sha256 if mime_type == "text/markdown"
-                       else self.primary_sha256),
+            "sha256": self.markdown_sha256 if markdown else self.primary_sha256,
             "local_path": local_path,
             "entity_scheme": SEC_ENTITY_SCHEME,
             "entity_value": self.cik,
@@ -235,7 +253,10 @@ class FilingRecord:
         }
         # The Markdown extras are written only when set, so a row of a record without them is
         # byte for byte the row it was before they existed (the vault's golden rows included).
+        # With Markdown chosen the row's ``sha256`` is the Markdown's, so the primary
+        # document's hash travels under its own name or a round-trip would replace it.
         for name, value in (
+                ("primary_sha256", self.primary_sha256 if markdown else None),
                 ("markdown_path", self.markdown_path),
                 ("markdown_sha256", self.markdown_sha256),
                 ("sections_path", self.sections_path),
@@ -279,7 +300,9 @@ class FilingRecord:
             submission_url=row.get("submission_url", ""),
             provenance=row.get("provenance", "edgar_index"),
             submission_sha256=row.get("submission_sha256"),
-            primary_sha256=row.get("sha256"),
+            primary_sha256=(row.get("primary_sha256") if "primary_sha256" in row
+                            else None if row.get("mime_type") == "text/markdown"
+                            else row.get("sha256")),
             submission_path=row.get("submission_path"),
             primary_path=row.get("primary_path"),
             text_path=row.get("text_path"),

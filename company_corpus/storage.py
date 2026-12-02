@@ -424,8 +424,8 @@ class Storage:
 
         ``EdgarSubmissions.discover`` builds a fresh record on every run with
         ``submission_path``/``submission_sha256``/``primary_sha256``/``primary_path``/
-        ``text_path``/``pdf_path``
-        unset -- those are only ever written by ``fetch_and_store`` and
+        ``text_path``/``pdf_path``/``markdown_path``/``markdown_sha256``/``sections_path``/
+        ``accepted_at``/``sources`` unset -- those are only ever written by ``fetch_and_store`` and
         ``render_record``. The merge used to REPLACE the stored record with that
         fresh one, so a second ``discover --write`` orphaned every downloaded
         byte and destroyed the corpus's hash chain (DI-C1). Only *empty*
