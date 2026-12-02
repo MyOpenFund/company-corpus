@@ -4,6 +4,7 @@ import pytest
 
 import company_corpus.filings_md.convert as convert_mod
 from company_corpus.filings_md import ConversionRefused, convert_document, visible_words
+from company_corpus.filings_md.convert import looks_like_html
 
 FIX = Path(__file__).parent.parent / "fixtures" / "filings_md"
 KW = dict(max_html_bytes=20_000_000, min_word_ratio=0.98)
@@ -95,3 +96,23 @@ def test_suffix_rules():
     assert convert_document("A.TXT", b"hi there", **ok).ratio == 1.0
     with pytest.raises(ValueError):
         convert_document("a.pdf", b"%PDF hi there", **ok)
+
+
+def test_kind_overrides_the_suffix():
+    html = b"<html><body><p>alpha beta gamma</p></body></html>"
+    as_html = convert_document("doc1.txt", html, kind="html", **KW)
+    assert "<html" not in as_html.markdown.lower() and "alpha beta gamma" in as_html.markdown
+    as_text = convert_document("doc1.htm", b"plain words here", kind="text", **KW)
+    assert as_text.markdown == "plain words here"
+    with pytest.raises(ValueError, match="kind"):
+        convert_document("a.htm", html, kind="pdf", **KW)
+
+
+@pytest.mark.parametrize("body,expected", [
+    (b"  \n<HTML><BODY>x</BODY></HTML>", True), (b"<p>x</p>", True), (b"<Table><tr>", True),
+    (b"<div>x</div>", True), (b"<!DOCTYPE html><html>", True), (b"<body>", True),
+    (b"Plain text <p> later", False), (b"<ARTICLE> 5", False), (b"", False),
+    (b" " * 3000 + b"<html>", False),
+])
+def test_looks_like_html(body, expected):
+    assert looks_like_html(body) is expected

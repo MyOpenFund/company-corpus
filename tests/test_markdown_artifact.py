@@ -146,6 +146,8 @@ def test_verify_hash_reports_no_primary_mismatch_with_markdown_rows(config, samp
     rec.markdown_path = rec.text_path  # a real file on disk
     # its real hash: verify --hash re-hashes the Markdown too
     rec.markdown_sha256 = hashlib.sha256((config.data_dir / rec.text_path).read_bytes()).hexdigest()
+    rec.sections_path = rec.primary_path  # the four Markdown fields travel together
+    rec.sections_sha256 = hashlib.sha256((config.data_dir / rec.primary_path).read_bytes()).hexdigest()
     st.save_records([rec], dry_run=False)
     assert verify(config, check_hashes=True) == []
     # a load + save cycle must not turn the stored primary hash into the Markdown one

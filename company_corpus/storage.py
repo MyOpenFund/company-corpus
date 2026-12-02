@@ -66,8 +66,13 @@ def data_file_mode() -> int:
     return 0o666 & ~_UMASK
 
 
-def _atomic_write_text(path: Path, data: str) -> None:
+def _atomic_write_text(path: Path, data: str, *, durable: bool = False) -> None:
     """Write ``data`` to ``path`` atomically: a UNIQUE tmp sibling + ``os.replace``.
+
+    ``durable=True`` also ``fsync``s the file before the rename and its directory after it,
+    so a power loss or a frozen host cannot leave an empty or truncated file under the final
+    name (``filings-markdown`` writes its Markdown and sidecars this way). Off by default:
+    the other writers keep their cost.
 
     An interrupt mid-write leaves a tmp file behind, never a truncated
     destination. The tmp name is unique per call: a fixed ``<name>.tmp`` sibling
@@ -84,7 +89,16 @@ def _atomic_write_text(path: Path, data: str) -> None:
             # Undo mkstemp's 0o600 before the rename, so the destination is never
             # visible under its final name with owner-only permissions.
             os.fchmod(fd, data_file_mode())
+            if durable:
+                fh.flush()
+                os.fsync(fd)
         os.replace(tmp, path)  # atomic on the same filesystem (tmp is a sibling)
+        if durable:
+            dir_fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -425,7 +439,7 @@ class Storage:
         ``EdgarSubmissions.discover`` builds a fresh record on every run with
         ``submission_path``/``submission_sha256``/``primary_sha256``/``primary_path``/
         ``text_path``/``pdf_path``/``markdown_path``/``markdown_sha256``/``sections_path``/
-        ``accepted_at``/``sources`` unset -- those are only ever written by ``fetch_and_store`` and
+        ``sections_sha256``/``accepted_at``/``sources`` unset -- those are only ever written by ``fetch_and_store`` and
         ``render_record``. The merge used to REPLACE the stored record with that
         fresh one, so a second ``discover --write`` orphaned every downloaded
         byte and destroyed the corpus's hash chain (DI-C1). Only *empty*

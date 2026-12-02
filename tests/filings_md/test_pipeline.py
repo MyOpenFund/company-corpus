@@ -148,6 +148,8 @@ def test_write_produces_md_sidecar_and_manifest_row(corpus):
     assert row["mime_type"] == "text/markdown"
     assert rec.markdown_sha256 == hashlib.sha256(md.read_bytes()).hexdigest() == row["sha256"]
     assert rec.sections_path == str(sidecar_path.relative_to(cfg.data_dir))
+    assert rec.sections_sha256 == hashlib.sha256(sidecar_path.read_bytes()).hexdigest()
+    assert row["sections_sha256"] == rec.sections_sha256
     assert rec.accepted_at == "2024-11-01T16:01:36-04:00"
     sidecar = json.loads(sidecar_path.read_text())
     assert sidecar["accepted_at"] == "2024-11-01T16:01:36-04:00"
@@ -172,8 +174,9 @@ def test_sources_inventory_lists_every_index_row(corpus):
     rec = next(r for r in storage.load_manifest(CIK).values() if r.accession == ACC_2024)
     by_name = {s["name"]: s for s in rec.sources}
     assert len(rec.sources) == 24
-    assert all(set(s) == {"seq", "type", "name", "url", "sha256", "bytes", "kept"}
+    assert all(set(s) == {"seq", "type", "name", "url", "sha256", "bytes", "kept", "reason"}
                for s in rec.sources)
+    assert all(s["reason"] is None for s in rec.sources)
     kept = [s for s in rec.sources if s["kept"] == "markdown"]
     assert len(kept) == 13
     primary = by_name["aapl-20240928.htm"]
@@ -183,7 +186,7 @@ def test_sources_inventory_lists_every_index_row(corpus):
     complete = by_name[f"{ACC_2024}.txt"]
     assert complete == {"seq": 0, "type": "", "name": f"{ACC_2024}.txt",
                         "url": f"{BASE_2024}/{ACC_2024}.txt", "sha256": None,
-                        "bytes": 9759333, "kept": "skipped"}
+                        "bytes": 9759333, "kept": "skipped", "reason": None}
     assert by_name["aapl-20240928.xsd"]["kept"] == "skipped"
     assert by_name["aapl-20240928.xsd"]["sha256"] is None
     assert by_name["aapl-20240928_g1.jpg"]["kept"] == "skipped"
@@ -199,11 +202,18 @@ def test_sgml_only_filing_converted(corpus):
     rec = next(r for r in storage.load_manifest(CIK).values() if r.accession == ACC_1999)
     md = (cfg.data_dir / rec.markdown_path).read_text()
     assert "Annual report body." in md and "Plain text exhibit." in md
+    # The nameless 10-K body is HTML: converted as HTML, no tag left in the Markdown.
+    assert "<html" not in md.lower() and "<body" not in md.lower()
+    assert "# EX-27" in md and "<ARTICLE> 5" in md  # a plain-text exhibit stays text
     assert md.index("Annual report body.") < md.index("# EX-13 — ANNUAL REPORT TO SHAREHOLDERS")
     assert rec.accepted_at is None  # the 1999 midnight placeholder
     kept = [(s["name"], s["kept"]) for s in rec.sources]
     assert kept == [("doc1.txt", "markdown"), ("ex13.txt", "markdown"),
                     ("doc3.txt", "markdown"), (f"{ACC_1999}.txt", "skipped")]
+    complete = rec.sources[-1]  # fetched, so hashed; still not kept
+    sgml = fetcher.routes[f"{BASE_1999}/{ACC_1999}.txt"]
+    assert complete["sha256"] == hashlib.sha256(sgml).hexdigest()
+    assert complete["bytes"] == len(sgml)
     ex13 = rec.sources[1]
     assert ex13["sha256"] and ex13["bytes"] and ex13["url"] == "" and ex13["seq"] == 2
     sidecar = json.loads((cfg.data_dir / rec.sections_path).read_text())
@@ -291,8 +301,10 @@ def test_config_thresholds_reach_conversion_and_sidecar(tmp_path):
     small = Config(data_dir=tmp_path / "e", max_html_bytes=500)  # primary_small.htm is 740 B
     storage = Storage(small)
     storage.save_records([_record(*REC_2024)], dry_run=False)
-    rep, _ = _run(small, storage)
+    rep, fetcher = _run(small, storage)
     assert rep.refused == {"too_large": 1} and rep.converted == 0
+    # Refused from the index Size column: no document downloaded.
+    assert fetcher.calls == [SUBMISSIONS, INDEX_2024]
 
 
 def test_config_validates_the_conversion_parameters():
@@ -304,6 +316,9 @@ def test_config_validates_the_conversion_parameters():
     for bad in (0, -1):
         with pytest.raises(ValueError, match="max_html_bytes"):
             Config(max_html_bytes=bad)
+    assert Config().filings_md_max_consecutive_errors == 20
+    with pytest.raises(ValueError, match="filings_md_max_consecutive_errors"):
+        Config(filings_md_max_consecutive_errors=0)
 
 
 def test_lean_path_round_trip_invents_no_primary_hash(corpus):
@@ -366,6 +381,8 @@ def test_limit_caps_the_filings_fetched(corpus):
     assert rep.converted == 1 and rep.skipped == 1
     dry, _ = _run(cfg, storage, dry_run=True, limit=0)
     assert dry.would_convert == 0 and dry.skipped == 2
+    with pytest.raises(ValueError, match="limit"):
+        _run(cfg, storage, limit=-1)
 
 
 def test_year_and_scope_selection(corpus):
@@ -438,3 +455,195 @@ def test_verify_checks_the_markdown_pointers_and_hash(corpus):
             del row["markdown_sha256"]
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
     assert "incomplete-record" in [f.kind for f in verify(cfg)]
+
+
+# ---- fix round 1 ----
+
+def _exhibit_url(name="a10-kexhibit4109282024.htm"):
+    return f"{BASE_2024}/{name}"
+
+
+def _only_2024(tmp_path, **cfg_kw):
+    cfg = Config(data_dir=tmp_path / "d", **cfg_kw)
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_2024)], dry_run=False)
+    return cfg, storage
+
+
+def test_empty_exhibit_is_skipped_not_a_refusal(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    routes[_exhibit_url()] = b"<html><body>   </body></html>"
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.refused == {}
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    entry = next(s for s in rec.sources if s["name"] == "a10-kexhibit4109282024.htm")
+    assert entry["kept"] == "skipped" and entry["reason"] == "empty"
+    assert entry["sha256"] == hashlib.sha256(routes[_exhibit_url()]).hexdigest()
+    sidecar = json.loads((cfg.data_dir / rec.sections_path).read_text())
+    assert "a10-kexhibit4109282024.htm" not in [s["name"] for s in sidecar["sources"]]
+    assert "EX-4.1" not in [s["name"] for s in sidecar["sections"]]
+
+
+def test_empty_primary_still_refuses_the_filing(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    routes[_exhibit_url("aapl-20240928.htm")] = b"<html><body></body></html>"
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"empty": 1} and rep.converted == 0
+
+
+def test_damaged_sidecar_is_redone(corpus):
+    cfg, storage = corpus
+    _run(cfg, storage)
+    rec = next(r for r in storage.load_manifest(CIK).values() if r.accession == ACC_2024)
+    (cfg.data_dir / rec.sections_path).write_text("")  # a freeze truncated it
+    assert [f.kind for f in verify(cfg, check_hashes=True)] == ["sections-hash-mismatch"]
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 1 and rep.skipped == 1
+    assert verify(cfg, check_hashes=True) == []
+
+
+def test_accession_absent_from_submissions_json_is_an_error(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    routes[SUBMISSIONS] = json.dumps({"filings": {"recent": {
+        "accessionNumber": ["0000320193-24-000999"], "acceptanceDateTime": [""]},
+        "files": []}}).encode()
+    fetcher = FakeFetcher(routes)
+    rep, _ = _run(cfg, storage, fetcher=fetcher)
+    assert rep.errors == 1 and rep.converted == 0
+    assert ACC_2024 in rep.error_items[0]["error"]
+    assert fetcher.calls == [SUBMISSIONS]  # no document fetched for it
+    assert not (cfg.data_dir / "raw").exists()
+
+
+def test_trail_is_written_per_filing_even_if_the_run_dies(corpus, monkeypatch):
+    cfg, storage = corpus
+    routes = _routes()
+    del routes[INDEX_2024]  # the first (newest) filing fails
+    real_save = Storage.save_records
+
+    def dying_save(self, records, *, dry_run=True):
+        raise KeyboardInterrupt  # the 1999 filing: the process is killed
+
+    monkeypatch.setattr(Storage, "save_records", dying_save)
+    with pytest.raises(KeyboardInterrupt):
+        _run(cfg, storage, fetcher=FakeFetcher(routes))
+    monkeypatch.setattr(Storage, "save_records", real_save)
+    trail = [json.loads(line) for line in cfg.discovery_errors_path.read_text().splitlines()]
+    assert [t["url"] for t in trail] == [INDEX_2024]
+
+
+def test_trail_write_failure_does_not_mask_the_run(corpus, monkeypatch):
+    cfg, storage = corpus
+    routes = _routes()
+    del routes[INDEX_2024]
+
+    def broken(self, errors, *, run_id=None):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Storage, "record_errors", broken)
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.errors == 1 and rep.converted == 1 and rep.trail_write_failures == 1
+
+
+def test_consecutive_errors_abort_the_run(tmp_path):
+    cfg = Config(data_dir=tmp_path / "d", filings_md_max_consecutive_errors=2)
+    storage = Storage(cfg)
+    recs = [_record(f"0000320193-2{i}-00000{i}", date(2020 + i, 11, 1), date(2020 + i, 9, 28))
+            for i in range(4)]
+    storage.save_records(recs, dry_run=False)
+    routes = _routes()
+    routes[SUBMISSIONS] = json.dumps({"filings": {"recent": {
+        "accessionNumber": [r.accession for r in recs],
+        "acceptanceDateTime": ["2024-11-01T20:01:36.000Z"] * 4}, "files": []}}).encode()
+    fetcher = FakeFetcher(routes)  # every index page answers 403-like errors (no route)
+    rep, _ = _run(cfg, storage, fetcher=fetcher)
+    assert rep.errors == 2 and rep.aborted and "2 consecutive errors" in rep.aborted
+    assert len(fetcher.document_calls()) == 2  # the run stopped: no third index page
+
+
+def test_progress_line_every_n_filings(corpus, capsys):
+    cfg, storage = corpus
+    _run(cfg, storage, progress_every=1)
+    err = capsys.readouterr().err.splitlines()
+    assert len([line for line in err if line.startswith("filings-markdown progress")]) == 2
+    assert "2/2" in err[-1] and "converted=2" in err[-1]
+
+
+def test_crash_between_md_and_sidecar_writes(corpus, monkeypatch):
+    cfg, storage = corpus
+    real = pipeline_mod._atomic_write_text
+
+    def crash_on_sidecar(path, data, **kw):
+        if str(path).endswith(".sections.json"):
+            raise OSError("killed after the .md write")
+        return real(path, data, **kw)
+
+    monkeypatch.setattr(pipeline_mod, "_atomic_write_text", crash_on_sidecar)
+    with pytest.raises(OSError):
+        _run(cfg, storage)
+    monkeypatch.setattr(pipeline_mod, "_atomic_write_text", real)
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 2
+    assert verify(cfg, check_hashes=True) == []
+
+
+def test_reconversion_crash_leaves_old_hash_then_is_redone(corpus, monkeypatch):
+    cfg, storage = corpus
+    _run(cfg, storage)
+    rec = next(r for r in storage.load_manifest(CIK).values() if r.accession == ACC_2024)
+    (cfg.data_dir / rec.markdown_path).write_text("tampered")
+    real_save = Storage.save_records
+
+    def crash(self, records, *, dry_run=True):
+        raise OSError("killed before the manifest write")
+
+    monkeypatch.setattr(Storage, "save_records", crash)
+    with pytest.raises(OSError):
+        _run(cfg, storage)  # new .md on disk, row still has the old hash
+    monkeypatch.setattr(Storage, "save_records", real_save)
+    # Same content as before the tamper: the re-converted .md matches the stored hash again.
+    assert verify(cfg, check_hashes=True) == []
+    (cfg.data_dir / rec.markdown_path).write_text("a different conversion")
+    assert [f.kind for f in verify(cfg, check_hashes=True)] == ["markdown-hash-mismatch"]
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 1 and rep.skipped == 1
+    assert verify(cfg, check_hashes=True) == []
+
+
+@pytest.mark.parametrize("drop", ["markdown_path", "markdown_sha256", "sections_path",
+                                  "sections_sha256"])
+def test_verify_flags_unpaired_markdown_pointers(corpus, drop):
+    cfg, storage = corpus
+    _run(cfg, storage)
+    path = cfg.manifest_file(CIK)
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    for row in rows:
+        if row["accession"] == ACC_1999:
+            row.pop(drop)
+            if drop == "markdown_path":  # the vault pointer goes with it
+                row["local_path"] = row["mime_type"] = row["sha256"] = None
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    kinds = [f.kind for f in verify(cfg)]
+    assert "incomplete-record" in kinds
+
+
+def test_cli_refusal_is_a_local_refusal(tmp_path, monkeypatch, capsys):
+    data = tmp_path / "data"
+    Storage(Config(data_dir=data)).save_records([_record(*REC_2024)], dry_run=False)
+    monkeypatch.setenv("COMPANY_DATA_DIR", str(data))
+    routes = _routes()
+    routes[INDEX_2024] = (FIX / "index_xml_only.htm").read_bytes()
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(routes))
+    rc = _cli(tmp_path, "--write")
+    assert rc == 3  # nothing new and one failure (the refusal): degraded
+    report = json.loads((data / "runs.jsonl").read_text().splitlines()[-1])
+    assert report["local_refusals"]["count"] == 1
+    assert report["totals"]["docs_failed"] == 1
+
+
+def test_cli_rejects_a_negative_limit(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        _cli(tmp_path, "--limit", "-1")

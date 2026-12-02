@@ -95,16 +95,35 @@ def markdown_words(markdown: str) -> int:
     return _count(_ESCAPE.sub(r"\1", text))
 
 
+#: :func:`looks_like_html` reads at most this many leading bytes.
+HTML_SNIFF_BYTES = 2048
+_HTML_START = re.compile(rb"<(?:!doctype\s+html|html|body|p|table|div)\b", re.IGNORECASE)
+
+
+def looks_like_html(data: bytes, *, sniff_bytes: int = HTML_SNIFF_BYTES) -> bool:
+    """True when the first non-blank characters within the first ``sniff_bytes`` bytes open an
+    HTML document or block (``<!DOCTYPE html``, ``<html``, ``<body``, ``<p``, ``<table``,
+    ``<div``; any case). Used for SGML documents, which carry no file name suffix to go by."""
+    head = data[:sniff_bytes].lstrip()
+    return bool(head) and _HTML_START.match(head) is not None
+
+
 def convert_document(name: str, data: bytes, *, max_html_bytes: int,
-                     min_word_ratio: float) -> Converted:
-    """Convert one filing document. HTML (``.htm``/``.html``) goes through ``html_to_markdown``;
-    ``.txt`` is text, decoded UTF-8 (``errors="replace"``); any other suffix raises ValueError. Raises :class:`ConversionRefused`:
-    ``too_large`` (HTML over ``max_html_bytes``, never truncated), ``empty`` (no visible word),
-    ``low_word_ratio`` (markdown words / source words under ``min_word_ratio``)."""
+                     min_word_ratio: float, kind: str | None = None) -> Converted:
+    """Convert one filing document. HTML goes through ``html_to_markdown``; text is decoded
+    UTF-8 (``errors="replace"``). ``kind`` is ``"html"`` or ``"text"``; None decides by the
+    suffix of ``name`` (``.htm``/``.html`` HTML, ``.txt`` text, any other raises ValueError).
+    Raises :class:`ConversionRefused`: ``too_large`` (HTML over ``max_html_bytes``, never
+    truncated), ``empty`` (no visible word), ``low_word_ratio`` (markdown words / source words
+    under ``min_word_ratio``)."""
     lower = name.lower()
-    if not lower.endswith(_HTML_SUFFIXES + (".txt",)):
-        raise ValueError(f"{name}: only .htm, .html and .txt documents are converted")
-    if lower.endswith(_HTML_SUFFIXES):
+    if kind is None:
+        if not lower.endswith(_HTML_SUFFIXES + (".txt",)):
+            raise ValueError(f"{name}: only .htm, .html and .txt documents are converted")
+        kind = "html" if lower.endswith(_HTML_SUFFIXES) else "text"
+    if kind not in ("html", "text"):
+        raise ValueError(f"{name}: kind must be 'html' or 'text', got {kind!r}")
+    if kind == "html":
         if len(data) > max_html_bytes:
             raise ConversionRefused("too_large", f"{name}: {len(data)} bytes > max_html_bytes={max_html_bytes}")
         source = visible_words(data)

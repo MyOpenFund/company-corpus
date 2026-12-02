@@ -131,11 +131,16 @@ python -m pytest -q                       # network-free test suite
 export COMPANY_CORPUS_CONTACT="you@example.com"   # required before any live crawl
 ```
 
-`filings-markdown` refuses a filing (nothing written, counted under `refused=` and in the
-error trail with `status: refused`) when one of its documents converts to fewer than
-`Config.conversion_min_word_ratio` (default `0.98`) of the source's visible words, or is an
-HTML document over `Config.max_html_bytes` (default `20_000_000`, never truncated). Both are
-validated when the `Config` is built.
+`filings-markdown` refuses a filing (nothing written, counted under `refused=`, in the
+error trail with `status: refused`, and as a local refusal of the run) when one of its
+documents converts to fewer than `Config.conversion_min_word_ratio` (default `0.98`) of the
+source's visible words, is an HTML document over `Config.max_html_bytes` (default
+`20_000_000`, checked against the index Size before downloading, never truncated), or when its
+primary document is empty; an empty exhibit is left out (`kept: skipped`, `reason: empty`).
+It stops after `Config.filings_md_max_consecutive_errors` (default `20`) errors in a row (an
+EDGAR block must not burn the whole run; exit 1), and prints a progress line to stderr every
+`--progress-every` filings (default `50`). The three parameters are validated when the
+`Config` is built.
 
 There is **no default contact** — without it the `User-Agent` carries only the
 tool name, so cloning the repo never leaks anyone's address. Regulators ask for a
@@ -457,7 +462,7 @@ a green "nothing to do":
 | `discover-index` | sec | records added |
 | `download` | sec | files downloaded |
 | `render-pdf` | sec | rendered + would_render |
-| `filings-markdown` | sec | converted + would_convert (a refused filing is seen, not failed: `details.filings_markdown.refused` counts them by reason, with the run's requests and bytes) |
+| `filings-markdown` | sec | converted + would_convert (a fetch/parse error is a `sec` failure; a refused filing is a local refusal, counted in `docs_failed` like the other local refusals; `details.filings_markdown` gives refusals by reason, requests, bytes and `aborted`) |
 | `xbrl` | sec | period summaries (a stale-F1 prune refusal is a local refusal, not a `sec` failure; `details.xbrl.prune` carries the prune counters) |
 | `ownership` | sec | insider + 13F + passthrough filings (+ would-download on a dry run) |
 | `enrich-openfigi` | sec | identifiers mapped (no-match ≠ error) |
@@ -513,14 +518,14 @@ takes **no corpus lock**, so it is safe to run beside a nightly crawl.
 | `stale-doc-id` | a stored id the current identity rule does not reproduce (a pre-period-keyed F1 id, an EU manifest with no `native_id`) |
 | `foreign-row` | a row filed under an entity other than the one naming its file |
 | `invalid-identifier` | a filename or row id that is not a usable CIK / LEI / path component |
-| `incomplete-record` | a submission is stored but `submission_sha256` is unset, or (no submission: an F1 summary) an artefact is stored and no hash is (half-processed; `download` repairs it from disk), or `markdown_path` is set without `markdown_sha256` (`filings-markdown --write` redoes it) |
+| `incomplete-record` | a submission is stored but `submission_sha256` is unset, or (no submission: an F1 summary) an artefact is stored and no hash is (half-processed; `download` repairs it from disk), or only some of `markdown_path`, `markdown_sha256`, `sections_path`, `sections_sha256` are set (written together; `filings-markdown --write` redoes it) |
 | `pre-contract-row` | a manifest row in the pre-contract form; `migrate-contract --write` rewrites it, every other command that reads the manifest refuses it until then (the orphan check is dropped: what the row points at is not read) |
 | `missing-primary-hash` | a row with a primary document but no `sha256` (its hash); `migrate-contract --write` computes it from the files on disk |
 | `f1-in-manifest` | an F1 row in `manifest/` (its place is `derived/f1/`; `migrate-contract --write` moves it); the other commands refuse that manifest |
 | `not-f1-in-f1-index` | a row of another family in `derived/f1/` |
 | `submission-hash-mismatch` | `--hash` only: the stored submission no longer hashes to `submission_sha256` |
 | `primary-hash-mismatch` | `--hash` only: the primary document hashes neither on disk nor re-derived from the submission to `sha256` (the file at `primary_path` may legitimately be an ownership summary that superseded the filed XML: the submission then decides) |
-| `markdown-hash-mismatch` | `--hash` only: the filing Markdown at `markdown_path` no longer hashes to `markdown_sha256` (`filings-markdown --write` redoes it) |
+| `markdown-hash-mismatch` / `sections-hash-mismatch` | `--hash` only: the filing Markdown (`markdown_path`) or its sections sidecar (`sections_path`) no longer hashes to `markdown_sha256` / `sections_sha256` (`filings-markdown --write` redoes it) |
 | `hash-mismatch` | `--hash` only: an EU file no longer hashes to its manifest's `sha256` |
 | `unreadable-row` / `unreadable-file` | a line or a file that could not be parsed or read — reported, never a crash |
 
@@ -607,8 +612,9 @@ still reports the errors in `runs.jsonl`, but leaves no trail file — "DRY-RUN
 (nothing written)" means exactly that). In a register's own coverage file,
 `source-error` is a distinct status from `no-financials` / `unbalanced`: "the
 register could not be read" is a fact about the source, never confused with
-"the issuer filed nothing." `filings-markdown --write` also appends the filings it refused
-(`status: refused`, with the `reason`), so every filing it did not write is named.
+"the issuer filed nothing." `filings-markdown --write` appends each error and each refused filing
+(`status: refused`, with the `reason`) as it happens, so every filing it did not write is
+named even when the run is interrupted.
 
 Every coverage file (`reports/eu_coverage.jsonl`,
 `reports/eu_financials_coverage.jsonl`, `reports/register_coverage_<source>.jsonl`)

@@ -41,7 +41,8 @@ def _default_contact() -> str:
 #: or a withdrawn ``period_of_report`` must still be clearable.
 STICKY_MANIFEST_FIELDS: tuple[str, ...] = (
     "submission_path", "submission_sha256", "primary_sha256", "primary_path", "text_path",
-    "pdf_path", "markdown_path", "markdown_sha256", "sections_path", "accepted_at", "sources",
+    "pdf_path", "markdown_path", "markdown_sha256", "sections_path", "sections_sha256", "accepted_at",
+    "sources",
 )
 
 #: The vault ``documents`` contract (chantier 4, spec §2 Q3): which stored artefact a manifest
@@ -201,6 +202,11 @@ class Config:
     #: An HTML document larger than this many bytes is refused (``too_large``), never
     #: truncated. Same default as ``live.documents.MAX_HTML_BYTES``. Must be > 0.
     max_html_bytes: int = 20_000_000
+    #: ``filings-markdown`` stops after this many errors in a row (fetch or parse failures,
+    #: counted after the fetcher's own retries; a converted or refused filing resets the
+    #: count): an EDGAR block (403) or a dead network must not burn through 17,000 filings.
+    #: Must be >= 1.
+    filings_md_max_consecutive_errors: int = 20
     edgar_country_codes: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_EDGAR_COUNTRY_CODES))
 
@@ -270,6 +276,9 @@ class Config:
         if isinstance(self.max_html_bytes, bool) or not isinstance(self.max_html_bytes, int) \
                 or self.max_html_bytes <= 0:
             raise ValueError(f"max_html_bytes must be a positive int, got {self.max_html_bytes!r}")
+        if self.filings_md_max_consecutive_errors < 1:
+            raise ValueError("filings_md_max_consecutive_errors must be >= 1, got "
+                             f"{self.filings_md_max_consecutive_errors!r}")
         try:
             time.fromisoformat(self.store_known_at_fallback_time)
         except ValueError as exc:

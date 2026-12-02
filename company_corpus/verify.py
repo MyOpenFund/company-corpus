@@ -433,21 +433,32 @@ class _Scan:
                 self._check_hashes(where, record)
 
     def _check_markdown(self, where: str, record: FilingRecord) -> None:
-        """``filings-markdown`` sets the Markdown pointer and its hash together; ``--hash``
-        re-hashes the Markdown against ``markdown_sha256``."""
-        rel = record.markdown_path
-        if rel and not record.markdown_sha256:
+        """``filings-markdown`` sets four fields together: ``markdown_path``,
+        ``markdown_sha256``, ``sections_path``, ``sections_sha256``. Some set and others not is
+        ``incomplete-record``. ``--hash`` re-hashes both files against their hashes."""
+        fields = ("markdown_path", "markdown_sha256", "sections_path", "sections_sha256")
+        set_ = [f for f in fields if getattr(record, f)]
+        if not set_:
+            return
+        if len(set_) != len(fields):
+            missing = ", ".join(f for f in fields if f not in set_)
             self._add("incomplete-record", where,
-                      "markdown_path is set but markdown_sha256 is not (half-processed; "
-                      "`filings-markdown --write` redoes it)")
+                      f"{', '.join(set_)} set but {missing} not (the four are written together; "
+                      "`filings-markdown --write` redoes the filing)")
             return
-        if not (self.check_hashes and rel and self._inside_data_dir(rel) and self._exists(rel)):
+        if not self.check_hashes:
             return
-        actual = self._sha256_file(where, self.data_dir / rel)
-        if actual is not None and actual != record.markdown_sha256:
-            self._add("markdown-hash-mismatch", where,
-                      f"stored markdown_sha256 {record.markdown_sha256[:12]}… but {rel} hashes "
-                      f"to {actual[:12]}… (`filings-markdown --write` redoes it)")
+        for path_field, hash_field, kind in (
+                ("markdown_path", "markdown_sha256", "markdown-hash-mismatch"),
+                ("sections_path", "sections_sha256", "sections-hash-mismatch")):
+            rel, expected = getattr(record, path_field), getattr(record, hash_field)
+            if not (self._inside_data_dir(rel) and self._exists(rel)):
+                continue  # already reported as a missing artefact
+            actual = self._sha256_file(where, self.data_dir / rel)
+            if actual is not None and actual != expected:
+                self._add(kind, where,
+                          f"stored {hash_field} {expected[:12]}… but {rel} hashes to "
+                          f"{actual[:12]}… (`filings-markdown --write` redoes it)")
 
     def _check_hashes(self, where: str, record: FilingRecord) -> None:
         """Re-hash what each hash covers (``--hash``).

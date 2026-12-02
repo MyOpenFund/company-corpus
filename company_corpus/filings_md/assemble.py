@@ -32,8 +32,13 @@ class SectionSpan:
     source: str  # SourceDoc.name
 
 
-def filing_title(company: str, form: str, period_of_report: str | date, filed: str | date) -> str:
-    """The title of a filing, ISO dates: ``<company> <form> for the period ended <period>, filed <filed>``."""
+def filing_title(company: str, form: str, period_of_report: str | date | None,
+                 filed: str | date) -> str:
+    """The title of a filing, ISO dates: ``<company> <form> for the period ended <period>, filed
+    <filed>`` (the MCP format), or ``<company> <form>, filed <filed>`` when the period is
+    unknown (None or empty)."""
+    if not period_of_report:
+        return f"{company} {form}, filed {_iso(filed)}"
     return f"{company} {form} for the period ended {_iso(period_of_report)}, filed {_iso(filed)}"
 
 

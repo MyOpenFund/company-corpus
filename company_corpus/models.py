@@ -167,6 +167,7 @@ class FilingRecord:
     markdown_path: str | None = None      # lean Markdown conversion of the filing (filings_md)
     markdown_sha256: str | None = None    # hash of that Markdown; the row's sha256 when chosen
     sections_path: str | None = None      # sidecar JSON locating the filing's sections
+    sections_sha256: str | None = None    # hash of that sidecar (set with sections_path)
     #: ISO datetime with offset EDGAR accepted the filing; None when unknown.
     accepted_at: str | None = None
     #: Inventory of every document of the filing's EDGAR index, skipped ones included:
@@ -260,6 +261,7 @@ class FilingRecord:
                 ("markdown_path", self.markdown_path),
                 ("markdown_sha256", self.markdown_sha256),
                 ("sections_path", self.sections_path),
+                ("sections_sha256", self.sections_sha256),
                 ("accepted_at", self.accepted_at),
                 ("sources", ([dict(s) for s in self.sources]
                              if self.sources is not None else None))):
@@ -312,6 +314,7 @@ class FilingRecord:
             markdown_path=row.get("markdown_path"),
             markdown_sha256=row.get("markdown_sha256"),
             sections_path=row.get("sections_path"),
+            sections_sha256=row.get("sections_sha256"),
             accepted_at=row.get("accepted_at"),
             sources=([dict(s) for s in row["sources"]]
                      if row.get("sources") is not None else None),

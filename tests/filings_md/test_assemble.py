@@ -110,3 +110,8 @@ def test_filing_title():
         "Acme Corp 10-K for the period ended 2024-12-31, filed 2025-02-14")
     assert filing_title("Acme", "10-K", date(2024, 12, 31), date(2025, 2, 14)) == (
         "Acme 10-K for the period ended 2024-12-31, filed 2025-02-14")
+
+
+def test_filing_title_without_a_period():
+    assert filing_title("Acme", "10-K405", None, "1999-12-08") == "Acme 10-K405, filed 1999-12-08"
+    assert filing_title("Acme", "10-K", "", date(1999, 12, 8)) == "Acme 10-K, filed 1999-12-08"
