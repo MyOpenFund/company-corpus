@@ -185,9 +185,12 @@ class Config:
     #: True: an issuer whose statement positions are missing is not pruned (positions decide
     #: values, so missing ones degrade the selection and must not delete history).
     f1_prune_requires_statements: bool = True
-    #: The zone of EDGAR's clock. ``acceptanceDateTime`` in the submissions JSON ends in "Z"
-    #: but is an Eastern clock reading, not UTC; the lean 10-K path localises it in this zone.
-    edgar_clock_zone: str = "America/New_York"
+    #: The zone ``accepted_at`` is written in. The instant itself is EDGAR's UTC value
+    #: (submissions JSON ``acceptanceDateTime``); only its written form uses this zone.
+    accepted_at_zone: str = "America/New_York"
+    #: Old filings carry a date-only placeholder (T05:00:00Z = midnight Eastern). True: an
+    #: ``accepted_at`` that is exactly 00:00:00 in ``accepted_at_zone`` means "no time" -> None.
+    accepted_at_midnight_is_placeholder: bool = True
     edgar_country_codes: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_EDGAR_COUNTRY_CODES))
 
@@ -247,10 +250,10 @@ class Config:
             raise ValueError(
                 f"store_edgar_day_tz: unknown time zone {self.store_edgar_day_tz!r}") from exc
         try:
-            ZoneInfo(self.edgar_clock_zone)
+            ZoneInfo(self.accepted_at_zone)
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError(
-                f"edgar_clock_zone: unknown time zone {self.edgar_clock_zone!r}") from exc
+                f"accepted_at_zone: unknown time zone {self.accepted_at_zone!r}") from exc
         try:
             time.fromisoformat(self.store_known_at_fallback_time)
         except ValueError as exc:
