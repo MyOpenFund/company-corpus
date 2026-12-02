@@ -147,3 +147,24 @@ def test_sgml_parts_are_the_original_bytes_in_the_decoding_charset():
     assert out[1][1] == "Plain caf\xe9 cr\xe8me exhibit.\nSecond line.".encode("latin-1")
     assert out[1][1] in raw  # the part's own bytes
     assert sgml_documents(text)[1][1] == out[1][1].decode("latin-1").encode("utf-8")  # default
+
+
+def _response(content: bytes, ctype: str):
+    import requests
+
+    resp = requests.Response()
+    resp.status_code, resp._content = 200, content
+    resp.headers["Content-Type"] = ctype
+    resp.encoding = requests.utils.get_encoding_from_headers(resp.headers)
+    return resp
+
+
+def test_decode_response_falls_back_to_utf8_for_an_unknown_declared_charset():
+    from company_corpus.filings_md.index import decode_response, part_bytes
+
+    raw = "Plain café text.".encode()
+    text, encoding = decode_response(_response(raw, "text/plain; charset=x-bogus-charset"))
+    assert encoding == "utf-8" and text == "Plain café text."
+    assert part_bytes(text, encoding) == raw  # no LookupError downstream
+    _, known = decode_response(_response(b"x", "text/plain; charset=windows-1252"))
+    assert known == "windows-1252"  # a known declared charset is kept as declared

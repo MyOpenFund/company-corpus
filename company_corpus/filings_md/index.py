@@ -6,6 +6,7 @@ link empty: their documents are then read from the complete submission ``.txt``.
 """
 from __future__ import annotations
 
+import codecs
 import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -139,9 +140,16 @@ def text_documents(docs: list[SourceDoc], *, primary_type: str,
 
 def decode_response(resp) -> tuple[str, str]:
     """A text response decoded with the fetcher's charset rule (``Fetcher._decode``), and the
-    charset it was decoded with (``resp.encoding``; UTF-8 when unset)."""
+    charset it was decoded with (``resp.encoding``; UTF-8 when unset, or when it names no codec
+    Python knows: ``requests`` then decodes as UTF-8 too, and :func:`part_bytes` must not raise
+    ``LookupError``)."""
     text = Fetcher._decode(resp)
-    return text, resp.encoding or "utf-8"
+    encoding = resp.encoding or "utf-8"
+    try:
+        codecs.lookup(encoding)
+    except LookupError:
+        encoding = "utf-8"
+    return text, encoding
 
 
 def part_bytes(text: str, encoding: str) -> bytes:
