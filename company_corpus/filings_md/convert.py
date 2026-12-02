@@ -1,13 +1,18 @@
 """Document bytes -> Markdown, with a word-ratio check against the source.
 
-Word counting rule (both sides use ``str.split()`` on plain text):
-- source words: the visible text of the HTML *after* the same reduction the converter sees
-  (``live.documents._reduced_html``: hidden content, scripts, styles and ``ix:header`` removed; the ``<title>`` is not rendered either),
-  decoded with the converter's own charset rules; anchor markers are removed;
-- Markdown words: table pipes, table separator rows, ``#`` ``*`` ``_`` ``>`` markers and link
-  syntax (``[text](url)`` keeps ``text``, drops ``url``) are stripped first, so markup never
-  inflates the count.
+Word counting rule. Both sides are reduced to plain text, then run through the SAME final
+step: the Markdown/literal marker characters ``| # * _ > ` ~`` are deleted (so a literal ``_``
+or ``>`` in the source cancels against its escaped form in the Markdown), the text is split on
+whitespace, and only tokens holding at least one letter or digit are counted (so ``-``, ``---``,
+``+`` and ``______`` count on neither side).
+- source: the visible text of ``<body>`` after the converter's own reduction
+  (``live.documents._reduced_html``: hidden content, scripts, styles and ``ix:header`` removed;
+  charset decoded as ``html_to_markdown`` does). Block elements break words, inline elements
+  (``sup``, ``b``, ``a``, ``u``...) do not, as in the Markdown.
+- Markdown: images dropped, ``[text](url)`` reduced to ``text``, raw HTML tags dropped,
+  leading list markers (``1.``, ``-``, ``*``, ``+``) dropped, backslash escapes undone.
 ``ratio = markdown_words / source_words``. A ``.txt`` document is kept as text (ratio 1.0).
+Known bias: a literal paragraph starting ``1. `` loses that token on the Markdown side only.
 """
 from __future__ import annotations
 
@@ -20,9 +25,19 @@ import lxml.html
 from ..live.documents import _decode, _reduced_html, html_to_markdown
 
 _HTML_SUFFIXES = (".htm", ".html")
-_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-_SEPARATOR = re.compile(r"^[\s|:\-]+$", re.MULTILINE)
-_MARKERS = re.compile(r"[|#*_>]")
+_INLINE = frozenset({"a", "abbr", "b", "big", "cite", "code", "del", "em", "font", "i", "ins", "label",
+                     "mark", "q", "s", "small", "span", "strike", "strong", "sub", "sup", "tt", "u"})
+_IMAGE = re.compile(r"!\[[^\]]*\]\([^)\s]*(?:\([^)]*\)[^)\s]*)*(?:\s+\"[^\"]*\")?\)")
+_LINK = re.compile(r"\[([^\]]*)\]\([^)\s]*(?:\([^)]*\)[^)\s]*)*(?:\s+\"[^\"]*\")?\)")
+_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+_LIST_MARKER = re.compile(r"^[ \t]*(?:\d+\.|[*+-])[ \t]+", re.MULTILINE)
+_ESCAPE = re.compile(r"\\(.)")
+_MARKERS = re.compile(r"[|#*_>`~]")
+
+
+def _count(text: str) -> int:
+    """The shared final step of both counts (see the module docstring)."""
+    return sum(1 for t in _MARKERS.sub("", text).split() if any(c.isalnum() for c in t))
 
 
 class ConversionRefused(ValueError):
@@ -44,8 +59,8 @@ class Converted:
 
 
 def visible_words(html: bytes) -> int:
-    """Words of the visible text, after the converter's own reduction (hidden content and
-    ``ix:header`` dropped, charset decoded as ``html_to_markdown`` does)."""
+    """Words of the visible ``<body>`` text, after the converter's own reduction (hidden content
+    and ``ix:header`` dropped, charset decoded as ``html_to_markdown`` does)."""
     text = _decode(html)
     if not text.strip():
         return 0
@@ -54,26 +69,42 @@ def visible_words(html: bytes) -> int:
     except lxml.etree.ParserError:
         return 0
     root = lxml.html.fromstring(reduced)
-    for title in root.xpath("//title"):  # the converter does not render the document title
-        title.drop_tree()
-    visible = " ".join(root.itertext()).replace("\xa0", " ")
-    return len(re.sub(re.escape(marker) + r"\d+" + re.escape(marker), "", visible).split())
+    body = root.find("body")
+    body = body if body is not None else root
+    out: list[str] = []
+    for event, el in lxml.etree.iterwalk(body, events=("start", "end")):
+        tag = el.tag if isinstance(el.tag, str) else None
+        block = tag is not None and (tag not in _INLINE)
+        if event == "start":
+            out.append(" " if block else "")
+            out.append(el.text or "" if tag else "")
+        else:
+            out.append(" " if block else "")
+            if el is not body:
+                out.append(el.tail or "")
+    visible = "".join(out).replace("\xa0", " ")
+    return _count(re.sub(re.escape(marker) + r"\d+" + re.escape(marker), "", visible))
 
 
 def markdown_words(markdown: str) -> int:
     """Words of ``markdown`` once its markup is stripped (see the module docstring)."""
-    text = _LINK.sub(r"\1", markdown)
-    text = _SEPARATOR.sub("", text)
-    return len(_MARKERS.sub(" ", text).split())
+    text = _IMAGE.sub("", markdown)
+    text = _LINK.sub(r"\1", text)
+    text = _TAG.sub("", text)
+    text = _LIST_MARKER.sub("", text)
+    return _count(_ESCAPE.sub(r"\1", text))
 
 
 def convert_document(name: str, data: bytes, *, max_html_bytes: int,
                      min_word_ratio: float) -> Converted:
     """Convert one filing document. HTML (``.htm``/``.html``) goes through ``html_to_markdown``;
-    anything else is text, decoded UTF-8 (``errors="replace"``). Raises :class:`ConversionRefused`:
+    ``.txt`` is text, decoded UTF-8 (``errors="replace"``); any other suffix raises ValueError. Raises :class:`ConversionRefused`:
     ``too_large`` (HTML over ``max_html_bytes``, never truncated), ``empty`` (no visible word),
     ``low_word_ratio`` (markdown words / source words under ``min_word_ratio``)."""
-    if name.lower().endswith(_HTML_SUFFIXES):
+    lower = name.lower()
+    if not lower.endswith(_HTML_SUFFIXES + (".txt",)):
+        raise ValueError(f"{name}: only .htm, .html and .txt documents are converted")
+    if lower.endswith(_HTML_SUFFIXES):
         if len(data) > max_html_bytes:
             raise ConversionRefused("too_large", f"{name}: {len(data)} bytes > max_html_bytes={max_html_bytes}")
         source = visible_words(data)

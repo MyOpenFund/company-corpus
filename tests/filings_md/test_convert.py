@@ -67,3 +67,31 @@ def test_empty_refused():
 
 def test_markup_does_not_inflate_markdown_words():
     assert convert_mod.markdown_words("## Title\n\n| a | b |\n|---|---|\n| **x** | _y_ |\n\n> [link](http://u) z") == 7
+
+
+def _ratio(body: str) -> float:
+    html = f"<html><head><title>T title</title></head><body>{body}</body></html>".encode()
+    return convert_document("p.htm", html, max_html_bytes=20_000_000, min_word_ratio=0.0).ratio
+
+
+@pytest.mark.parametrize("body", [
+    "<p>see snake_case and ______ here</p>",
+    "<ol><li>first</li><li>second</li></ol><ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>",
+    '<p>logo <img src="x.png" alt="Acme company logo"> then <a href="http://e.com/a_(b)">li</a>nk and <u>un</u>derlined</p>',
+    "<p>Revenue<sup>1</sup> rose and costs<sup>(2)</sup> fell</p>",
+    "<table><tr><th>A</th><th>B</th></tr><tr><td>-</td><td>&gt; 5</td></tr></table>",
+])
+def test_counts_are_symmetric(body):
+    assert _ratio(body) == pytest.approx(1.0)
+
+
+def test_title_not_counted_body_only():
+    assert visible_words(b"<html><head><title>a b c</title></head><body><p>one</p></body></html>") == 1
+
+
+def test_suffix_rules():
+    ok = dict(max_html_bytes=1000, min_word_ratio=0.0)
+    assert convert_document("A.HTM", b"<p>hi there</p>", **ok).source_words == 2
+    assert convert_document("A.TXT", b"hi there", **ok).ratio == 1.0
+    with pytest.raises(ValueError):
+        convert_document("a.pdf", b"%PDF hi there", **ok)
