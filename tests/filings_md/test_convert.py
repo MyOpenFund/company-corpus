@@ -226,3 +226,13 @@ def test_wrapped_exhibit_converted_from_its_body_has_no_wrapper_lines():
     assert md.lstrip().startswith("Exhibit 31.1")
     lines = {line.strip() for line in md.splitlines()}
     assert not lines & set(_WRAPPER_LINES)
+
+
+def test_html_from_a_lossy_decode_is_refused_on_its_decoded_text():
+    # the decoded text held U+FFFD that the part's charset (windows-1252) turned into "?"
+    data = b"<html><body><p>Exhibit caf? words of the agreement.</p></body></html>"
+    text = "<html><body><p>Exhibit caf� words of the agreement.</p></body></html>"
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("doc1.txt", data, kind="html", text=text, **KW)
+    assert e.value.reason == "replacement_chars"
+    assert convert_document("doc1.txt", data, kind="html", text=text.replace("�", "e"), **KW)

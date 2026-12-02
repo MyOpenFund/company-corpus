@@ -147,7 +147,8 @@ def decode_response(resp) -> tuple[str, str]:
 def part_bytes(text: str, encoding: str) -> bytes:
     """A split part's bytes: its decoded text encoded back with the charset the complete
     submission was decoded with, i.e. the part's original bytes (ISO-8859-1 round-trips any
-    byte). Characters the charset cannot hold (U+FFFD of a lossy decode) become ``?``."""
+    byte). Characters the charset cannot hold (U+FFFD of a lossy decode) become ``?``: the
+    conversion counts the U+FFFD of the decoded text, so such a part is refused, never hidden."""
     return text.encode(encoding, errors="replace")
 
 

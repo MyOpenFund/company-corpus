@@ -166,7 +166,8 @@ class _Doc:
     source: SourceDoc
     data: bytes  # the inventoried bytes (sha256, size)
     kind: str | None  # convert_document's kind: None = by the name's suffix
-    text: str | None = None  # decoded text of a text document (the fetcher's charset rule)
+    text: str | None = None  # decoded text (the fetcher's charset rule): of a text document, or
+    # the text an HTML body was encoded back from
     html: bytes | None = None  # bytes converted as HTML when not ``data`` (a body past
     # EDGAR's per-document wrapper)
 
@@ -272,7 +273,9 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
         # SGML names are often invented (doc<seq>.txt): the body decides, unless it is named .htm.
         kind = None if d.name.lower().endswith(_HTML_SUFFIXES) else (
             "html" if looks_like_html(body) else "text")
-        docs.append(_Doc(d, body, kind, text=texts[d] if kind == "text" else None))
+        # The decoded text goes along for HTML too: its U+FFFD are refused even where the
+        # charset encoded them back as "?".
+        docs.append(_Doc(d, body, kind, text=texts[d]))
     return docs, sources
 
 
@@ -290,7 +293,7 @@ def _fetched(doc: SourceDoc, resp) -> _Doc:
     body = unwrap_edgar_document(text)
     html = part_bytes(body, encoding)  # the body's original bytes: its own <meta charset> holds
     if looks_like_html(html):
-        return _Doc(doc, resp.content, "html", html=html)
+        return _Doc(doc, resp.content, "html", text=body, html=html)
     return _Doc(doc, resp.content, "text", text=body)
 
 

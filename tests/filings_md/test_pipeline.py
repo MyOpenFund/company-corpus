@@ -1106,3 +1106,29 @@ def test_wrapped_htm_exhibit_is_converted_without_its_wrapper(tmp_path):
     assert lines.count("EX-31.1") == 0
     entry = next(s for s in rec.sources if s["name"] == "a10-kexhibit31109282024.htm")
     assert entry["sha256"] == hashlib.sha256(wrapped).hexdigest()  # the bytes as fetched
+
+
+# ---- fix round 1: a lossy decode is never hidden as "?" ----
+
+def test_sgml_html_part_with_undecodable_bytes_is_refused_not_hidden(tmp_path):
+    cfg = Config(data_dir=tmp_path / "d")
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_1999)], dry_run=False)
+    routes = _routes()
+    url = f"{BASE_1999}/{ACC_1999}.txt"
+    routes[url] = (FIX / "sgml_1999.txt").read_bytes().replace(
+        b"Annual report body.", b"Annual caf\x81 report body.")  # 0x81: undefined in cp1252
+    fetcher = FakeFetcher(routes, types={url: "text/plain; charset=windows-1252"})
+    rep, _ = _run(cfg, storage, fetcher=fetcher)
+    assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
+
+
+def test_wrapped_txt_html_body_with_undecodable_bytes_is_refused_not_hidden(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    url = f"{BASE_2024}/a10-kexhibit4109282024.txt"
+    body = (b"<DOCUMENT>\n<TYPE>EX-4.1\n<SEQUENCE>2\n<FILENAME>a.txt\n<TEXT>\n"
+            b"<HTML><BODY><P>Exhibit caf\x81 words of the indenture.</P></BODY></HTML>\n"
+            b"</TEXT>\n</DOCUMENT>\n")
+    fetcher = FakeFetcher(_txt_routes(body), types={url: "text/plain; charset=windows-1252"})
+    rep, _ = _run(cfg, storage, fetcher=fetcher)
+    assert rep.refused == {"replacement_chars": 1} and rep.converted == 0

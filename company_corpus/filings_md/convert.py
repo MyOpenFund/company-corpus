@@ -135,7 +135,9 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
                      kind: str | None = None, text: str | None = None) -> Converted:
     """Convert one filing document. HTML goes through ``html_to_markdown``. Text is ``text``
     when the caller decoded it (the fetcher's charset rule), else ``data`` decoded as UTF-8 with
-    replacement; its newlines are normalised to ``\\n``. ``kind`` is ``"html"`` or ``"text"``;
+    replacement; its newlines are normalised to ``\\n``. For HTML, ``text`` is the decoded text
+    ``data`` was encoded back from (an SGML part, a ``.txt`` body): its U+FFFD are counted too,
+    since a charset that cannot hold U+FFFD (windows-1252) encodes them as ``?``. ``kind`` is ``"html"`` or ``"text"``;
     None decides by the suffix of ``name`` (``.htm``/``.html`` HTML, ``.txt`` text, any other
     raises ValueError).
 
@@ -161,6 +163,8 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
         source = visible_words(data)
         if source == 0:
             raise ConversionRefused("empty", f"{name}: no visible text")
+        if text is not None:  # a lossy decode the bytes no longer show (U+FFFD encoded as "?")
+            _check_replacements(name, text, max_replacement_chars)
         markdown = html_to_markdown(data, max_html_bytes=max_html_bytes)
         _check_replacements(name, markdown, max_replacement_chars)
         words = markdown_words(markdown)
