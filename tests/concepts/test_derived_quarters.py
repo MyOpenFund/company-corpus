@@ -619,14 +619,20 @@ def _semi_ends(rows):
     return {end for end, f in _summaries(rows) if f == "semi-annual"}
 
 
-def test_lone_h2_of_a_quarterly_filer_without_9m_is_hidden():
-    """Ruling T2-2 (spec 13 R0): no 9M, so no derived Q4 hides the H2; it is still redundant
-    with the FY and the filed quarters, and kept alone it would make an H2-only series."""
-    for parts in (("q1", "h1", "q3", "h2"), ("q1", "h1", "h2")):
-        rows = _year_2019(*parts)
-        assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30),
-                                                                  date(2019, 12, 31)}, parts
-        assert _semi_ends(rows) == set(), parts
+def test_h2_without_q4_stays_visible():
+    """Spec 14 §5.5 (Claude's call, delegated by Marc; reverses ruling T2-2): no 9M, so no Q4
+    covers the H2 end; the H2 stays visible and lets a reader infer the missing quarter."""
+    rows = _year_2019("q1", "h1", "q3", "h2")
+    assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30)}
+    assert _semi_ends(rows) == {"2019-12-31"}
+
+
+def test_h2_without_q3_stays_visible():
+    """Spec 14 §5.5 (Claude's call, delegated by Marc; reverses ruling T2-2): no Q3 starts at
+    the H2 start, so the H2 stays visible."""
+    rows = _year_2019("q1", "h1", "h2")
+    assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30)}
+    assert _semi_ends(rows) == {"2019-12-31"}
 
 
 def test_fy_end_h2_with_9m_hidden_no_semiannual_summary():
@@ -880,7 +886,8 @@ def test_output_independent_of_row_order():
         hidden = hidden_semiannual(with_derived_quarters(case))
         summaries = _summary_snapshot(case)
         if any(r["filing_ref"] == "Q1-new" for r in case):  # the competing cases bite
-            assert hidden == {date(2013, 9, 30)}
+            # spec 14 §5.5: no quarter ends 2013-09-30, so the 6M fills a gap and stays visible
+            assert hidden == set()
             q4 = [s[:4] for s in summaries if s[:2] == (date(2013, 12, 31), "quarterly")]
             agree = any(r["filing_ref"] == "FY-old" and r["value"] == 60000 for r in case)
             assert q4 == ([(date(2013, 12, 31), "quarterly", date(2014, 2, 1), "9M-new")]

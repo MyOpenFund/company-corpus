@@ -314,11 +314,14 @@ def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
 
     A fiscal year's second half (a 6-month row starting strictly inside a fiscal-year span of the
     entity, see :func:`_within_year_spans`) is also hidden when that span holds a filed
-    ``quarterly`` row of the entity: with the FY and filed quarters it is redundant, and kept
-    alone it would make an H2-only semiannual series (spec 13 R0, ruling T2-2).
+    ``quarterly`` row of the entity AND the entity has a ``quarterly`` row (filed or derived)
+    starting on the H2's ``period_start`` and one ending on its ``valid_date``, i.e. its Q3 and Q4
+    cover it (spec 14 §5.5, Claude's call delegated by Marc). The H2 of a quarterly filer missing
+    its Q3 or Q4 stays visible, as it lets a reader infer the missing quarter; this reverses
+    spec 13 ruling T2-2.
 
-    So a quarterly filer's H1 is hidden, and so is its H2 (derived Q4 at the fiscal year-end, or
-    a year with filed quarters but no 9M); a semiannual reporter that also files a 9M keeps its
+    So a quarterly filer's H1 is hidden, and so is its H2 when Q3 and Q4 (derived Q4 at the
+    fiscal year-end from a 9M) cover it; a semiannual reporter that also files a 9M keeps its
     H1/H2 (its derived Q3/Q4 sit in years without a filed quarter); a year missing its Q1 keeps
     its 6M (no derived Q2). A derived row whose formula or later input is unknown
     (``DERIVED_UNKNOWN``) never hides.
@@ -328,11 +331,16 @@ def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
                  for r in rows if r["frequency"] == "semiannual"}
     filed: dict[tuple[str, str], list[tuple[date | None, date]]] = {}
     filed_ends: set[tuple[str, str, date]] = set()
+    q_starts: set[tuple[str, str, date]] = set()  # quarterly rows, filed or derived
+    q_ends: set[tuple[str, str, date]] = set()
     derived_at: dict[tuple[str, str, date], list[dict]] = {}
     for r in rows:
         if r["frequency"] != "quarterly":
             continue
         key = (r["entity_scheme"], r["entity_value"], r["valid_date"])
+        q_ends.add(key)
+        if r.get("period_start") is not None:
+            q_starts.add((key[0], key[1], r["period_start"]))
         if derived_formula(r) is None:
             filed.setdefault(key[:2], []).append((r.get("period_start"), r["valid_date"]))
             filed_ends.add(key)
@@ -354,7 +362,9 @@ def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
                         for ent, ent_spans in spans.items() if ent in filed}
     second_halves = {(r["entity_scheme"], r["entity_value"], r["valid_date"]) for r in rows
                      if r["frequency"] == "semiannual" and r.get("period_start") is not None
-                     and _second_half(r, years_with_filed)}
+                     and _second_half(r, years_with_filed)
+                     and (r["entity_scheme"], r["entity_value"], r["period_start"]) in q_starts
+                     and (r["entity_scheme"], r["entity_value"], r["valid_date"]) in q_ends}
     # filed quarters first; derived ones only where needed, stopping at the first that hides
     return {end for ent_s, ent_v, end in semi_ends
             if (ent_s, ent_v, end) in filed_ends or (ent_s, ent_v, end) in second_halves
