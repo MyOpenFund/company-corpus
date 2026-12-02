@@ -395,40 +395,62 @@ def metrics_from_ambiguous(summary: PeriodSummary,
     """Point-in-time metrics of ``summary`` left without a value that rest on ambiguous
     concepts (spec 14 §5.3). ``alternatives`` maps a concept with no value (competing
     derivations disagree) to its candidate entries, shaped like ``summary.values``. Nothing
-    picks a candidate: this only marks.
+    picks a candidate: this only marks. Sorted by metric key; the input is not modified.
 
     A metric is marked when, without the ambiguous concepts, it is absent or None, and with
     some combination of one candidate per concept it is present and not None. It then holds
     the concepts whose insertion changes that metric (leave-one-out: dropping one concept from
     that combination loses the metric), sorted; all of them when none can be isolated. A metric
-    missing another input stays unmarked. Past :data:`MAX_COMBINATIONS` combinations (read at
-    call time) no combination is tried: a metric is marked, with all the concepts, when it is
-    absent without them and is not impossible whatever the flows, tested as present with the
-    first candidate of every concept.
+    missing another input stays unmarked.
+
+    The combinations are bounded by ``financials.MAX_COMBINATIONS`` (read at call time). Past
+    it, a metric is found by the first candidate of every concept (a metric that has a value
+    only with another candidate is then missed), and the search runs per metric over the
+    concepts it needs there (leave-one-out from that combination), the others held at their
+    first candidate; when that subset is itself past the bound, the metric is marked with it
+    without trying. So a metric never points to an ambiguous concept it does not read.
     """
     concepts = sorted(c for c, cands in alternatives.items() if cands)
     if not concepts:
         return {}
     base = {k: v for k, v in summary.values.items() if k not in alternatives}
 
-    def derive(values: dict) -> dict:
+    def derive(values: dict) -> set[str]:
         d = compute_derived(values, summary.frequency, summary.currency, summary.is_financial,
                             summary.debt_rule)
-        return {k: m for k, m in d.items() if m.get("value") is not None}
+        return {k for k, m in d.items() if m.get("value") is not None}
 
     absent = derive(base)
+
+    def needs(key: str, values: dict, among: Sequence[str]) -> tuple[str, ...]:
+        return tuple(c for c in among
+                     if key not in derive({k: v for k, v in values.items() if k != c}))
+
+    def search(among: Sequence[str], fixed: dict, only: str | None = None
+               ) -> dict[str, tuple[str, ...]]:
+        found: dict[str, tuple[str, ...]] = {}
+        for combo in itertools.product(*(alternatives[c] for c in among)):
+            values = {**base, **fixed, **dict(zip(among, combo))}
+            for key in derive(values):
+                if key in absent or key in found or (only is not None and key != only):
+                    continue
+                found[key] = needs(key, values, among)
+        return found
+
     names = tuple(concepts)
+    bound = financials.MAX_COMBINATIONS
     out: dict[str, tuple[str, ...]] = {}
-    if math.prod(len(alternatives[c]) for c in concepts) > financials.MAX_COMBINATIONS:
-        first = derive({**base, **{c: alternatives[c][0] for c in concepts}})
-        return {k: names for k in first if k not in absent}
-    for combo in itertools.product(*(alternatives[c] for c in concepts)):
-        with_all = derive({**base, **dict(zip(concepts, combo))})
-        for key in with_all:
-            if key in absent or key in out:
-                continue
-            kept = tuple(c for c in concepts
-                         if key not in derive({**base, **{x: v for x, v in zip(concepts, combo)
-                                                          if x != c}}))
-            out[key] = kept or names
+    if math.prod(len(alternatives[c]) for c in concepts) <= bound:
+        out = {k: kept or names for k, kept in search(concepts, {}).items()}
+        return dict(sorted(out.items()))
+    first = {c: alternatives[c][0] for c in concepts}
+    for key in derive({**base, **first}) - absent:
+        subset = needs(key, {**base, **first}, concepts)
+        if not subset:
+            out[key] = names
+        elif math.prod(len(alternatives[c]) for c in subset) > bound:
+            out[key] = subset
+        else:
+            fixed = {c: v for c, v in first.items() if c not in subset}
+            out[key] = search(subset, fixed, only=key).get(key) or subset
     return dict(sorted(out.items()))

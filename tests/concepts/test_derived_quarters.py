@@ -987,8 +987,56 @@ def test_metrics_from_ambiguous_past_the_bound(monkeypatch):
     assert "free_cash_flow" not in marks
 
 
+# --- final review I1/I2: the combination bound, read from financials, per metric ------------
 
-# --- final review I2: the combination bound is read from financials at call time ----------
+_MANY = ("revenue", "cfo", "dep_amort", "operating_income", "net_income", "interest_expense",
+         "sga_expense", "rnd_expense")
+
+
+def _many_ambiguous():
+    """8 ambiguous concepts at one date, 2 candidates each: 2**8 = 256 > MAX_COMBINATIONS."""
+    s = _summary({"gross_profit": _v(400), "capex": _v(40)})
+    return s, {c: [_v(1000 + i), _v(1200 + i)] for i, c in enumerate(_MANY)}
+
+
+def test_past_the_bound_a_metric_points_only_to_the_concepts_it_needs():
+    import copy
+
+    import company_corpus.financials as financials
+
+    s, alternatives = _many_ambiguous()
+    assert 2 ** len(alternatives) > financials.MAX_COMBINATIONS
+    before = (copy.deepcopy(s.values), copy.deepcopy(alternatives))
+    marks = metrics_from_ambiguous(s, alternatives)
+    assert marks["gross_margin"] == ("revenue",)
+    assert marks["fcf_margin"] == ("cfo", "revenue")
+    assert marks["ebitda"] == ("dep_amort", "operating_income")
+    assert list(marks) == sorted(marks)
+    assert (s.values, alternatives) == before
+
+
+def test_past_the_bound_a_subset_above_the_bound_is_marked_without_trying(monkeypatch):
+    import company_corpus.financials as financials
+
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    s = _summary({"capex": _v(40)})
+    marks = metrics_from_ambiguous(s, {"cfo": [_v(100), _v(120)],
+                                       "revenue": [_v(1000), _v(1200)]})
+    assert marks["fcf_margin"] == ("cfo", "revenue")
+    assert marks["free_cash_flow"] == ("cfo",)
+
+
+def test_past_the_bound_a_metric_no_single_concept_holds_points_to_all(monkeypatch):
+    """``cash_ratio`` reads ``cash``, else ``cash_and_st_investments``: dropping either one keeps
+    it, so none can be isolated and it points to every ambiguous concept, as below the bound."""
+    import company_corpus.financials as financials
+
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    s = _summary({"liabilities_current": _v(500)})
+    alternatives = {"cash": [_v(100), _v(120)], "cash_and_st_investments": [_v(150), _v(170)]}
+    marks = metrics_from_ambiguous(s, alternatives)
+    assert marks["cash_ratio"] == ("cash", "cash_and_st_investments")
+
 
 def test_patching_the_bound_in_financials_changes_the_point_in_time_marks(monkeypatch):
     """The bound is read from ``financials`` at call time. A first candidate of 0 gives no
