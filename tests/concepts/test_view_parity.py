@@ -11,10 +11,10 @@ import pytest
 from company_corpus.concepts.quarters import (FORMULA_Q2, hidden_semiannual,
                                               metrics_from_derived, with_derived_quarters)
 from company_corpus.concepts.store_summaries import summaries_from_rows
-from company_corpus.concepts.summaries import with_quarters
+from company_corpus.concepts.summaries import select_for_f1, with_quarters
 from company_corpus.concepts.view import DERIVED_INPUT, KIND_CONCEPT, fundamentals_rows
 
-from .support import fixture_names, selected
+from .support import fixture, fixture_names, selected
 
 FIXTURE_NAMES = fixture_names()
 
@@ -186,16 +186,36 @@ def _ny_date(at: dt.datetime) -> dt.date:
     return at.astimezone(_NEW_YORK).date()
 
 
+def first_filed(name: str, r: dict) -> dt.date | None:
+    """The earliest `filed` date, in the fixture's companyfacts, of the row's tag for its period
+    (start and end); None when the tag or the period is not in the fixture (computed rows)."""
+    ns, _, tag = (r["original_tag"] or "").partition(":")
+    units = fixture(name)["facts"]["facts"].get(ns, {}).get(tag, {}).get("units", {})
+    start, end = r["period_start"], r["valid_date"]
+    filed = [dt.date.fromisoformat(f["filed"]) for rows in units.values() for f in rows
+             if f.get("end") == end.isoformat() and f.get("start") == (start.isoformat() if start else None)]
+    return min(filed, default=None)
+
+
 @pytest.mark.parametrize("name", FIXTURE_NAMES)
-def test_period_published_never_after_known_at_on_fixtures(name):
-    """Review Focus 2: a filed duration row's period was first published no later than the
-    row's own (selected, latest) vintage, and not before the period ended."""
+def test_period_published_never_after_first_filing_on_fixtures(name):
+    """Review Focus 2: a filed duration row's period was published no later than its first
+    filing in the fixture, and not before the period ended. The summaries are dated from the
+    fixture's own filings as vintages (the selection alone only holds the latest one)."""
     sel = selected(name)
+    fx = fixture(name)
+    vintages = [{"valid_date": p.end, "frequency": p.frequency, "original_tag": f"{p.ns}:{p.tag}",
+                 "known_at": dt.datetime.combine(p.filed, dt.time(23, 59, 59), _NEW_YORK),
+                 "filing_ref": p.accn, "entity_scheme": "cik", "entity_value": "f1"}
+                for p in select_for_f1(fx["facts"], fx["statements"]).points]
     checked = 0
-    for r in fundamentals_rows(sel, _summaries(name, sel)):
+    for r in fundamentals_rows(sel, summaries_from_rows(sel, company=name, vintages=vintages)):
         if (r["kind"] != KIND_CONCEPT or r["frequency"] == "instant" or r["derived"] is not None
                 or r["period_published"] is None):
             continue
-        assert r["valid_date"] <= r["period_published"] <= _ny_date(r["known_at"]), r
+        first = first_filed(name, r)
+        if first is None:
+            continue
+        assert r["valid_date"] <= r["period_published"] <= first, (r, first)
         checked += 1
     assert checked or not sel
