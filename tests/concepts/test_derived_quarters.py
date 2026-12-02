@@ -620,7 +620,7 @@ def _semi_ends(rows):
 
 
 def test_h2_without_q4_stays_visible():
-    """Spec 14 §5.5 (Claude's call, delegated by Marc; reverses ruling T2-2): no 9M, so no Q4
+    """Spec 14 §5.5 (agent's call, delegated by Marc; reverses ruling T2-2): no 9M, so no Q4
     covers the H2 end; the H2 stays visible and lets a reader infer the missing quarter."""
     rows = _year_2019("q1", "h1", "q3", "h2")
     assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30)}
@@ -628,7 +628,7 @@ def test_h2_without_q4_stays_visible():
 
 
 def test_h2_without_q3_stays_visible():
-    """Spec 14 §5.5 (Claude's call, delegated by Marc; reverses ruling T2-2): no Q3 starts at
+    """Spec 14 §5.5 (agent's call, delegated by Marc; reverses ruling T2-2): no Q3 starts at
     the H2 start, so the H2 stays visible."""
     rows = _year_2019("q1", "h1", "h2")
     assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30)}

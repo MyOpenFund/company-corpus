@@ -323,7 +323,7 @@ def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
     entity, see :func:`_within_year_spans`) is also hidden when that span holds a filed
     ``quarterly`` row of the entity AND the entity has a ``quarterly`` row (filed or derived)
     starting on the H2's ``period_start`` and one ending on its ``valid_date``, i.e. its Q3 and Q4
-    cover it (spec 14 §5.5, Claude's call delegated by Marc). The H2 of a quarterly filer missing
+    cover it (spec 14 §5.5, agent's call delegated by Marc). The H2 of a quarterly filer missing
     its Q3 or Q4 stays visible, as it lets a reader infer the missing quarter; this reverses
     spec 13 ruling T2-2.
 
