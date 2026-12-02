@@ -11,6 +11,8 @@ from company_corpus.concepts.quarters import (
     FORMULA_Q3,
     FORMULA_Q4,
     _rounding_unit,
+    AMBIGUOUS,
+    ambiguous_quarters,
     hidden_semiannual,
     metrics_from_derived,
     with_derived_quarters,
@@ -889,3 +891,54 @@ def test_output_independent_of_row_order():
             assert _sorted_by_quarter_key(got) == want
             assert hidden_semiannual(got) == hidden
             assert _summary_snapshot(rows) == summaries
+
+
+def test_ambiguous_record_carries_both_candidates():
+    rows = _fiscal_year_change(fy_value=59931)
+    (rec,) = ambiguous_quarters(rows)
+    assert AMBIGUOUS == "ambiguous"
+    assert [c["formula"] for c in rec["candidates"]] == ["9M - 6M", "FY - 9M"]
+    assert [c["value"] for c in rec["candidates"]] == [Decimal(14000), Decimal(13931)]
+    assert rec["frequency"] == "quarterly" and rec["valid_date"] == date(2013, 12, 31)
+    assert (rec["concept"], rec["unit"], rec["basis"]) == ("capex", "USD", "as_reported")
+    for c in rec["candidates"]:
+        assert c["period_start"] is not None and len(c["inputs"]) == 2
+        for i in c["inputs"]:
+            assert set(i) == {"frequency", "period_start", "valid_date", "value", "original_tag",
+                              "filing_ref", "source_doc_id", "known_at"}
+    first = rec["candidates"][0]["inputs"]
+    assert [i["frequency"] for i in first] == ["ytd9", "semiannual"]
+    assert "2013-12-31" not in by_end(with_derived_quarters(rows))
+
+
+def test_ambiguity_known_at_is_when_two_disagreeing_candidates_are_known():
+    (rec,) = ambiguous_quarters(_fiscal_year_change(fy_value=59931))
+    # 9M - 6M is known 2014-02-01 (9M-new), FY - 9M on 2014-03-01 (FY-old)
+    assert rec["known_at"] == at("2014-03-01")
+    assert rec["filing_ref"] == "FY-old" and rec["source_doc_id"] == "doc-FY-old"
+
+
+def test_ambiguity_appears_only_once_the_disagreeing_input_is_selected():
+    rows = _fiscal_year_change(fy_value=59931)
+    without = [r for r in rows if r["filing_ref"] != "9M-new"]
+    assert ambiguous_quarters(without) == []
+    assert "2013-12-31" in by_end(with_derived_quarters(without))
+    assert len(ambiguous_quarters(rows)) == 1
+    assert "2013-12-31" not in by_end(with_derived_quarters(rows))
+
+
+def test_agreeing_candidates_give_no_record():
+    assert ambiguous_quarters(_fiscal_year_change()) == []
+
+
+def test_ambiguous_quarters_is_deterministic_and_leaves_counters_alone():
+    rows = _fiscal_year_change(fy_value=59931)
+    assert ambiguous_quarters(rows) == ambiguous_quarters(rows[::-1])
+
+
+def test_ambiguities_return_derived_shaped_candidate_rows():
+    from company_corpus.concepts.quarters import _ambiguities
+    ((rec, cand_rows),) = _ambiguities(_fiscal_year_change(fy_value=59931),
+                                       load_dictionary())
+    assert [r["derived"] for r in cand_rows] == ["9M - 6M", "FY - 9M"]
+    assert all(r["frequency"] == "quarterly" for r in cand_rows)

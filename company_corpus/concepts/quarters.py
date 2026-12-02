@@ -29,8 +29,9 @@ from company_corpus.concepts.summaries import (F1_DURATION_BANDS, _derived_input
                                                derived_formula)
 from company_corpus.financials import PeriodSummary, compute_derived
 
-__all__ = ["FORMULA_Q2", "FORMULA_Q3", "FORMULA_Q4", "PAIRS", "QUARTER_BAND",
-           "hidden_semiannual", "metrics_from_derived", "with_derived_quarters"]
+__all__ = ["AMBIGUOUS", "FORMULA_Q2", "FORMULA_Q3", "FORMULA_Q4", "PAIRS", "QUARTER_BAND",
+           "ambiguous_quarters", "hidden_semiannual", "metrics_from_derived",
+           "with_derived_quarters"]
 
 FORMULA_Q2 = "6M - Q1"
 FORMULA_Q3 = "9M - 6M"
@@ -50,6 +51,8 @@ QUARTER_BAND: tuple[int, int] = next((lo, hi) for f, lo, hi in F1_DURATION_BANDS
 ROUNDING_UNITS: int = 1
 #: The inferred rounding unit never exceeds this (whole millions).
 ROUNDING_CAP: int = 10**6
+#: The marker of a quarter whose competing derivations disagree (``derived`` of a gap row).
+AMBIGUOUS = "ambiguous"
 _LOCATION = "derived"
 #: The provenance a derived row takes from the input known last.
 _KNOWN = ("known_at", "filing_ref", "source_doc_id", "review_status")
@@ -129,6 +132,63 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
     out.sort(key=lambda r: (r["concept"], r["valid_date"], r["entity_scheme"], r["entity_value"],
                             r["basis"], r["source_code"], r["unit"]))
     return rows + out
+
+
+def _candidate_record(cand: tuple[tuple, dict, dict, dict]) -> dict:
+    _, q, later, earlier = cand
+    return {"value": q["value"], "formula": q["derived"], "period_start": q["period_start"],
+            "inputs": [{k: x.get(k) for k in _INPUT_FIELDS} for x in (later, earlier)]}
+
+
+_INPUT_FIELDS = ("frequency", "period_start", "valid_date", "value", "original_tag",
+                 "filing_ref", "source_doc_id", "known_at")
+
+
+def _ambiguities(rows: list[dict], d: Dictionary) -> list[tuple[dict, list[dict]]]:
+    """Each quarter key whose candidates disagree (the keys :func:`with_derived_quarters` drops),
+    as ``(record, candidate derived rows)``, sorted like derived rows; candidates in D4 order.
+    Uses :func:`_candidates` with a throwaway counter."""
+    out = []
+    for found in _candidates(rows, d, Counter()).values():
+        if _agree(found):
+            continue
+        found = sorted(found, key=lambda c: c[0])
+        by_known = sorted(found, key=lambda c: (_utc(c[1]["known_at"]), c[0]))
+        # the first prefix (by known_at) whose candidates do not agree: its last one is the
+        # candidate that makes the ambiguity visible
+        seen = next(by_known[n - 1] for n in range(2, len(by_known) + 1)
+                    if not _agree(by_known[:n]))[1]
+        key = found[0][1]
+        rec = {k: key[k] for k in ("concept", "entity_scheme", "entity_value", "basis",
+                                   "source_code", "unit", "valid_date")}
+        rec.update(frequency="quarterly", known_at=seen["known_at"],
+                   filing_ref=seen.get("filing_ref"), source_doc_id=seen.get("source_doc_id"),
+                   candidates=[_candidate_record(c) for c in found])
+        out.append((rec, [c[1] for c in found]))
+    out.sort(key=lambda t: (t[0]["concept"], t[0]["valid_date"], t[0]["entity_scheme"],
+                            t[0]["entity_value"], t[0]["basis"], t[0]["source_code"],
+                            t[0]["unit"]))
+    return out
+
+
+def ambiguous_quarters(rows: Iterable[dict], dictionary: Dictionary | None = None) -> list[dict]:
+    """The ambiguity records of ``rows`` (selection rows of one issuer): one per quarter key
+    whose competing derivations disagree beyond the published rounding, which
+    :func:`with_derived_quarters` leaves out (spec 14 §5.2). Sorted like its derived rows.
+
+    A record holds the key fields (``concept``, ``entity_scheme``, ``entity_value``, ``basis``,
+    ``source_code``, ``unit``, ``valid_date``, ``frequency`` quarterly); ``known_at``,
+    ``filing_ref`` and ``source_doc_id``, from the candidate that first makes two candidates
+    (sorted by their own ``known_at``) disagree; and ``candidates`` in D4 order, each with
+    ``value``, ``formula``, ``period_start`` and ``inputs`` (later then earlier: ``frequency``,
+    ``period_start``, ``valid_date``, ``value``, ``original_tag``, ``filing_ref``,
+    ``source_doc_id``, ``known_at``). Nothing is picked.
+
+    As of a date: pass the selection known then. An ambiguity appears from the date its second,
+    disagreeing input is selected; before that the quarter is an ordinary derived row.
+    """
+    d = dictionary if dictionary is not None else load_dictionary()
+    return [rec for rec, _ in _ambiguities(list(rows), d)]
 
 
 def _rounding_unit(values: Iterable[Decimal | float | int]) -> int:
