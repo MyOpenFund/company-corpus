@@ -37,8 +37,8 @@ from datetime import date
 from ..financials import (DERIVED_BY_KEY, DERIVED_INPUT, DERIVED_TTM_BY_KEY, PeriodSummary,
                           _metric_unit, _sector_relevant)
 from .dictionary import Dictionary, load_dictionary
-from .quarters import (AMBIGUOUS, _ambiguities, hidden_semiannual, metrics_from_ambiguous,
-                       metrics_from_derived)
+from .quarters import (AMBIGUOUS, _ambiguities, _derived_order, hidden_semiannual,
+                       metrics_from_ambiguous, metrics_from_derived)
 from .summaries import _value, derived_formula, with_quarters
 
 __all__ = ["AMBIGUOUS", "AMBIGUOUS_INPUT", "DERIVED_INPUT", "KIND_CONCEPT", "KIND_METRIC",
@@ -104,12 +104,6 @@ def _gap_rows(ambiguities: list[tuple[dict, list[dict]]]) -> list[dict]:
              "conflict": any(bool(c.get("conflict")) for c in cands),
              "on_statement": all(bool(c.get("on_statement")) for c in cands)}
             for rec, cands in ambiguities]
-
-
-def _derived_order(r: dict) -> tuple:
-    """The order of ``with_derived_quarters``' derived rows."""
-    return (r["concept"], r["valid_date"], r["entity_scheme"], r["entity_value"], r["basis"],
-            r["source_code"], r["unit"])
 
 
 def _point_in_time_gaps(ambiguities: list[tuple[dict, list[dict]]], d: Dictionary

@@ -77,6 +77,12 @@ def _quarter_key(r: dict) -> tuple:
             r["valid_date"])
 
 
+def _derived_order(r: dict) -> tuple:
+    """The order of the derived quarters (and of the ambiguity records and gap rows)."""
+    return (r["concept"], r["valid_date"], r["entity_scheme"], r["entity_value"], r["basis"],
+            r["source_code"], r["unit"])
+
+
 def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = None, *,
                           counters: Counter | None = None) -> list[dict]:
     """``rows`` (selection rows of one issuer) unchanged and in order, then the derived quarters
@@ -133,8 +139,7 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
         if len({q["value"] for _, q, _, _ in found}) > 1:
             counters["quarters:agreed_within_rounding"] += 1
         out.append(min(found, key=lambda c: c[0])[1])
-    out.sort(key=lambda r: (r["concept"], r["valid_date"], r["entity_scheme"], r["entity_value"],
-                            r["basis"], r["source_code"], r["unit"]))
+    out.sort(key=_derived_order)
     return rows + out
 
 
@@ -169,9 +174,7 @@ def _ambiguities(rows: list[dict], d: Dictionary) -> list[tuple[dict, list[dict]
                    filing_ref=seen.get("filing_ref"), source_doc_id=seen.get("source_doc_id"),
                    candidates=[_candidate_record(c) for c in found])
         out.append((rec, [c[1] for c in found]))
-    out.sort(key=lambda t: (t[0]["concept"], t[0]["valid_date"], t[0]["entity_scheme"],
-                            t[0]["entity_value"], t[0]["basis"], t[0]["source_code"],
-                            t[0]["unit"]))
+    out.sort(key=lambda t: _derived_order(t[0]))
     return out
 
 
