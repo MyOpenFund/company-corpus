@@ -312,7 +312,7 @@ def test_lone_9m_with_a_start_a_few_days_off_still_gives_q4():
 def test_without_starts_a_single_9m_still_works_several_give_none():
     one = _fy_9m({date(2020, 9, 30): 300.0}, None, fy_start=None)
     assert _standalone_quarter(one, "revenue", date(2020, 12, 31)) == 100.0
-    two = _fy_9m({date(2020, 9, 30): 300.0, date(2020, 9, 27): 290.0}, None, fy_start=None)
+    two = _fy_9m({date(2020, 9, 30): 301.0, date(2020, 9, 27): 289.0}, None, fy_start=None)
     assert _standalone_quarter(two, "revenue", date(2020, 12, 31)) is None
 
 
@@ -444,3 +444,23 @@ def test_sum_of_quarters_marks_an_ambiguous_quarter_a_window_q4_rests_on():
                 ambiguous={key: (100.0, 120.0)})
     assert "net_margin_ttm" not in s.ttm
     assert s.ttm_ambiguous == {"net_margin_ttm": (key,)}
+
+
+# --- R2: several 9M, none sharing the FY start: agreeing Q4s give a value ----------------------
+
+def test_several_9m_none_sharing_the_start_but_agreeing_give_q4():
+    """Jacobs FY 2009-10-02: 9M ending 06-30 and 07-03 both start 2008-10-01 (FY start 09-27)
+    and give the same Q4."""
+    end = date(2009, 10, 2)
+    a, b = date(2009, 6, 30), date(2009, 7, 3)
+    s = FlowSeries(quarterly={}, annual={"revenue": {end: 400.0}},
+                   ytd9={"revenue": {a: 300.0, b: 300.0}},
+                   annual_start={"revenue": {end: date(2008, 9, 27)}},
+                   ytd9_start={"revenue": {a: date(2008, 10, 1), b: date(2008, 10, 1)}})
+    assert _standalone_quarter(s, "revenue", end) == 100.0
+
+
+def test_several_9m_unknown_start_does_not_count_as_sharing():
+    s = _fy_9m({date(2020, 9, 30): 289.0, date(2020, 9, 27): 301.0},
+               {date(2020, 9, 27): date(2019, 12, 29)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) is None

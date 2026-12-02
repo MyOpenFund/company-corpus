@@ -937,16 +937,28 @@ def _standalone_quarter(
     if q4_rule == "ytd9":
         # The FY-end quarter (Q4) = FY total - the 9-month YTD of the same fiscal year, ending
         # 80-100 days before the FY end. Exactly one such 9M: use it, whatever its start (52/53-week
-        # filers tag it a few days off the FY start: ConAgra 05-28 vs 05-30). Several: the start
-        # only separates them, keeping those that share the FY start (a start unknown on either
-        # side is not filtered); exactly one left -> use it, else None. Never "the latest".
+        # filers tag it a few days off the FY start: ConAgra 05-28 vs 05-30). Several: (1) exactly
+        # one whose KNOWN start equals the KNOWN FY start (an unknown start never counts as
+        # sharing); else (2) if all their Q4 agree within the D4 rounding tolerance (Jacobs: two
+        # 9M, same start, FY start tagged apart), the earliest-ending one (deterministic, no pick
+        # is made as the values agree); else None. Never "the latest".
         ytd9 = series.ytd9.get(key, {})
         fy_start = series.annual_start.get(key, {}).get(end)
         ytd9_start = series.ytd9_start.get(key, {})
         q3_ends = [q3_end for q3_end in ytd9 if 80 <= (end - q3_end).days <= 100]
-        if len(q3_ends) > 1 and fy_start is not None:
-            q3_ends = [q3_end for q3_end in q3_ends if ytd9_start.get(q3_end) in (None, fy_start)]
-        return fy - ytd9[q3_ends[0]] if len(q3_ends) == 1 else None
+        if len(q3_ends) == 1:
+            return fy - ytd9[q3_ends[0]]
+        if len(q3_ends) > 1:
+            shared = [q for q in q3_ends if fy_start is not None and ytd9_start.get(q) == fy_start]
+            if len(shared) == 1:
+                return fy - ytd9[shared[0]]
+            if not shared:
+                from .concepts.quarters import ROUNDING_UNITS, _rounding_unit  # lazy: no cycle
+                q4s = [fy - ytd9[q] for q in q3_ends]
+                unit = _rounding_unit([fy, *(ytd9[q] for q in q3_ends)])
+                if max(q4s) - min(q4s) <= ROUNDING_UNITS * unit:
+                    return fy - ytd9[min(q3_ends)]
+        return None
     quarters = {q: v for q, v in series.quarterly.get(key, {}).items() if (key, q) not in blocked}
     prior = sorted(q for q in quarters if 0 < (end - q).days < _PRIOR_QUARTERS_DAYS)[-3:]
     if len(prior) != 3 or not 80 <= (end - prior[-1]).days <= 100:
