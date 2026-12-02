@@ -109,9 +109,10 @@ unreleased version waits for this package's release before the consumer's PR mer
 **How to release**
 
 Bump `__version__` in `company_corpus/__init__.py` in a PR (the version is read from there). Run `pip install -e .` again locally so the installed metadata follows. After the PR merges, go to Actions, then release, then Run workflow: pick the `main` branch and target `pypi`. Approve the `pypi` deployment. The workflow builds the package, checks it, publishes it, then creates the tag `v<version>` and the GitHub Release itself.
-It fails before publishing if it is not run on the default branch or if that tag already exists. Target `testpypi` is a rehearsal: it publishes to TestPyPI and creates no tag and no release.
+It fails before publishing if it is not run on the default branch, if that tag already exists, or if the repository secret `RELEASE_TOKEN` is missing or cannot read the repository. Target `testpypi` is a rehearsal: it publishes to TestPyPI and creates no tag and no release.
+The tag push and the GitHub Release use `RELEASE_TOKEN`, a fine-grained personal access token with Contents and Workflows read/write on this repository: the workflow's own token may not create a tag once `main` changed a file under `.github/workflows/` (an automated GitHub Actions bump, for instance). There is no fallback to the workflow's token. A tag pushed with that token starts the workflow again; the release writes a mark in the tag annotation and that second run skips every job.
 Pushing a tag `v<version>` by hand still works: the workflow checks that the tag equals the package version and is on the default branch, then publishes and attaches the files to the Release.
-If PyPI got the package but the tag or the Release is missing, re-run the failed `github-release` job from Actions; do not push the tag by hand (the re-run would fail at the PyPI upload).
+If PyPI got the package but the tag or the Release is missing, re-run the failed `github-release` job from Actions, or run the workflow again: the PyPI upload skips files already there, so the run goes on to the tag and the Release.
 To raise the cap of a sibling dependency (`[store]`), edit its range in `pyproject.toml` (floor `>=X.Y.Z`, cap the next breaking version) and the exact pins in `requirements-*.txt`; the tests check the rule, not a number.
 
 ## Quick start
