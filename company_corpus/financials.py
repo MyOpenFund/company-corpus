@@ -426,6 +426,16 @@ def _total_debt_from_concepts(values: dict[str, dict]) -> float | int | None:
     return _largest(with_current, with_short_term, _num(values, "debt_total"))
 
 
+def _metric_unit(d: Derived, currency: str) -> str:
+    """A point-in-time metric's unit: monetary units carry the issuer's reporting currency;
+    ratios (%, x) and other units don't."""
+    if d.unit == "USD":
+        return currency
+    if d.unit == "USD/shares":
+        return f"{currency}/shares"
+    return d.unit
+
+
 def compute_derived(
     values: dict[str, dict], frequency: str = "annual", currency: str = "USD",
     is_financial: bool | None = False, debt_rule: str = "tags",
@@ -460,14 +470,7 @@ def compute_derived(
         d = DERIVED_BY_KEY[key]
         if d.annual_only and frequency != "annual":  # stock/flow ratio: annual only
             return
-        # Monetary units carry the issuer's reporting currency; ratios (%, x) don't.
-        if d.unit == "USD":
-            unit = currency
-        elif d.unit == "USD/shares":
-            unit = f"{currency}/shares"
-        else:
-            unit = d.unit
-        out[key] = {"value": val, "unit": unit, "label": d.label,
+        out[key] = {"value": val, "unit": _metric_unit(d, currency), "label": d.label,
                     "sector_relevant": _sector_relevant(is_financial, key)}
 
     def div(a: float | None, b: float | None) -> float | None:

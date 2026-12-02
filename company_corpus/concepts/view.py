@@ -35,7 +35,7 @@ from collections.abc import Iterable
 from datetime import date
 
 from ..financials import (DERIVED_BY_KEY, DERIVED_INPUT, DERIVED_TTM_BY_KEY, PeriodSummary,
-                          _sector_relevant)
+                          _metric_unit, _sector_relevant)
 from .dictionary import Dictionary, load_dictionary
 from .quarters import (AMBIGUOUS, _ambiguities, hidden_semiannual, metrics_from_ambiguous,
                        metrics_from_derived)
@@ -132,13 +132,7 @@ def _gap_metric(s: PeriodSummary, key: str, is_ttm: bool) -> tuple[str | None, s
     m = (DERIVED_TTM_BY_KEY if is_ttm else DERIVED_BY_KEY).get(key)
     if m is None:
         return None, None
-    currency = getattr(s, "currency", "USD")
-    unit = m.unit
-    if not is_ttm and unit == "USD":
-        unit = currency
-    elif not is_ttm and unit == "USD/shares":
-        unit = f"{currency}/shares"
-    return m.label, unit
+    return m.label, m.unit if is_ttm else _metric_unit(m, getattr(s, "currency", "USD"))
 
 
 def _metric_rows(summaries: list[PeriodSummary], hidden: set[date],
