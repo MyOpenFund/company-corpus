@@ -1046,13 +1046,44 @@ def test_past_the_bound_a_metric_no_single_concept_holds_points_to_all(monkeypat
     assert marks["cash_ratio"] == ("cash", "cash_and_st_investments")
 
 
+def test_past_the_bound_a_metric_defined_only_with_a_later_candidate_is_marked(monkeypatch):
+    """Past the bound, a metric's inputs are found structurally (placeholders), not from the
+    first candidate: a first revenue of 0 gives no margin, the second one does, so the search
+    over that metric's subset alone (2 combinations, within the bound) marks it."""
+    import copy
+
+    import company_corpus.financials as financials
+
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 2)
+    s = _summary({"gross_profit": _v(400), "net_income": _v(30)})
+    alternatives = {"revenue": [_v(0), _v(1000)], "capex": [_v(1), _v(2)]}
+    before = (copy.deepcopy(s.values), copy.deepcopy(alternatives))
+    marks = metrics_from_ambiguous(s, alternatives)
+    assert marks["gross_margin"] == ("revenue",)
+    assert marks["net_margin"] == ("revenue",)
+    assert list(marks) == sorted(marks)
+    assert (s.values, alternatives) == before
+
+
+def test_past_the_bound_a_metric_impossible_with_all_placeholders_stays_unmarked(monkeypatch):
+    """``free_cash_flow`` needs ``cfo``, present nowhere: absent even with every ambiguous
+    concept at a placeholder, it is impossible for another reason and is not marked."""
+    import company_corpus.financials as financials
+
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    s = _summary({"net_income": _v(30)})
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(0), _v(1000)], "capex": [_v(1), _v(2)]})
+    assert "free_cash_flow" not in marks
+
+
 def test_patching_the_bound_in_financials_changes_the_point_in_time_marks(monkeypatch):
-    """The bound is read from ``financials`` at call time. A first candidate of 0 gives no
-    margin: below the bound the second one is tried and marks it; past it only the first is."""
+    """The bound is read from ``financials`` at call time. No revenue candidate gives a margin:
+    below the bound every one is tried and none marks it; past it (the subset ``revenue`` is
+    itself past the bound) the metric is marked without trying."""
     import company_corpus.financials as financials
 
     s = _summary({"net_income": _v(30)})
-    alternatives = {"revenue": [_v(0), _v(1200)]}
-    assert metrics_from_ambiguous(s, alternatives)["net_margin"] == ("revenue",)
-    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    alternatives = {"revenue": [_v(0), _v(0)]}
     assert "net_margin" not in metrics_from_ambiguous(s, alternatives)
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    assert metrics_from_ambiguous(s, alternatives)["net_margin"] == ("revenue",)

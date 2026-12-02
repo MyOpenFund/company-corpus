@@ -554,11 +554,13 @@ an ambiguous quarter is a **metric gap row**: `value` None, `derived = "ambiguou
 (`AMBIGUOUS_INPUT`), and `ambiguous_inputs`, the list of `{concept, period_end}` it needs (a
 pointer, not candidates). `metrics_from_ambiguous` computes the point-in-time marks. With several
 ambiguous inputs every combination of candidates is tried, up to `MAX_COMBINATIONS` (64, a
-documented parameter of `company_corpus.financials`, read at call time, not public API). Past it, a
-point-in-time metric is found with the first candidate of every ambiguous concept, and points only
-to the concepts it needs there (those whose removal loses it; all of them when none can be
-isolated): the search runs over that subset alone, and when the subset is itself past the bound it
-is marked without trying. A metric that has a value only with another candidate is then missed. The
+documented parameter of `company_corpus.financials`, read at call time, not public API). Past it,
+each point-in-time metric's inputs are found structurally, as for TTM: every ambiguous concept takes
+a placeholder value of 1.0, and the metric points only to the concepts whose removal then loses it
+(all of them when none can be isolated). The search runs over that subset alone (the other concepts
+held at their placeholder), and when the subset is itself past the bound the metric is marked
+without trying. A metric absent even with every placeholder misses another input and stays
+unmarked; none is missed because its first candidate (e.g. 0) gives no value. The
 F1 HTML and the corpus `derived_ttm` rows do not show gap rows: the ambiguous metric stays absent
 there.
 

@@ -324,8 +324,7 @@ def hidden_semiannual(rows: Iterable[dict]) -> set[date]:
     ``quarterly`` row of the entity AND the entity has a ``quarterly`` row (filed or derived)
     starting on the H2's ``period_start`` and one ending on its ``valid_date``, i.e. its Q3 and Q4
     cover it (spec 14 §5.5, agent's call delegated by Marc). The H2 of a quarterly filer missing
-    its Q3 or Q4 stays visible, as it lets a reader infer the missing quarter; this reverses
-    spec 13 ruling T2-2.
+    its Q3 or Q4 stays visible, as it lets a reader infer the missing quarter; this reverses spec 13 ruling T2-2.
 
     So a quarterly filer's H1 is hidden, and so is its H2 when Q3 and Q4 (derived Q4 at the
     fiscal year-end from a 9M) cover it; a semiannual reporter that also files a 9M keeps its
@@ -410,11 +409,15 @@ def metrics_from_ambiguous(summary: PeriodSummary, alternatives: Mapping[str, Se
     missing another input stays unmarked.
 
     The combinations are bounded by ``financials.MAX_COMBINATIONS`` (read at call time). Past
-    it, a metric is found by the first candidate of every concept (a metric that has a value
-    only with another candidate is then missed), and the search runs per metric over the
-    concepts it needs there (leave-one-out from that combination), the others held at their
-    first candidate; when that subset is itself past the bound, the metric is marked with it
-    without trying. So a metric never points to an ambiguous concept it does not read.
+    it, each metric's read-set is found structurally, as TTM finds ``financials._flows_read``:
+    every ambiguous concept takes a placeholder value of 1.0, and a metric present then reads
+    the concepts whose removal loses it. The search runs per metric over that subset alone (the
+    other concepts held at their placeholder, so a fallback input such as ``cash`` else
+    ``cash_and_st_investments`` does not hide it); when the subset is itself past the bound,
+    the metric is marked with it without trying. A metric absent even with every placeholder is impossible for
+    another reason and stays unmarked; one present with no concept to isolate points to all of
+    them. So a metric never points to an ambiguous concept it does not read, and none is missed
+    because its first candidate gives no value.
     """
     concepts = sorted(c for c, cands in alternatives.items() if cands)
     if not concepts:
@@ -449,14 +452,18 @@ def metrics_from_ambiguous(summary: PeriodSummary, alternatives: Mapping[str, Se
     if math.prod(len(alternatives[c]) for c in concepts) <= bound:
         out = {k: kept or names for k, kept in search(concepts, {}).items()}
         return dict(sorted(out.items()))
-    first = {c: alternatives[c][0] for c in concepts}
-    for key in derive({**base, **first}) - absent:
-        subset = needs(key, {**base, **first}, concepts)
+    # placeholders: the shape of a candidate with a positive non-zero value (copies, the
+    # inputs stay untouched), so a metric's read-set does not hang on a candidate's value
+    placeholder = {c: {**alternatives[c][0], "value": 1.0} for c in concepts}
+    for key in sorted(derive({**base, **placeholder}) - absent):
+        subset = needs(key, {**base, **placeholder}, concepts)
         if not subset:
             out[key] = names
         elif math.prod(len(alternatives[c]) for c in subset) > bound:
             out[key] = subset
         else:
-            fixed = {c: v for c, v in first.items() if c not in subset}
-            out[key] = search(subset, fixed, only=key).get(key) or subset
+            others = {c: v for c, v in placeholder.items() if c not in subset}
+            found = search(subset, others, only=key).get(key)
+            if found is not None:
+                out[key] = found or subset
     return dict(sorted(out.items()))
