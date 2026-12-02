@@ -35,6 +35,7 @@ SEC_ENTITY_SCHEME = "cik"
 
 #: A vault artefact kind -> (the record attribute pointing at it, the file's media type).
 VAULT_ARTIFACTS: dict[str, tuple[str, str]] = {
+    "markdown": ("markdown_path", "text/markdown"),
     "pdf": ("pdf_path", "application/pdf"),
     "text": ("text_path", "text/plain"),
 }
@@ -146,6 +147,15 @@ class FilingRecord:
     primary_path: str | None = None       # decomposed primary document
     text_path: str | None = None          # cleaned extracted text
     pdf_path: str | None = None           # populated by the separate render-pdf batch
+    markdown_path: str | None = None      # lean Markdown conversion of the filing (filings_md)
+    markdown_sha256: str | None = None    # hash of that Markdown; the row's sha256 when chosen
+    sections_path: str | None = None      # sidecar JSON locating the filing's sections
+    #: ISO datetime with offset EDGAR accepted the filing; None when unknown.
+    accepted_at: str | None = None
+    #: Inventory of every document of the filing's EDGAR index, skipped ones included:
+    #: ``{"seq", "type", "name", "url", "sha256" (None if not fetched), "bytes", "kept"}`` with
+    #: ``kept`` in {"markdown", "skipped"}. None until the Markdown acquisition fills it.
+    sources: list[dict] | None = None
 
     language: str = "en"
     alt_urls: list[str] = field(default_factory=list)
@@ -183,7 +193,7 @@ class FilingRecord:
         """
         dated = self.filing_date is not None
         local_path, mime_type = artifact_for_vault(self, artifact_preference)
-        return {
+        row = {
             "doc_id": self.doc_id,
             "corpus": CORPUS,
             "source_code": SEC_SOURCE_CODE,
@@ -198,7 +208,8 @@ class FilingRecord:
             "document_url": self.primary_doc_url or None,
             "source_url": index_url(self.cik, self.accession),
             "mime_type": mime_type,
-            "sha256": self.primary_sha256,
+            "sha256": (self.markdown_sha256 if mime_type == "text/markdown"
+                       else self.primary_sha256),
             "local_path": local_path,
             "entity_scheme": SEC_ENTITY_SCHEME,
             "entity_value": self.cik,
@@ -222,6 +233,18 @@ class FilingRecord:
             "alt_urls": list(self.alt_urls),
             "frequency": self.frequency,
         }
+        # The Markdown extras are written only when set, so a row of a record without them is
+        # byte for byte the row it was before they existed (the vault's golden rows included).
+        for name, value in (
+                ("markdown_path", self.markdown_path),
+                ("markdown_sha256", self.markdown_sha256),
+                ("sections_path", self.sections_path),
+                ("accepted_at", self.accepted_at),
+                ("sources", ([dict(s) for s in self.sources]
+                             if self.sources is not None else None))):
+            if value is not None:
+                row[name] = value
+        return row
 
     @classmethod
     def from_row(cls, row: dict) -> "FilingRecord":
@@ -263,4 +286,10 @@ class FilingRecord:
             pdf_path=row.get("pdf_path"),
             language=row.get("language", "en"),
             alt_urls=list(row.get("alt_urls", [])),
+            markdown_path=row.get("markdown_path"),
+            markdown_sha256=row.get("markdown_sha256"),
+            sections_path=row.get("sections_path"),
+            accepted_at=row.get("accepted_at"),
+            sources=([dict(s) for s in row["sources"]]
+                     if row.get("sources") is not None else None),
         )

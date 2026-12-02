@@ -41,15 +41,17 @@ def _default_contact() -> str:
 #: or a withdrawn ``period_of_report`` must still be clearable.
 STICKY_MANIFEST_FIELDS: tuple[str, ...] = (
     "submission_path", "submission_sha256", "primary_sha256", "primary_path", "text_path",
-    "pdf_path",
+    "pdf_path", "markdown_path", "markdown_sha256", "sections_path",
 )
 
 #: The vault ``documents`` contract (chantier 4, spec §2 Q3): which stored artefact a manifest
 #: row offers the RAG as its ``local_path`` (and ``mime_type``), first set pointer wins. The
 #: engine does not read HTML, so the choice is between the rendered PDF (keeps a table's rows
-#: together on a page) and the cleaned text (always produced by a download).
-VAULT_ARTIFACT_KINDS: tuple[str, ...] = ("pdf", "text")
-DEFAULT_VAULT_ARTIFACT_PREFERENCE: tuple[str, ...] = ("pdf", "text")
+#: together on a page) and the cleaned text (always produced by a download). ``markdown`` is the
+#: lean filing conversion (``filings_md``): first, since a record with no ``markdown_path``
+#: falls through to the pdf/text choice unchanged.
+VAULT_ARTIFACT_KINDS: tuple[str, ...] = ("markdown", "pdf", "text")
+DEFAULT_VAULT_ARTIFACT_PREFERENCE: tuple[str, ...] = ("markdown", "pdf", "text")
 
 #: Taxonomy families whose records are vault documents, written to ``manifest/`` (spec §2 Q2).
 #: Family F (XBRL period summaries) is never one: its values are latest-filed, not
