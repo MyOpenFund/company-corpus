@@ -44,7 +44,12 @@ from ..storage import Storage, _atomic_write_text, text_sha256
 from ..taxonomy import FormType
 from .accepted import acceptance_datetimes
 from .assemble import assemble_filing, filing_title
-from .convert import ConversionRefused, convert_document, looks_like_html
+from .convert import (
+    ConversionRefused,
+    convert_document,
+    looks_like_html,
+    unwrap_edgar_document,
+)
 from .index import (
     FilingIndexError,
     SourceDoc,
@@ -73,13 +78,16 @@ _decode_text = Fetcher._decode
 class MarkdownReport:
     """Aggregate outcome of a ``filings-markdown`` run.
 
-    ``refused`` maps a reason (``too_large``, ``low_word_ratio``, ``empty``, ``no_primary``) to
-    the number of filings refused for it; ``refused_items`` names them. ``requests`` counts
+    ``refused`` maps a reason (``too_large``, ``low_word_ratio``, ``replacement_chars``,
+    ``empty``, ``no_primary``) to the number of filings refused for it; ``refused_items`` names them. ``requests`` counts
     every HTTP request this run sent through its fetcher (index pages, documents, complete
     submissions, submissions JSON pages; a transient failure the fetcher retried counts once)
     and ``bytes_fetched`` the bytes of their bodies; ``markdown_bytes`` the Markdown written.
     ``aborted`` says why the run stopped early (None when it walked the whole selection);
     ``trail_write_failures`` counts error-trail rows that could not be appended.
+    ``no_items`` counts the filings written whose Markdown has no Item section (an
+    unrecognised layout: the RAG gets ``Other`` sections only), ``no_items_items`` names them;
+    ``left_by_limit`` counts the filings ``--limit`` left for a later run.
     """
 
     converted: int = 0
@@ -94,6 +102,9 @@ class MarkdownReport:
     refused_items: list[dict] = field(default_factory=list)
     aborted: str | None = None
     trail_write_failures: int = 0
+    no_items: int = 0
+    no_items_items: list[str] = field(default_factory=list)
+    left_by_limit: int = 0
 
     @property
     def refused_total(self) -> int:
@@ -146,6 +157,7 @@ class _Doc:
     source: SourceDoc
     data: bytes
     kind: str | None  # convert_document's kind: None = by the name's suffix
+    text: str | None = None  # decoded text of a text document (the fetcher's charset rule)
 
 
 def _in_years(rec: FilingRecord, year_min: int | None, year_max: int | None) -> bool:
@@ -219,9 +231,10 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
                     and d.size > config.max_html_bytes:
                 raise _Refused("too_large", f"{d.name}: index Size {d.size} bytes > "
                                             f"max_html_bytes={config.max_html_bytes}")
-        data = {d: fetcher.get(d.url).content for d in chosen}
+        docs = [_fetched(d, fetcher.get(d.url)) for d in chosen]
+        data = {doc.source: doc.data for doc in docs}
         sources = [_source_row(r, kept=r in data, data=data.get(r), size=r.size) for r in rows]
-        return [_Doc(d, data[d], None) for d in chosen], sources
+        return docs, sources
 
     complete = next((r for r in rows if r.name.lower().endswith(".txt") and not r.type), None)
     if complete is None:
@@ -247,16 +260,35 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
     return docs, sources
 
 
+def _fetched(doc: SourceDoc, resp) -> _Doc:
+    """A document fetched by URL. HTML by suffix. A ``.txt`` is decoded with the fetcher's
+    charset rule (as the SGML path is); when, past EDGAR's ``<DOCUMENT><TYPE>…<TEXT>`` wrapper,
+    its body opens an HTML document, that body is converted as HTML."""
+    if doc.name.lower().endswith(_HTML_SUFFIXES):
+        return _Doc(doc, resp.content, None)
+    text = _decode_text(resp)
+    body = unwrap_edgar_document(text)
+    if looks_like_html(body.encode("utf-8")):
+        return _Doc(doc, resp.content, "html", text=body)
+    return _Doc(doc, resp.content, "text", text=text)
+
+
 def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dict],
                           config: Config) -> tuple[str, dict]:
     by_key = {(s["seq"], s["name"]): s for s in sources}
     converted = []
     for position, doc in enumerate(docs):
         try:
-            conv = convert_document(doc.source.name, doc.data,
-                                    max_html_bytes=config.max_html_bytes,
-                                    min_word_ratio=config.conversion_min_word_ratio,
-                                    kind=doc.kind)
+            # An HTML body found inside a .txt is converted from that body; the inventory keeps
+            # the hash of the bytes as fetched.
+            html_body = doc.kind == "html" and doc.text is not None
+            conv = convert_document(
+                doc.source.name, doc.text.encode("utf-8") if html_body else doc.data,
+                max_html_bytes=config.max_html_bytes,
+                min_word_ratio=config.conversion_min_word_ratio,
+                missing_words_tolerance=config.conversion_missing_words_tolerance,
+                max_replacement_chars=config.conversion_max_replacement_chars,
+                kind=doc.kind, text=None if html_body else doc.text)
         except ConversionRefused as exc:
             if exc.reason == "empty" and position > 0:  # an empty exhibit is left out
                 entry = by_key[(doc.source.sequence, doc.source.name)]
@@ -265,8 +297,11 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
             raise _Refused(exc.reason, str(exc)) from None
         converted.append((doc.source, conv, doc.data))
     title = filing_title(rec.company, rec.sec_form, rec.period_of_report, rec.filing_date or "")
-    return assemble_filing(converted, form=rec.sec_form, title=title,
-                           min_word_ratio=config.conversion_min_word_ratio)
+    markdown, sidecar = assemble_filing(converted, form=rec.sec_form, title=title,
+                                        min_word_ratio=config.conversion_min_word_ratio)
+    sidecar["conversion"]["missing_words_tolerance"] = config.conversion_missing_words_tolerance
+    sidecar["conversion"]["max_replacement_chars"] = config.conversion_max_replacement_chars
+    return markdown, sidecar
 
 
 def markdown_universe(
@@ -282,6 +317,7 @@ def markdown_universe(
     storage: Storage | None = None,
     run_id: str | None = None,
     progress_every: int | None = None,
+    overwrite: bool = False,
 ) -> MarkdownReport:
     """Build the Markdown and sections sidecar of every selected filing (see the module).
 
@@ -290,6 +326,8 @@ def markdown_universe(
     (converted, refused or failed; ``would_convert`` in a dry run); up-to-date filings are
     skipped whatever the limit, at no cost. Records are walked newest first, issuer by issuer.
     ``progress_every`` (>= 1) prints a progress line to stderr every that many filings walked.
+    ``overwrite`` re-converts up-to-date filings too (same writes: durable, no original kept).
+    A manifest that exists but cannot be read whole raises ``storage.ManifestUnreadable``.
     """
     if limit is not None and limit < 0:
         raise ValueError(f"limit must be >= 0, got {limit}")
@@ -303,7 +341,7 @@ def markdown_universe(
     accepted: dict[str, dict[str, str | None] | Exception] = {}
 
     def selected(cik: str) -> list[FilingRecord]:
-        records = [r for r in storage.load_manifest(cik).values()
+        records = [r for r in storage.load_manifest(cik, strict=True).values()
                    if r.form_type in scope_set and _in_years(r, year_min, year_max)]
         records.sort(key=lambda r: (r.filing_date or date.min, r.accession), reverse=True)
         return records
@@ -323,10 +361,10 @@ def markdown_universe(
             break
         for rec in selected(cik):
             walked += 1
-            if _up_to_date(config, rec):
+            if not overwrite and _up_to_date(config, rec):
                 report.skipped += 1
             elif limit is not None and attempted() >= limit:
-                pass
+                report.left_by_limit += 1
             elif dry_run:
                 report.would_convert += 1
             else:
@@ -424,7 +462,10 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
     rec.sections_sha256 = text_sha256(sidecar_text)
     rec.accepted_at = accepted_at
     rec.sources = sources
-    storage.save_records([rec], dry_run=False)
+    storage.save_records([rec], dry_run=False, durable=True)
+    if not any(s["kind"] == "item" for s in sidecar["sections"]):
+        report.no_items += 1
+        report.no_items_items.append(rec.doc_id)
     report.converted += 1
     report.markdown_bytes += len(markdown.encode("utf-8"))
     return "converted"

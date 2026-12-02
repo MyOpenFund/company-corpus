@@ -67,7 +67,7 @@ def _primary_spans(md: str, form: str, source: str) -> list[SectionSpan]:
 
 
 def assemble_filing(docs: list[tuple[SourceDoc, Converted, bytes]], *, form: str, title: str,
-                    min_word_ratio: float = 0.98) -> tuple[str, dict]:
+                    min_word_ratio: float) -> tuple[str, dict]:
     """``docs``: ``(source, converted, original bytes)``, the primary first, then the exhibits in
     filing order. Returns ``(markdown, sidecar)``. ``min_word_ratio`` is the conversion threshold
     the documents were checked against (recorded in the sidecar; not applied here)."""

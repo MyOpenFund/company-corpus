@@ -42,7 +42,8 @@ def _count(text: str) -> int:
 
 class ConversionRefused(ValueError):
     """A document that must not enter the corpus. ``reason`` is ``"too_large"``,
-    ``"low_word_ratio"`` or ``"empty"``; ``ratio`` is the measured word ratio (None if unknown)."""
+    ``"low_word_ratio"``, ``"replacement_chars"`` or ``"empty"``; ``ratio`` is the measured word
+    ratio (None if unknown)."""
 
     def __init__(self, reason: str, message: str = "", ratio: float | None = None):
         super().__init__(message or reason)
@@ -110,14 +111,33 @@ def looks_like_html(data: bytes, *, sniff_bytes: int = HTML_SNIFF_BYTES) -> bool
     return bool(head) and _HTML_START.match(head) is not None
 
 
-def convert_document(name: str, data: bytes, *, max_html_bytes: int,
-                     min_word_ratio: float, kind: str | None = None) -> Converted:
-    """Convert one filing document. HTML goes through ``html_to_markdown``; text is decoded
-    UTF-8 (``errors="replace"``). ``kind`` is ``"html"`` or ``"text"``; None decides by the
-    suffix of ``name`` (``.htm``/``.html`` HTML, ``.txt`` text, any other raises ValueError).
+_WRAPPER = re.compile(r"\A\s*<DOCUMENT>.*?<TEXT>[ \t]*\r?\n?(.*?)(?:</TEXT>.*)?\Z",
+                      re.IGNORECASE | re.DOTALL)
+
+
+def unwrap_edgar_document(text: str) -> str:
+    """The body of a document that carries EDGAR's ``<DOCUMENT><TYPE>…<TEXT>`` wrapper (old
+    per-document ``.txt`` files do), i.e. what lies between ``<TEXT>`` and ``</TEXT>``; any
+    other text unchanged."""
+    m = _WRAPPER.match(text)
+    return m.group(1) if m else text
+
+
+def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ratio: float,
+                     missing_words_tolerance: int, max_replacement_chars: int,
+                     kind: str | None = None, text: str | None = None) -> Converted:
+    """Convert one filing document. HTML goes through ``html_to_markdown``. Text is ``text``
+    when the caller decoded it (the fetcher's charset rule), else ``data`` decoded as UTF-8 with
+    replacement; its newlines are normalised to ``\\n``. ``kind`` is ``"html"`` or ``"text"``;
+    None decides by the suffix of ``name`` (``.htm``/``.html`` HTML, ``.txt`` text, any other
+    raises ValueError).
+
     Raises :class:`ConversionRefused`: ``too_large`` (HTML over ``max_html_bytes``, never
     truncated), ``empty`` (no visible word), ``low_word_ratio`` (markdown words / source words
-    under ``min_word_ratio``)."""
+    under ``min_word_ratio`` AND more than ``missing_words_tolerance`` words missing: an
+    absolute tolerance, so a 200-word exhibit is not refused for three words),
+    ``replacement_chars`` (a text with more than ``max_replacement_chars`` U+FFFD: bytes that
+    did not decode, which the word ratio cannot see)."""
     lower = name.lower()
     if kind is None:
         if not lower.endswith(_HTML_SUFFIXES + (".txt",)):
@@ -134,10 +154,17 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int,
         markdown = html_to_markdown(data, max_html_bytes=max_html_bytes)
         words = markdown_words(markdown)
         ratio = words / source
-        if ratio < min_word_ratio:
-            raise ConversionRefused("low_word_ratio", f"{name}: word ratio {ratio:.3f} < {min_word_ratio}", ratio)
+        if ratio < min_word_ratio and source - words > missing_words_tolerance:
+            raise ConversionRefused(
+                "low_word_ratio", f"{name}: word ratio {ratio:.3f} < {min_word_ratio} and "
+                f"{source - words} words missing > {missing_words_tolerance}", ratio)
         return Converted(markdown, source, words, ratio)
-    markdown = data.decode("utf-8", errors="replace")
+    markdown = data.decode("utf-8", errors="replace") if text is None else text
+    markdown = markdown.replace("\r\n", "\n").replace("\r", "\n")
+    bad = markdown.count("\ufffd")
+    if bad > max_replacement_chars:
+        raise ConversionRefused("replacement_chars", f"{name}: {bad} undecodable characters "
+                                f"(U+FFFD) > max_replacement_chars={max_replacement_chars}")
     words = len(markdown.split())
     if words == 0:
         raise ConversionRefused("empty", f"{name}: no text")

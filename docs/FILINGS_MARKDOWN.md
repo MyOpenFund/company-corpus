@@ -18,15 +18,33 @@ For each filing, in order:
 1. The filing index page (`<accession>-index.htm`): the one EDGAR page that gives each
    document's type. Every row of every table is read (Document Format Files and Data Files).
 2. The **text documents** only: the primary document and every exhibit whose name ends in
-   `.htm`, `.html` or `.txt`. R pages, XBRL (`.xml`, `.xsd`, `EX-101.*`), graphics, PDFs and the
+   `.htm`, `.html` or `.txt`. A document's name and URL come from its link's `href` (inside the
+   filing folder; the `/ix?doc=` viewer prefix removed), not from the link text: some pages show
+   `0001.htm` for `0000732717-01-000019-0001.htm`. R pages, XBRL (`.xml`, `.xsd`, `EX-101.*`), graphics, PDFs and the
    index pages are never downloaded.
 3. Filings from before EDGAR's per-document folders (before ~2001) list their documents without a
    link: the complete submission `.txt` is downloaded once and split locally.
 4. Per issuer, once per run: the submissions JSON, for each filing's acceptance time.
 
-About 11 requests per modern 10-K (measured on Apple, 2006–2026: 98 requests for 11 filings,
-18 MB fetched, 4.6 MB of Markdown). At the default 8 requests per second, 17,000 10-Ks take
-about 7 hours. A dry run fetches nothing.
+About 11 requests per modern 10-K. At the default 8 requests per second, 17,000 10-Ks take
+about 7 hours. A dry run fetches nothing. Measurements (real EDGAR, 2026-12):
+
+| Sample | Filings | Outcome | Requests | Fetched | Markdown | Time |
+|---|---|---|---|---|---|---|
+| Apple, 2006–2026 | 11 | all converted | 98 | 18 MB | 4.6 MB | — |
+| Old era, 1994–2008 (mixed issuers) | 30 | 29 converted, 0 refused; ratios 0.989–1.000 | 270 | 47 MB | 17 MB | 2 min |
+| Eval issuers (MSFT, GOOGL, AMZN, META, ORCL), FY2022–26 | 25 | 0 refused | 249 | 118 MB | 13.0 MB (median 498 KB) | 76 s |
+
+How each document is read:
+
+- `.htm`/`.html`: HTML, converted with MarkItDown.
+- `.txt` fetched by URL: decoded with the fetcher's charset rule (declared charset, else strict
+  UTF-8, else the header default, ISO-8859-1), as the complete submission is. Old per-document
+  `.txt` files carry EDGAR's `<DOCUMENT><TYPE>…<TEXT>` wrapper: when the body inside it opens an
+  HTML document (`<!doctype html`, `<html`, `<head`, `<body`), that body is converted as HTML.
+- Parts of a split complete submission: HTML when the body opens an HTML document (same
+  openers), else text. `<TABLE> <S> <C>` (the EX-27 layout) is text, never HTML.
+- Text keeps its words verbatim; its newlines are normalised to `\n`.
 
 ## What it writes
 
@@ -46,15 +64,25 @@ Under the record's raw directory (`raw/<cik>/A1/<year>/`), atomically and durabl
 ```
 
 `sections` tile the Markdown with no gap and no overlap; `start`/`end` are Python code-point
-offsets, `end` exclusive. `kind` is `item` (every 10-K Item, `Item 1` … `Item 16`), `exhibit`
+offsets, `end` exclusive. Read the files as UTF-8 with `newline=""` (no newline translation), or
+the offsets shift; the Markdown holds `\n` newlines only. `conversion` also records
+`missing_words_tolerance` and `max_replacement_chars`. `kind` is `item` (every 10-K Item, `Item 1` … `Item 16`), `exhibit`
 (named by its EDGAR type, `EX-13`, `EX-10.1`; a repeated type gets `#2`, `#3`) or `other` (text
 between Items, named `Other`).
 
 The manifest row then offers the Markdown first (`local_path` = the `.md`, `mime_type` =
 `text/markdown`, `sha256` = its hash) and carries as extras `markdown_path`, `markdown_sha256`,
-`sections_path`, `sections_sha256`, `accepted_at`, `primary_sha256` (when known) and `sources`,
-the inventory of **every** document of the filing: `{seq, type, name, url, sha256, bytes, kept,
-reason}`, `kept` = `markdown` or `skipped`. Rows without Markdown are unchanged.
+`sections_path`, `sections_sha256`, `accepted_at` (written as `null` when unknown, on a Markdown
+row only), `primary_sha256` (when known) and `sources`, the inventory of **every** document of
+the filing: `{seq, type, name, url, sha256, bytes, kept, reason}`, `kept` = `markdown` or
+`skipped`; `sha256` is set for every document that was fetched (the complete submission
+included). Rows without Markdown are unchanged.
+
+The parts of a split complete submission (before ~2001) have an **empty `url`**: they have no
+URL of their own, their source is the complete submission (the `.txt` row of the same
+inventory, `kept: skipped`). A consumer that needs a source URL for such a part falls back to
+the row's `document_url` or to that complete submission URL; `refetch` downloads the `.txt` and
+splits it again.
 
 `accepted_at` is EDGAR's acceptance time. The submissions JSON writes it in UTC (`…Z`); it is
 stored as that instant in New York time with its offset (`Config.accepted_at_zone`). Old filings
@@ -66,7 +94,8 @@ was public earlier than it was.
 
 | Check | Parameter (default) | Outcome |
 |---|---|---|
-| A document's Markdown has fewer than this share of the source's visible words | `Config.conversion_min_word_ratio` (`0.98`; real 10-Ks measure 0.997–1.000) | the filing is refused |
+| A document's Markdown has fewer than this share of the source's visible words **and** more than `conversion_missing_words_tolerance` words are missing | `Config.conversion_min_word_ratio` (`0.98`; real 10-Ks measure 0.997–1.000) and `Config.conversion_missing_words_tolerance` (`20`: an absolute tolerance, so a short EX-31 at 0.989 is not refused) | the filing is refused (`low_word_ratio`) |
+| A text document holds more than this many U+FFFD (bytes the charset rule could not decode; the word ratio of a text is 1.0 by construction and cannot see them) | `Config.conversion_max_replacement_chars` (`0`) | the filing is refused (`replacement_chars`) |
 | An HTML document is larger than this (checked against the index Size before downloading) | `Config.max_html_bytes` (`20_000_000`) | refused, never truncated |
 | The primary document is empty, or no primary is found | — | refused |
 | An exhibit is empty | — | left out (`kept: skipped`, `reason: empty`) |
@@ -74,12 +103,23 @@ was public earlier than it was.
 A refused filing writes nothing, is named in the error trail (`discovery_errors.jsonl`) with its
 reason, and counts as a local refusal of the run (`docs_failed`, exit code per the README).
 
+A filing whose Markdown has no Item section at all (a layout the Item rules do not recognise)
+is still written, and counted: `no-items=` on the summary line, `details.filings_markdown.no_items`
+and `no_items_doc_ids` in the run report.
+
 ## Resuming and unattended runs
 
 - A filing whose Markdown and sidecar both match their recorded hashes is skipped with **zero
   requests**. Anything else (a crash between two writes, a truncated sidecar after a freeze) is
   redone. Rerun the same command after any interruption.
 - Errors are written to the trail as they happen.
+- Each manifest save is durable (fsync; `F_FULLFSYNC` on macOS), and the run reads manifests
+  strictly: an existing manifest that is empty or holds a line that is not a record (truncated
+  by a freeze) stops the run with `ManifestUnreadable` instead of being read as "no record" and
+  rewritten from almost nothing. Restore it from a backup or snapshot, then rerun.
+- `--limit N` caps the filings fetched; the ones it leaves are counted (`left-by-limit=`).
+- `--overwrite` re-converts filings that are already up to date (same durable writes; the
+  original HTML is still never stored).
 - The run stops after `Config.filings_md_max_consecutive_errors` (`20`) consecutive network or
   unexpected errors (an EDGAR block must not burn the whole run). An issuer whose submissions JSON
   fails counts once; a 404 or an accession missing from the JSON is a named error that does not

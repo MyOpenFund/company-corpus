@@ -68,7 +68,7 @@ entry point, then deprecated.
 | `company_corpus.live.documents` | `FilingDocument` | class | the loader's return type; the indexer reads `sections` | |
 | `company_corpus.live.documents` | `priority_sections` | function | the Item sections indexed first for a form | |
 | `company_corpus.live.documents` | `all_items_rules` | function | 0.6.0: the section rules of a form with every Item named (`filings-markdown`; the default rules are unchanged) | |
-| `company_corpus.filings_md` | `filing_title` | function | 0.6.0: the title written on every chunk, the format the no-vault MCP uses (`"<company> <form> for the period ended <period>, filed <filed>"`) | |
+| `company_corpus.filings_md` | `filing_title` | function | 0.6.0: the title written on every chunk, the format the no-vault MCP uses (`"<company> <form> for the period ended <period>, filed <filed>"`; `"<company> <form>, filed <filed>"` when the period is unknown) | |
 | `company_corpus.filings_md` | `refetch_sources` | function | 0.6.0: a filing's originals downloaded again, checked against the manifest inventory (`docs/FILINGS_MARKDOWN.md`) | |
 | `company_corpus.filings_md` | `RefetchMismatch` | exception | 0.6.0: raised by `refetch_sources` when a download's bytes differ from the recorded hash | |
 

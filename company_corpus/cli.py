@@ -920,11 +920,13 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
     dry_run = not args.write
     rep = markdown_universe(ciks, scope=scope, year_min=year_min, year_max=year_max,
                             dry_run=dry_run, limit=args.limit, config=cfg,
-                            run_id=_run_id(args), progress_every=args.progress_every)
+                            run_id=_run_id(args), progress_every=args.progress_every,
+                            overwrite=args.overwrite)
     mode = "DRY-RUN (nothing written)" if dry_run else "WROTE"
     print(f"filings-markdown [{mode}] — converted={rep.converted} skipped={rep.skipped} "
           f"would-convert={rep.would_convert} refused={rep.refused_total} "
-          f"errors={rep.errors} requests={rep.requests} fetched={rep.bytes_fetched}B "
+          f"errors={rep.errors} no-items={rep.no_items} left-by-limit={rep.left_by_limit} "
+          f"requests={rep.requests} fetched={rep.bytes_fetched}B "
           f"markdown={rep.markdown_bytes}B")
     if rep.refused:
         print("  refused: " + " ".join(f"{k}={v}" for k, v in sorted(rep.refused.items()))
@@ -940,7 +942,10 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
                                                "requests": rep.requests,
                                                "bytes_fetched": rep.bytes_fetched,
                                                "markdown_bytes": rep.markdown_bytes,
-                                               "aborted": rep.aborted}}
+                                               "aborted": rep.aborted,
+                                               "no_items": rep.no_items,
+                                               "no_items_doc_ids": rep.no_items_items,
+                                               "left_by_limit": rep.left_by_limit}}
     # Fetch/parse errors are the SEC row's failures; a refusal is the corpus's own decision,
     # a local refusal (source "filings_md"), counted in totals.docs_failed all the same.
     _feed_report(report, "sec",
@@ -1672,6 +1677,9 @@ def build_parser() -> argparse.ArgumentParser:
     fm.add_argument("--limit", type=_non_negative_int, default=None,
                     help="cap the filings fetched (converted, refused or failed); up-to-date "
                          "filings are skipped at no cost whatever the cap")
+    fm.add_argument("--overwrite", action="store_true",
+                    help="re-convert filings that are already up to date (still durable; the "
+                         "original HTML is still never stored)")
     fm.add_argument("--progress-every", type=_positive_int, default=50, dest="progress_every",
                     help="print a progress line to stderr every N filings walked (default 50)")
     fm.add_argument("--write", action="store_true",

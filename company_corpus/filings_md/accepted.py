@@ -1,7 +1,7 @@
 """EDGAR acceptance datetimes per accession, written in New York time."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 _BASE = "https://data.sec.gov/submissions/"

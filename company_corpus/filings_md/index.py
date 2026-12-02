@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -52,6 +53,20 @@ def _size(text: str) -> int | None:
     return int(text) if text.isdigit() else None
 
 
+_IX_VIEWER = "/ix?doc="
+
+
+def _href_name(href: str | None, folder: str) -> str:
+    """The file name an index link points at, when it points inside ``folder`` (the filing
+    folder's path); "" otherwise. iXBRL links go through the viewer (``/ix?doc=<path>``)."""
+    if not href:
+        return ""
+    path = href.removeprefix(_IX_VIEWER)
+    path = urlsplit(path).path
+    head, _, name = path.rpartition("/")
+    return name if head.rstrip("/") == folder and name else ""
+
+
 def _cell(cells, cols: dict[str, int], key: str) -> str:
     return _cell_text(cells[cols[key]]) if key in cols and len(cells) > cols[key] else ""
 
@@ -59,9 +74,12 @@ def _cell(cells, cols: dict[str, int], key: str) -> str:
 def parse_index_page(html: str, *, base_url: str) -> list[SourceDoc]:
     """The rows of every ``tableFile`` table with Document and Type columns ("Document Format
     Files" and "Data Files"; columns found by their header text), excluded rows included, in
-    page order, with the Size column when the page has one. ``base_url`` is the filing folder."""
+    page order, with the Size column when the page has one. ``base_url`` is the filing folder.
+    A document's name is the file its link points at inside that folder (the ``/ix?doc=``
+    viewer prefix removed), else the link text."""
     soup = BeautifulSoup(html, "html.parser")
     base = base_url.rstrip("/")
+    folder = urlsplit(base).path.rstrip("/")
     out: list[SourceDoc] = []
     for table in soup.find_all("table", class_="tableFile"):
         rows = table.find_all("tr")
@@ -77,7 +95,10 @@ def parse_index_page(html: str, *, base_url: str) -> list[SourceDoc]:
             if len(cells) <= max(cols["document"], cols["type"]):
                 continue
             link = cells[cols["document"]].find("a")
-            name = _cell_text(link) if link is not None else ""
+            # The href names the file; the link text may not (AT&T 10-K
+            # 0000732717-01-000019 shows "0001.htm" for "0000732717-01-000019-0001.htm").
+            name = (_href_name(link.get("href"), folder) or _cell_text(link)) \
+                if link is not None else ""
             if "/" in name or ".." in name:
                 name = ""
             out.append(SourceDoc(name=name, type=_cell(cells, cols, "type"),

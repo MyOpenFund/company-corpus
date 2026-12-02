@@ -4,10 +4,11 @@ import pytest
 
 import company_corpus.filings_md.convert as convert_mod
 from company_corpus.filings_md import ConversionRefused, convert_document, visible_words
-from company_corpus.filings_md.convert import looks_like_html
+from company_corpus.filings_md.convert import looks_like_html, unwrap_edgar_document
 
 FIX = Path(__file__).parent.parent / "fixtures" / "filings_md"
-KW = dict(max_html_bytes=20_000_000, min_word_ratio=0.98)
+KW = dict(max_html_bytes=20_000_000, min_word_ratio=0.98, missing_words_tolerance=0,
+          max_replacement_chars=0)
 
 
 def _small():
@@ -55,8 +56,8 @@ def test_txt_kept_verbatim():
     out = convert_document("exhibit.txt", data, **KW)
     assert out.ratio == 1.0
     assert out.markdown.split() == data.decode().split()
-    bad = convert_document("x.txt", b"caf\xe9 bar", **KW)
-    assert "�" in bad.markdown
+    bad = convert_document("x.txt", b"caf\xe9 bar", **{**KW, "max_replacement_chars": 1})
+    assert "�" in bad.markdown  # undecodable bytes are visible, and refused by default
 
 
 def test_empty_refused():
@@ -72,7 +73,8 @@ def test_markup_does_not_inflate_markdown_words():
 
 def _ratio(body: str) -> float:
     html = f"<html><head><title>T title</title></head><body>{body}</body></html>".encode()
-    return convert_document("p.htm", html, max_html_bytes=20_000_000, min_word_ratio=0.0).ratio
+    return convert_document("p.htm", html, max_html_bytes=20_000_000, min_word_ratio=0.0,
+                            missing_words_tolerance=0, max_replacement_chars=0).ratio
 
 
 @pytest.mark.parametrize("body", [
@@ -91,7 +93,8 @@ def test_title_not_counted_body_only():
 
 
 def test_suffix_rules():
-    ok = dict(max_html_bytes=1000, min_word_ratio=0.0)
+    ok = dict(max_html_bytes=1000, min_word_ratio=0.0, missing_words_tolerance=0,
+              max_replacement_chars=0)
     assert convert_document("A.HTM", b"<p>hi there</p>", **ok).source_words == 2
     assert convert_document("A.TXT", b"hi there", **ok).ratio == 1.0
     with pytest.raises(ValueError):
@@ -118,3 +121,46 @@ def test_kind_overrides_the_suffix():
 ])
 def test_looks_like_html(body, expected):
     assert looks_like_html(body) is expected
+
+
+def _lossy(monkeypatch, keep):
+    def cut(html, *, max_html_bytes):
+        return " ".join(["word"] * keep)
+    monkeypatch.setattr(convert_mod, "html_to_markdown", cut)
+
+
+def test_missing_words_tolerance_both_ways(monkeypatch):
+    html = ("<html><body><p>" + " ".join(["word"] * 40) + "</p></body></html>").encode()
+    _lossy(monkeypatch, 37)  # ratio 0.925, 3 words missing
+    kw = {**KW, "missing_words_tolerance": 20}
+    out = convert_document("a.htm", html, **kw)
+    assert out.markdown_words == 37 and out.ratio < 0.98
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("a.htm", html, **{**KW, "missing_words_tolerance": 2})
+    assert e.value.reason == "low_word_ratio"
+    _lossy(monkeypatch, 10)  # 30 missing: over the tolerance
+    with pytest.raises(ConversionRefused):
+        convert_document("a.htm", html, **kw)
+
+
+def test_replacement_characters_refused_over_the_threshold():
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("a.txt", b"x", text="caf\ufffd au lait", **KW)
+    assert e.value.reason == "replacement_chars"
+    out = convert_document("a.txt", b"x", text="caf\ufffd au lait",
+                           **{**KW, "max_replacement_chars": 1})
+    assert out.markdown == "caf\ufffd au lait"
+    with pytest.raises(ConversionRefused):  # undecodable bytes with no text given
+        convert_document("a.txt", b"caf\xe9 au lait", **KW)
+
+
+def test_text_newlines_normalised():
+    out = convert_document("a.txt", b"one\r\ntwo\rthree\n", **KW)
+    assert out.markdown == "one\ntwo\nthree\n"
+
+
+def test_unwrap_edgar_document():
+    wrapped = ("<DOCUMENT>\n<TYPE>EX-27\n<SEQUENCE>3\n<FILENAME>a.txt\n<TEXT>\n"
+               "<HTML><BODY>x</BODY></HTML>\n</TEXT>\n</DOCUMENT>\n")
+    assert unwrap_edgar_document(wrapped).strip() == "<HTML><BODY>x</BODY></HTML>"
+    assert unwrap_edgar_document("plain <TEXT> text") == "plain <TEXT> text"

@@ -268,6 +268,10 @@ class FilingRecord:
                              if self.sources is not None else None))):
             if value is not None:
                 row[name] = value
+        if self.markdown_path and "accepted_at" not in row:
+            # A Markdown row states "acceptance time unknown" explicitly; rows without
+            # Markdown keep omitting it (byte-identical to before).
+            row["accepted_at"] = None
         return row
 
     @classmethod

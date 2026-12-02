@@ -61,9 +61,11 @@ def _routes() -> dict[str, bytes]:
 class FakeFetcher:
     """Serves bytes by exact URL as real ``requests.Response`` objects; 404 otherwise."""
 
-    def __init__(self, routes: dict[str, bytes], status: dict[str, int] | None = None):
+    def __init__(self, routes: dict[str, bytes], status: dict[str, int] | None = None,
+                 types: dict[str, str] | None = None):
         self.routes = routes
         self.status = status or {}  # url -> an HTTP error status served instead
+        self.types = types or {}  # url -> Content-Type served (default by suffix)
         self.calls: list[str] = []
 
     def get(self, url, **_):
@@ -78,8 +80,11 @@ class FakeFetcher:
             raise requests.HTTPError(f"404 for {url}", response=resp)
         resp.status_code = 200
         resp._content = self.routes[url]
-        resp.headers["Content-Type"] = ("application/json" if url.endswith(".json")
-                                        else "text/html" if url.endswith(".htm") else "text/plain")
+        resp.headers["Content-Type"] = self.types.get(url) or (
+            "application/json" if url.endswith(".json")
+            else "text/html" if url.endswith(".htm") else "text/plain")
+        # as requests does when it builds a response: ISO-8859-1 for text/* with no charset
+        resp.encoding = requests.utils.get_encoding_from_headers(resp.headers)
         return resp
 
     def get_text(self, url, **kw):  # pragma: no cover - the pipeline only calls get()
@@ -253,11 +258,11 @@ def test_crash_between_md_and_manifest_redoes_that_filing(corpus, monkeypatch):
     real_save = Storage.save_records
     calls = {"n": 0}
 
-    def crashing_save(self, records, *, dry_run=True):
+    def crashing_save(self, records, *, dry_run=True, **kw):
         calls["n"] += 1
         if calls["n"] == 2:  # the 1999 filing: its .md is on disk, its row is not saved
             raise OSError("killed between the .md write and the manifest write")
-        return real_save(self, records, dry_run=dry_run)
+        return real_save(self, records, dry_run=dry_run, **kw)
 
     monkeypatch.setattr(Storage, "save_records", crashing_save)
     with pytest.raises(OSError):
@@ -278,7 +283,7 @@ def test_refused_conversion_counted_and_not_written(corpus, monkeypatch):
 
     def lossy(html, *, max_html_bytes):
         out = real(html, max_html_bytes=max_html_bytes)
-        return out.split("Item 1A.")[0] if b"Acme makes" in html else out
+        return out.split("Acme makes")[0] if b"Acme makes" in html else out  # > 20 words lost
 
     monkeypatch.setattr(convert_mod, "html_to_markdown", lossy)
     rep, _ = _run(cfg, storage)
@@ -411,7 +416,8 @@ def test_cli_dry_run_prints_the_summary(corpus, tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert rc == 0
     assert ("filings-markdown [DRY-RUN (nothing written)] — converted=0 skipped=0 "
-            "would-convert=2 refused=0 errors=0 requests=0 fetched=0B markdown=0B") in out
+            "would-convert=2 refused=0 errors=0 no-items=0 left-by-limit=0 requests=0 fetched=0B "
+            "markdown=0B") in out
     report = json.loads((tmp_path / "data" / "runs.jsonl").read_text().splitlines()[-1])
     assert report["command"] == "filings-markdown"
     assert report["totals"]["docs_new"] == 2
@@ -425,7 +431,7 @@ def test_cli_write_uses_the_fetcher_and_reports(corpus, tmp_path, monkeypatch, c
     out = capsys.readouterr().out
     assert rc == 0
     assert "filings-markdown [WROTE] — converted=1 skipped=0 would-convert=0 refused=0 " \
-           "errors=0 requests=15 " in out
+           "errors=0 no-items=0 left-by-limit=0 requests=15 " in out
     report = json.loads((tmp_path / "data" / "runs.jsonl").read_text().splitlines()[-1])
     assert report["outcome"] == "ok" and report["totals"]["docs_new"] == 1
 
@@ -529,7 +535,7 @@ def test_trail_is_written_per_filing_even_if_the_run_dies(corpus, monkeypatch):
     del routes[INDEX_2024]  # the first (newest) filing fails
     real_save = Storage.save_records
 
-    def dying_save(self, records, *, dry_run=True):
+    def dying_save(self, records, *, dry_run=True, **kw):
         raise KeyboardInterrupt  # the 1999 filing: the process is killed
 
     monkeypatch.setattr(Storage, "save_records", dying_save)
@@ -684,7 +690,7 @@ def test_reconversion_crash_leaves_old_hash_then_is_redone(corpus, monkeypatch):
     (cfg.data_dir / rec.markdown_path).write_text("tampered")
     real_save = Storage.save_records
 
-    def crash(self, records, *, dry_run=True):
+    def crash(self, records, *, dry_run=True, **kw):
         raise OSError("killed before the manifest write")
 
     monkeypatch.setattr(Storage, "save_records", crash)
@@ -769,3 +775,155 @@ def test_same_name_entries_are_told_apart_by_sequence(tmp_path):
     marks = [(s["seq"], s["name"], s["kept"], s["reason"]) for s in rec.sources[:3]]
     assert marks == [(1, "doc1.txt", "markdown", None), (2, "doc3.txt", "skipped", "empty"),
                      (3, "doc3.txt", "markdown", None)]
+
+
+
+# ---- final-review fix wave ----
+
+def _index_with_txt_exhibit() -> bytes:
+    return (FIX / "index_2024.htm").read_bytes().replace(
+        b"a10-kexhibit4109282024.htm", b"a10-kexhibit4109282024.txt")
+
+
+def _txt_routes(body: bytes) -> dict[str, bytes]:
+    routes = _routes()
+    routes[INDEX_2024] = _index_with_txt_exhibit()
+    routes[f"{BASE_2024}/a10-kexhibit4109282024.txt"] = body
+    return routes
+
+
+def test_txt_by_url_is_decoded_with_the_fetcher_rule(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    body = "Exhibit 4.1 caf\xe9 cr\xe8me agreement between the parties.\r\n".encode("cp1252")
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(_txt_routes(body)))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    assert "café crème" in md and "\ufffd" not in md and "\r" not in md
+    entry = next(s for s in rec.sources if s["name"] == "a10-kexhibit4109282024.txt")
+    assert entry["sha256"] == hashlib.sha256(body).hexdigest()  # the original bytes
+
+
+def test_txt_with_replacement_characters_is_refused(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    url = f"{BASE_2024}/a10-kexhibit4109282024.txt"
+    fetcher = FakeFetcher(_txt_routes(b"Exhibit caf\xe9 words"),
+                          types={url: "text/plain; charset=utf-8"})  # declared, and wrong
+    rep, _ = _run(cfg, storage, fetcher=fetcher)
+    assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
+
+
+def test_wrapped_txt_with_html_body_is_converted_as_html(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    body = (b"<DOCUMENT>\n<TYPE>EX-4.1\n<SEQUENCE>2\n<FILENAME>a.txt\n<TEXT>\n"
+            b"<HTML><BODY><P>Exhibit words of the indenture here.</P></BODY></HTML>\n"
+            b"</TEXT>\n</DOCUMENT>\n")
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(_txt_routes(body)))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    assert "Exhibit words of the indenture here." in md
+    assert "<html" not in md.lower() and "<p>" not in md.lower()
+
+
+def test_filing_with_no_item_is_counted(corpus):
+    cfg, storage = corpus
+    rep, _ = _run(cfg, storage)
+    rec = next(r for r in storage.load_manifest(CIK).values() if r.accession == ACC_1999)
+    assert rep.no_items == 1 and rep.no_items_items == [rec.doc_id]
+    assert rep.converted == 2  # still written
+
+
+def test_overwrite_reconverts_up_to_date_filings(corpus):
+    cfg, storage = corpus
+    _run(cfg, storage)
+    rep, fetcher = _run(cfg, storage, overwrite=True)
+    assert rep.converted == 2 and rep.skipped == 0 and INDEX_2024 in fetcher.calls
+    files = _raw_files(cfg)
+    assert all(p.name.endswith((".md", ".sections.json")) for p in files)
+    assert verify(cfg, check_hashes=True) == []
+    dry, fetcher = _run(cfg, storage, dry_run=True, overwrite=True)
+    assert dry.would_convert == 2 and fetcher.calls == []
+
+
+def test_filings_left_by_the_limit_are_counted(corpus):
+    cfg, storage = corpus
+    rep, _ = _run(cfg, storage, limit=1)
+    assert rep.converted == 1 and rep.left_by_limit == 1
+    dry, _ = _run(cfg, storage, dry_run=True, limit=0)
+    assert dry.left_by_limit == 1 and dry.skipped == 1
+
+
+def test_markdown_row_writes_unknown_accepted_at_as_null(corpus):
+    cfg, storage = corpus
+    storage.save_records([_record("0000320193-05-000001", date(2005, 1, 1),
+                                  date(2004, 9, 30))], dry_run=False)
+    _run(cfg, storage, year_min=1999, year_max=2024)  # the 2005 one: 404, not written
+    rows = _rows(cfg)
+    assert "accepted_at" in rows[ACC_1999] and rows[ACC_1999]["accepted_at"] is None
+    assert "accepted_at" not in rows["0000320193-05-000001"]  # no Markdown: row unchanged
+
+
+def test_filings_markdown_saves_manifests_durably(corpus, monkeypatch):
+    import company_corpus.storage as storage_mod
+    cfg, storage = corpus
+    real = storage_mod._atomic_write_text
+    seen: list[tuple[str, bool]] = []
+
+    def spy(path, data, **kw):
+        seen.append((Path(path).name, kw.get("durable", False)))
+        return real(path, data, **kw)
+
+    monkeypatch.setattr(storage_mod, "_atomic_write_text", spy)
+    _run(cfg, storage)
+    manifest_writes = [d for name, d in seen if name == f"{CIK}.jsonl"]
+    assert manifest_writes and all(manifest_writes)
+    seen.clear()
+    storage.save_records([_record("0000320193-05-000001", date(2005, 1, 1), date(2004, 9, 30))],
+                         dry_run=False)  # other commands: unchanged
+    assert [d for name, d in seen if name == f"{CIK}.jsonl"] == [False]
+
+
+@pytest.mark.parametrize("content", ["", "\n\n", '{"truncated": '])
+def test_damaged_manifest_is_refused_loudly(corpus, content):
+    from company_corpus.storage import ManifestUnreadable
+    cfg, storage = corpus
+    cfg.manifest_file(CIK).write_text(content)
+    with pytest.raises(ManifestUnreadable, match=CIK):
+        _run(cfg, storage)
+    with pytest.raises(ManifestUnreadable):
+        _run(cfg, storage, dry_run=True)
+
+
+def test_new_conversion_parameters_validated():
+    assert Config().conversion_missing_words_tolerance == 20
+    assert Config().conversion_max_replacement_chars == 0
+    for bad in (-1, True, 1.5):
+        with pytest.raises(ValueError, match="conversion_missing_words_tolerance"):
+            Config(conversion_missing_words_tolerance=bad)
+        with pytest.raises(ValueError, match="conversion_max_replacement_chars"):
+            Config(conversion_max_replacement_chars=bad)
+
+
+def test_conversion_tolerances_recorded_in_the_sidecar(tmp_path):
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=7,
+                              conversion_max_replacement_chars=3)
+    _run(cfg, storage)
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    conv = json.loads((cfg.data_dir / rec.sections_path).read_text())["conversion"]
+    assert conv["missing_words_tolerance"] == 7 and conv["max_replacement_chars"] == 3
+
+
+def test_cli_overwrite_and_summary_counts(corpus, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COMPANY_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(_routes()))
+    assert _cli(tmp_path, "--write", "--limit", "1") == 0
+    out = capsys.readouterr().out
+    assert "no-items=0 left-by-limit=1 " in out
+    assert _cli(tmp_path, "--write", "--overwrite") == 0
+    out = capsys.readouterr().out
+    assert "converted=2 skipped=0" in out and "no-items=1 " in out
+    report = json.loads((tmp_path / "data" / "runs.jsonl").read_text().splitlines()[-1])
+    details = report["details"]["filings_markdown"]
+    assert details["no_items"] == 1 and len(details["no_items_doc_ids"]) == 1
+    assert details["left_by_limit"] == 0

@@ -202,6 +202,14 @@ class Config:
     #: An HTML document larger than this many bytes is refused (``too_large``), never
     #: truncated. Same default as ``live.documents.MAX_HTML_BYTES``. Must be > 0.
     max_html_bytes: int = 20_000_000
+    #: A document under ``conversion_min_word_ratio`` is refused only when more than this many
+    #: words are missing: an absolute tolerance for short documents, where one dropped
+    #: signature line moves the ratio (a real EX-31 measures 0.989). Must be an int >= 0.
+    conversion_missing_words_tolerance: int = 20
+    #: A text document (``.txt``, SGML part) with more than this many U+FFFD characters
+    #: (bytes the charset rule could not decode) is refused: the word ratio of a text is 1.0
+    #: by construction and cannot see them. Must be an int >= 0.
+    conversion_max_replacement_chars: int = 0
     #: ``filings-markdown`` stops after this many consecutive network or unexpected errors
     #: (counted after the fetcher's own retries; an issuer whose submissions JSON fails counts
     #: once; a 404 or an accession missing from that JSON does not count; a converted or refused
@@ -277,6 +285,10 @@ class Config:
         if isinstance(self.max_html_bytes, bool) or not isinstance(self.max_html_bytes, int) \
                 or self.max_html_bytes <= 0:
             raise ValueError(f"max_html_bytes must be a positive int, got {self.max_html_bytes!r}")
+        for name in ("conversion_missing_words_tolerance", "conversion_max_replacement_chars"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be an int >= 0, got {value!r}")
         if isinstance(self.filings_md_max_consecutive_errors, bool) \
                 or not isinstance(self.filings_md_max_consecutive_errors, int) \
                 or self.filings_md_max_consecutive_errors < 1:

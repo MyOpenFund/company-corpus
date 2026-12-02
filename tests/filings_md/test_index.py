@@ -111,3 +111,29 @@ def test_size_column_read_but_not_part_of_equality():
         name="aapl-20240928.htm", type="10-K", description="10-K",
         url=f"{BASE}/aapl-20240928.htm", sequence=1)
     assert _index("index_1999.htm")[0].size == 319684  # nameless old rows keep their size
+
+
+ATT_BASE = "https://www.sec.gov/Archives/edgar/data/732717/000073271701000019"
+
+
+def test_document_name_comes_from_the_href_not_the_link_text():
+    # AT&T 10-K 0000732717-01-000019: the page shows "0001.htm", the file is
+    # "0000732717-01-000019-0001.htm" (the link text gives a permanent 404).
+    docs = parse_index_page((FIX / "index_att_2001.htm").read_text(), base_url=ATT_BASE)
+    primary = docs[0]
+    assert (primary.name, primary.type, primary.sequence) == (
+        "0000732717-01-000019-0001.htm", "10-K", 1)
+    assert primary.url == f"{ATT_BASE}/0000732717-01-000019-0001.htm"
+    assert docs[1].name == "exh3a.htm"
+    assert text_documents(docs, primary_type="10-K")[0].name == "0000732717-01-000019-0001.htm"
+
+
+def test_href_outside_the_filing_folder_falls_back_to_the_link_text():
+    html = ('<table class="tableFile"><tr><th>Seq</th><th>Description</th><th>Document</th>'
+            '<th>Type</th><th>Size</th></tr><tr><td>1</td><td>10-K</td>'
+            '<td><a href="/Archives/edgar/data/1/0000000001-01-000001/other.htm">a.htm</a></td>'
+            '<td>10-K</td><td>10</td></tr><tr><td>2</td><td>EX-1</td>'
+            '<td><a href="/ix?doc=/Archives/edgar/data/320193/000032019324000123/b.htm">b.htm</a>'
+            '</td><td>EX-1</td><td>10</td></tr></table>')
+    docs = parse_index_page(html, base_url=BASE)
+    assert [d.name for d in docs] == ["a.htm", "b.htm"]

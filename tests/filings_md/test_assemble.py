@@ -1,6 +1,8 @@
 import hashlib
 from datetime import date
 
+import pytest
+
 from company_corpus import __version__
 from company_corpus.filings_md import SourceDoc
 from company_corpus.filings_md.assemble import assemble_filing, filing_title
@@ -26,7 +28,7 @@ def _docs():
 
 
 def _run(docs=None, form="10-K"):
-    return assemble_filing(docs or _docs(), form=form, title="T")
+    return assemble_filing(docs or _docs(), form=form, title="T", min_word_ratio=0.98)
 
 
 def test_sections_tile_the_markdown():
@@ -115,3 +117,8 @@ def test_filing_title():
 def test_filing_title_without_a_period():
     assert filing_title("Acme", "10-K405", None, "1999-12-08") == "Acme 10-K405, filed 1999-12-08"
     assert filing_title("Acme", "10-K", "", date(1999, 12, 8)) == "Acme 10-K, filed 1999-12-08"
+
+
+def test_min_word_ratio_is_required():
+    with pytest.raises(TypeError):
+        assemble_filing(_docs(), form="10-K", title="T")
