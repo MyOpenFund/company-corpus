@@ -53,9 +53,11 @@ from .convert import (
 from .index import (
     FilingIndexError,
     SourceDoc,
+    decode_response,
     needs_complete_submission,
     parse_index_page,
-    sgml_documents,
+    part_bytes,
+    sgml_texts,
     text_documents,
 )
 
@@ -161,9 +163,10 @@ class _Refused(Exception):
 @dataclass
 class _Doc:
     source: SourceDoc
-    data: bytes
+    data: bytes  # the inventoried bytes (sha256, size)
     kind: str | None  # convert_document's kind: None = by the name's suffix
     text: str | None = None  # decoded text of a text document (the fetcher's charset rule)
+    html: bytes | None = None  # bytes converted as HTML when not ``data`` (a .txt's body)
 
 
 def _in_years(rec: FilingRecord, year_min: int | None, year_max: int | None) -> bool:
@@ -248,13 +251,18 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
                              description="Complete submission text file",
                              url=f"{base}/{rec.accession}.txt", sequence=0)
     resp = fetcher.get(complete.url)
+    submission, encoding = decode_response(resp)
     try:
-        parts = sgml_documents(_decode_text(resp), accession=rec.accession)
+        parts = sgml_texts(submission, accession=rec.accession)
     except FilingIndexError as exc:
         raise _Refused("no_primary", str(exc)) from None
-    bodies = dict(parts)
+    # A part's bytes are its original bytes (the text encoded back with the charset it was
+    # decoded with): HTML conversion then reads them under the part's own <meta charset>, and
+    # refetch (``sgml_documents``) re-splits to the same hashes.
+    texts = dict(parts)
+    bodies = {d: part_bytes(text, encoding) for d, text in parts}
     chosen = _ordered([d for d, _ in parts], rec)
-    sources = [_source_row(d, kept=d in chosen, data=body, size=None) for d, body in parts]
+    sources = [_source_row(d, kept=d in chosen, data=bodies[d], size=None) for d, _ in parts]
     sources.append(_source_row(complete, kept=False, data=resp.content, size=complete.size))
     docs = []
     for d in chosen:
@@ -262,7 +270,7 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
         # SGML names are often invented (doc<seq>.txt): the body decides, unless it is named .htm.
         kind = None if d.name.lower().endswith(_HTML_SUFFIXES) else (
             "html" if looks_like_html(body) else "text")
-        docs.append(_Doc(d, body, kind))
+        docs.append(_Doc(d, body, kind, text=texts[d] if kind == "text" else None))
     return docs, sources
 
 
@@ -272,10 +280,11 @@ def _fetched(doc: SourceDoc, resp) -> _Doc:
     its body opens an HTML document, that body is converted as HTML."""
     if doc.name.lower().endswith(_HTML_SUFFIXES):
         return _Doc(doc, resp.content, None)
-    text = _decode_text(resp)
+    text, encoding = decode_response(resp)
     body = unwrap_edgar_document(text)
-    if looks_like_html(body.encode("utf-8")):
-        return _Doc(doc, resp.content, "html", text=body)
+    html = part_bytes(body, encoding)  # the body's original bytes: its own <meta charset> holds
+    if looks_like_html(html):
+        return _Doc(doc, resp.content, "html", html=html)
     return _Doc(doc, resp.content, "text", text=text)
 
 
@@ -287,14 +296,13 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
         try:
             # An HTML body found inside a .txt is converted from that body; the inventory keeps
             # the hash of the bytes as fetched.
-            html_body = doc.kind == "html" and doc.text is not None
             conv = convert_document(
-                doc.source.name, doc.text.encode("utf-8") if html_body else doc.data,
+                doc.source.name, doc.html if doc.html is not None else doc.data,
                 max_html_bytes=config.max_html_bytes,
                 min_word_ratio=config.conversion_min_word_ratio,
                 missing_words_tolerance=config.conversion_missing_words_tolerance,
                 max_replacement_chars=config.conversion_max_replacement_chars,
-                kind=doc.kind, text=None if html_body else doc.text)
+                kind=doc.kind, text=doc.text)
         except ConversionRefused as exc:
             if exc.reason == "empty" and position > 0:  # an empty exhibit is left out
                 entry = by_key[(doc.source.sequence, doc.source.name)]

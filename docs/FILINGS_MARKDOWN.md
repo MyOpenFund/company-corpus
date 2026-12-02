@@ -82,7 +82,9 @@ The parts of a split complete submission (before ~2001) have an **empty `url`**:
 URL of their own, their source is the complete submission (the `.txt` row of the same
 inventory, `kept: skipped`). A consumer that needs a source URL for such a part falls back to
 the row's `document_url` or to that complete submission URL; `refetch` downloads the `.txt` and
-splits it again.
+splits it again. The inventory sha256 of a split part is the sha256 of the part's original bytes
+(its text encoded back with the charset the `.txt` was decoded with), and those bytes are what an
+HTML part is converted from, so its own `<meta charset>` holds.
 
 `accepted_at` is EDGAR's acceptance time. The submissions JSON writes it in UTC (`…Z`); it is
 stored as that instant in New York time with its offset (`Config.accepted_at_zone`). Old filings

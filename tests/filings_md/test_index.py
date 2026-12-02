@@ -137,3 +137,13 @@ def test_href_outside_the_filing_folder_falls_back_to_the_link_text():
             '</td><td>EX-1</td><td>10</td></tr></table>')
     docs = parse_index_page(html, base_url=BASE)
     assert [d.name for d in docs] == ["a.htm", "b.htm"]
+
+
+def test_sgml_parts_are_the_original_bytes_in_the_decoding_charset():
+    raw = (FIX / "sgml_1999.txt").read_bytes().replace(
+        b"Plain text exhibit.", "Plain caf\xe9 cr\xe8me exhibit.".encode("latin-1"))
+    text = raw.decode("iso-8859-1")
+    out = sgml_documents(text, encoding="ISO-8859-1")
+    assert out[1][1] == "Plain caf\xe9 cr\xe8me exhibit.\nSecond line.".encode("latin-1")
+    assert out[1][1] in raw  # the part's own bytes
+    assert sgml_documents(text)[1][1] == out[1][1].decode("latin-1").encode("utf-8")  # default

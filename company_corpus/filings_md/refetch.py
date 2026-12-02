@@ -24,7 +24,7 @@ from ..config import Config
 from ..http import Fetcher
 from ..models import FilingRecord
 from ..storage import Storage
-from .index import sgml_documents
+from .index import decode_response, sgml_documents
 
 __all__ = ["RefetchMismatch", "find_record", "refetch_sources"]
 
@@ -109,8 +109,9 @@ def refetch_sources(doc_id: str, *, config: Config, fetcher: Fetcher, out_dir: P
                              "the inventory has no hashed complete submission to split")
         raw = fetcher.get(complete["url"])
         _check(complete, raw.content)
+        text, encoding = decode_response(raw)  # split exactly as filings-markdown did
         parts = {(d.sequence, d.name): body
-                 for d, body in sgml_documents(Fetcher._decode(raw), accession=rec.accession)}
+                 for d, body in sgml_documents(text, accession=rec.accession, encoding=encoding)}
         for s in split:
             body = parts.get((s.get("seq"), s.get("name")))
             if body is None:

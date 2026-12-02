@@ -1019,3 +1019,50 @@ def test_cli_overwrite_and_summary_counts(corpus, tmp_path, monkeypatch, capsys)
     details = report["details"]["filings_markdown"]
     assert details["no_items"] == 1 and len(details["no_items_doc_ids"]) == 1
     assert details["left_by_limit"] == 0
+
+
+# ---- follow-up: charsets ----
+
+_META_LATIN1 = b'<META http-equiv="Content-Type" content="text/html; charset=iso-8859-1">'
+
+
+def _latin1_html(meta: bool) -> bytes:
+    return (b"<HTML><HEAD>" + (_META_LATIN1 if meta else b"") + b"</HEAD><BODY>"
+            b"<P>Exhibit caf\xe9 cr\xe8me agreement between the parties.</P></BODY></HTML>")
+
+
+@pytest.mark.parametrize("meta", [True, False])
+def test_wrapped_txt_latin1_html_body_keeps_its_accents(tmp_path, meta):
+    cfg, storage = _only_2024(tmp_path)
+    body = (b"<DOCUMENT>\n<TYPE>EX-4.1\n<SEQUENCE>2\n<FILENAME>a.txt\n<TEXT>\n"
+            + _latin1_html(meta) + b"\n</TEXT>\n</DOCUMENT>\n")
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(_txt_routes(body)))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    assert "café crème" in md and "Ã" not in md
+    entry = next(s for s in rec.sources if s["name"] == "a10-kexhibit4109282024.txt")
+    assert entry["sha256"] == hashlib.sha256(body).hexdigest()  # the bytes as fetched
+
+
+def _latin1_sgml(meta: bool) -> bytes:
+    return (FIX / "sgml_1999.txt").read_bytes().replace(
+        b"<HTML><BODY>Annual report body.</BODY></HTML>", _latin1_html(meta))
+
+
+@pytest.mark.parametrize("meta", [True, False])
+def test_sgml_latin1_html_part_keeps_its_accents(tmp_path, meta):
+    cfg = Config(data_dir=tmp_path / "d")
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_1999)], dry_run=False)
+    routes = _routes()
+    sgml = _latin1_sgml(meta)
+    routes[f"{BASE_1999}/{ACC_1999}.txt"] = sgml
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    md = (cfg.data_dir / rec.markdown_path).read_text()
+    assert "café crème" in md and "Ã" not in md
+    assert "Plain text exhibit." in md  # text parts unchanged
+    primary = next(s for s in rec.sources if s["seq"] == 1)
+    assert primary["sha256"] == hashlib.sha256(_latin1_html(meta)).hexdigest()  # original bytes

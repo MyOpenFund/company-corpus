@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
+from ..http import Fetcher
 from ..live.documents import _cell_text
 from ..submission import parse_submission
 
@@ -136,16 +137,38 @@ def text_documents(docs: list[SourceDoc], *, primary_type: str,
     return out
 
 
-def sgml_documents(submission: str, *, accession: str = "") -> list[tuple[SourceDoc, bytes]]:
-    """The documents of a complete submission ``.txt`` with their bodies (UTF-8). ``name`` is
+def decode_response(resp) -> tuple[str, str]:
+    """A text response decoded with the fetcher's charset rule (``Fetcher._decode``), and the
+    charset it was decoded with (``resp.encoding``; UTF-8 when unset)."""
+    text = Fetcher._decode(resp)
+    return text, resp.encoding or "utf-8"
+
+
+def part_bytes(text: str, encoding: str) -> bytes:
+    """A split part's bytes: its decoded text encoded back with the charset the complete
+    submission was decoded with, i.e. the part's original bytes (ISO-8859-1 round-trips any
+    byte). Characters the charset cannot hold (U+FFFD of a lossy decode) become ``?``."""
+    return text.encode(encoding, errors="replace")
+
+
+def sgml_texts(submission: str, *, accession: str = "") -> list[tuple[SourceDoc, str]]:
+    """The documents of a complete submission ``.txt`` with their decoded text. ``name`` is
     ``<FILENAME>`` or ``doc<sequence>.txt``; ``url`` is empty. Raises :class:`FilingIndexError`
     when the submission holds no document."""
     out = []
     for position, d in enumerate(parse_submission(submission), start=1):
         sequence = _int(d.sequence) or position
         out.append((SourceDoc(name=d.filename or f"doc{sequence}.txt", type=d.type,
-                              description=d.description, url="", sequence=sequence),
-                    d.text.encode("utf-8")))
+                              description=d.description, url="", sequence=sequence), d.text))
     if not out:
         raise FilingIndexError(f"no document in the complete submission of filing {accession or '?'}")
     return out
+
+
+def sgml_documents(submission: str, *, accession: str = "",
+                   encoding: str = "utf-8") -> list[tuple[SourceDoc, bytes]]:
+    """The documents of a complete submission ``.txt`` (see :func:`sgml_texts`) with their
+    bodies as bytes in ``encoding``: pass the charset ``submission`` was decoded with to get
+    each part's original bytes (:func:`part_bytes`)."""
+    return [(d, part_bytes(text, encoding))
+            for d, text in sgml_texts(submission, accession=accession)]
