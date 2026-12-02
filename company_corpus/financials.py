@@ -935,15 +935,17 @@ def _standalone_quarter(
     if fy is None:
         return None
     if q4_rule == "ytd9":
-        # The FY-end quarter (Q4) = FY total - the 9-month YTD of the same fiscal year, the one
-        # ending ~one quarter earlier and sharing the FY's start. Starts unknown on either side:
-        # the 9M ending in that window, if there is exactly one.
+        # The FY-end quarter (Q4) = FY total - the 9-month YTD of the same fiscal year, ending
+        # 80-100 days before the FY end. Exactly one such 9M: use it, whatever its start (52/53-week
+        # filers tag it a few days off the FY start: ConAgra 05-28 vs 05-30). Several: the start
+        # only separates them, keeping those that share the FY start (a start unknown on either
+        # side is not filtered); exactly one left -> use it, else None. Never "the latest".
         ytd9 = series.ytd9.get(key, {})
         fy_start = series.annual_start.get(key, {}).get(end)
         ytd9_start = series.ytd9_start.get(key, {})
-        q3_ends = [q3_end for q3_end in ytd9
-                   if 80 <= (end - q3_end).days <= 100
-                   and (fy_start is None or ytd9_start.get(q3_end) in (None, fy_start))]
+        q3_ends = [q3_end for q3_end in ytd9 if 80 <= (end - q3_end).days <= 100]
+        if len(q3_ends) > 1 and fy_start is not None:
+            q3_ends = [q3_end for q3_end in q3_ends if ytd9_start.get(q3_end) in (None, fy_start)]
         return fy - ytd9[q3_ends[0]] if len(q3_ends) == 1 else None
     quarters = {q: v for q, v in series.quarterly.get(key, {}).items() if (key, q) not in blocked}
     prior = sorted(q for q in quarters if 0 < (end - q).days < _PRIOR_QUARTERS_DAYS)[-3:]

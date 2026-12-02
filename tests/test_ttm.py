@@ -293,9 +293,20 @@ def test_fy_minus_9m_never_takes_the_latest_by_default():
     assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) == 100.0
 
 
-def test_no_9m_sharing_the_start_gives_none():
-    s = _fy_9m({date(2020, 9, 30): 290.0}, {date(2020, 9, 30): date(2019, 12, 29)})
+def test_no_9m_sharing_the_start_among_several_gives_none():
+    s = _fy_9m({date(2020, 9, 30): 290.0, date(2020, 9, 27): 295.0},
+               {date(2020, 9, 30): date(2019, 12, 29), date(2020, 9, 27): date(2019, 12, 30)})
     assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) is None
+
+
+def test_lone_9m_with_a_start_a_few_days_off_still_gives_q4():
+    """ConAgra (52/53-week): FY starts 2011-05-30, its only 9M starts 2011-05-28."""
+    end = date(2012, 5, 27)
+    s = FlowSeries(quarterly={}, annual={"revenue": {end: 400.0}},
+                   ytd9={"revenue": {date(2012, 2, 26): 300.0}},
+                   annual_start={"revenue": {end: date(2011, 5, 30)}},
+                   ytd9_start={"revenue": {date(2012, 2, 26): date(2011, 5, 28)}})
+    assert _standalone_quarter(s, "revenue", end) == 100.0
 
 
 def test_without_starts_a_single_9m_still_works_several_give_none():
