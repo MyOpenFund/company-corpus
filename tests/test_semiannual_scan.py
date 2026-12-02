@@ -114,3 +114,20 @@ def test_scan_reports_ambiguity_counts(tmp_path):
     assert gaps and set(gaps) >= {"net_margin", "net_margin_ttm"}
     assert all(isinstance(n, int) and n > 0 for n in gaps.values())
     assert issuer["agreed_within_rounding"] == 0
+
+
+def test_scan_counts_a_quarter_recovered_by_the_rounding_tolerance(tmp_path):
+    """The fiscal-year change of ``_ambiguous_q4_rows`` with a new 6M of 446: 9M - 6M = 207 and
+    FY - 9M = 206, one rounding unit apart, so they agree (no record, one recovered)."""
+    from decimal import Decimal
+
+    from tests.concepts.test_store_summaries import _ambiguous_q4_rows, _facts_of
+    rows = [{**r, "value": Decimal(446)} if r["frequency"] == "semiannual"
+            and r["period_start"].month == 4 else r for r in _ambiguous_q4_rows()]
+    facts = {"entityName": "Synthetic", **_facts_of(rows)}
+    _issuer(tmp_path / "data", "0000000001", json.dumps(facts))
+    code, result = _run(tmp_path)
+    issuer = result["issuers"]["0000000001"]
+    assert code == 0, issuer
+    assert issuer["agreed_within_rounding"] == 1
+    assert issuer["ambiguous_records"] == 0
