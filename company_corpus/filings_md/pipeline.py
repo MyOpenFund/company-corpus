@@ -1,0 +1,502 @@
+"""``filings-markdown``: build each filing's Markdown and sections sidecar from EDGAR.
+
+For every selected record of the issuers' manifests (A1 by default), in order:
+
+1. skip it when ``markdown_path``, ``markdown_sha256``, ``sections_path`` and
+   ``sections_sha256`` are set and both files on disk hash to their stored values (zero
+   requests);
+2. in a dry run, count it ``would_convert`` and fetch nothing (not even the submissions JSON);
+3. read the issuer's acceptance times (one submissions-JSON call per issuer, cached for the
+   run); an accession absent from it is an error and nothing is fetched for it;
+4. fetch its ``<accession>-index.htm`` and its text documents (pre-2001 filings: the complete
+   submission ``.txt``, split into its documents; a document whose body is HTML is converted
+   as HTML). An HTML document whose index Size is over ``Config.max_html_bytes`` refuses the
+   filing before any document is downloaded;
+5. convert each document. ``low_word_ratio`` or ``too_large`` on any document, or any refusal
+   of the primary, refuses the filing (``refused[reason]``): nothing is written and the run
+   goes on. An empty exhibit is left out (``kept: "skipped"``, ``reason: "empty"``);
+6. assemble the Markdown and the sidecar (with ``accepted_at``) and write ``<doc_id>.md`` and
+   ``<doc_id>.sections.json`` atomically and durably (fsync) under the record's raw dir;
+7. set the record's pointers and both hashes (always together), ``accepted_at`` and the
+   ``sources`` inventory, and save the manifest (once per filing, so an interrupted run keeps
+   every filing saved before it).
+
+Errors and refusals are appended to the error trail as they happen. The run stops after
+``Config.filings_md_max_consecutive_errors`` errors in a row (``MarkdownReport.aborted``).
+The original document bytes are never written to disk; their sha256 and size are kept in the
+sidecar and in the manifest's ``sources`` inventory.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import sys
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+from ..config import Config
+from ..http import Fetcher
+from ..models import FilingRecord, index_url
+from ..storage import ManifestUnreadable, Storage, _atomic_write_text, text_sha256
+from ..taxonomy import FormType
+from .accepted import acceptance_datetimes
+from .assemble import assemble_filing, filing_title
+from .convert import (
+    ConversionRefused,
+    convert_document,
+    looks_like_html,
+    unwrap_edgar_document,
+)
+from .index import (
+    FilingIndexError,
+    SourceDoc,
+    needs_complete_submission,
+    parse_index_page,
+    sgml_documents,
+    text_documents,
+)
+
+log = logging.getLogger(__name__)
+
+#: The error-trail ``source`` of a fetch or parse error (charged to the SEC row of the report).
+TRAIL_SOURCE = "filings-markdown"
+#: The error-trail ``source`` of a refusal: the corpus's own decision, a local source
+#: (``source_codes.LOCAL_SOURCES``) counted as a local refusal of the run.
+REFUSAL_SOURCE = "filings_md"
+
+_SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik}.json"
+_HTML_SUFFIXES = (".htm", ".html")
+
+#: The fetcher's own charset rule for text bodies (declared charset, else strict UTF-8, ...).
+_decode_text = Fetcher._decode
+
+
+@dataclass
+class MarkdownReport:
+    """Aggregate outcome of a ``filings-markdown`` run.
+
+    ``refused`` maps a reason (``too_large``, ``low_word_ratio``, ``replacement_chars``,
+    ``empty``, ``no_primary``) to the number of filings refused for it; ``refused_items`` names them. ``requests`` counts
+    every HTTP request this run sent through its fetcher (index pages, documents, complete
+    submissions, submissions JSON pages; a transient failure the fetcher retried counts once)
+    and ``bytes_fetched`` the bytes of their bodies; ``markdown_bytes`` the Markdown written.
+    ``aborted`` says why the run stopped early (None when it walked the whole selection);
+    ``trail_write_failures`` counts error-trail rows that could not be appended.
+    ``no_items`` counts the filings written whose Markdown has no Item section (an
+    unrecognised layout: the RAG gets ``Other`` sections only), ``no_items_items`` names them;
+    ``left_by_limit`` counts the filings ``--limit`` left for a later run.
+    ``empty_manifests`` counts the issuers whose manifest file is empty (skipped, named in
+    ``empty_manifest_ciks``); a manifest that does not parse is an error of its issuer
+    (``errors``, ``manifest_errors``), never read as "no record".
+    """
+
+    converted: int = 0
+    skipped: int = 0
+    would_convert: int = 0
+    refused: dict[str, int] = field(default_factory=dict)
+    errors: int = 0
+    requests: int = 0
+    bytes_fetched: int = 0
+    markdown_bytes: int = 0
+    error_items: list[dict] = field(default_factory=list)
+    refused_items: list[dict] = field(default_factory=list)
+    aborted: str | None = None
+    trail_write_failures: int = 0
+    no_items: int = 0
+    no_items_items: list[str] = field(default_factory=list)
+    left_by_limit: int = 0
+    empty_manifests: int = 0
+    empty_manifest_ciks: list[str] = field(default_factory=list)
+    manifest_errors: int = 0
+
+    @property
+    def refused_total(self) -> int:
+        return sum(self.refused.values())
+
+
+class _CountingFetcher:
+    """Every request of the run goes through ``get``: counted, and its body size summed."""
+
+    def __init__(self, inner, report: MarkdownReport):
+        self._inner = inner
+        self._report = report
+
+    def get(self, url: str, **kw):
+        self._report.requests += 1  # before the call: a failed request was still sent
+        resp = self._inner.get(url, **kw)
+        self._report.bytes_fetched += len(resp.content)
+        return resp
+
+    def get_text(self, url: str, **kw) -> str:
+        return _decode_text(self.get(url, **kw))
+
+    def get_json(self, url: str, **kw):
+        return self.get(url, **kw).json()
+
+
+class _NamedError(Exception):
+    """A known per-filing condition (absent accession, empty index page, bad accession): an
+    error of that filing, never a sign the run should stop."""
+
+
+def _counts_toward_abort(exc: BaseException) -> bool:
+    """Network/HTTP failures (after the fetcher's retries) and unexpected exceptions count
+    toward ``Config.filings_md_max_consecutive_errors``; a 404 (one missing document) and a
+    :class:`_NamedError` do not."""
+    if isinstance(exc, _NamedError):
+        return False
+    response = getattr(exc, "response", None)
+    return getattr(response, "status_code", None) != 404
+
+
+class _Refused(Exception):
+    def __init__(self, reason: str, detail: str):
+        super().__init__(detail)
+        self.reason = reason
+
+
+@dataclass
+class _Doc:
+    source: SourceDoc
+    data: bytes
+    kind: str | None  # convert_document's kind: None = by the name's suffix
+    text: str | None = None  # decoded text of a text document (the fetcher's charset rule)
+
+
+def _in_years(rec: FilingRecord, year_min: int | None, year_max: int | None) -> bool:
+    y = rec.year
+    if year_min is not None and (y is None or y < year_min):
+        return False
+    return not (year_max is not None and (y is None or y > year_max))
+
+
+def _paths(storage: Storage, rec: FilingRecord) -> tuple[Path, Path]:
+    raw_dir = storage.raw_dir_for(rec)
+    return raw_dir / f"{rec.doc_id}.md", raw_dir / f"{rec.doc_id}.sections.json"
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _up_to_date(config: Config, rec: FilingRecord) -> bool:
+    """The record's Markdown and sidecar are on disk and hash to their stored values."""
+    pairs = ((rec.markdown_path, rec.markdown_sha256), (rec.sections_path, rec.sections_sha256))
+    for rel, expected in pairs:
+        if not (rel and expected):
+            return False
+        path = config.data_dir / rel
+        if not path.is_file() or _file_sha256(path) != expected:
+            return False
+    return True
+
+
+def _ordered(docs: list[SourceDoc], rec: FilingRecord) -> list[SourceDoc]:
+    """The text documents, primary first: the row typed as the record's own form, else the
+    lowest-sequence text document (``text_documents`` sorts by sequence). Raises
+    :class:`_Refused` ``no_primary`` when there is none."""
+    try:
+        out = text_documents(docs, primary_type=rec.sec_form, accession=rec.accession)
+    except FilingIndexError as exc:
+        raise _Refused("no_primary", str(exc)) from None
+    if not out:
+        raise _Refused("no_primary", f"no text document in filing {rec.accession}")
+    return out
+
+
+def _source_row(doc: SourceDoc, *, kept: bool, data: bytes | None, size: int | None) -> dict:
+    """One ``sources`` entry. ``data`` are the fetched bytes (None when not fetched): they give
+    ``sha256`` and ``bytes``; otherwise ``bytes`` is ``size`` (the index Size column)."""
+    return {"seq": doc.sequence, "type": doc.type, "name": doc.name, "url": doc.url,
+            "sha256": hashlib.sha256(data).hexdigest() if data is not None else None,
+            "bytes": len(data) if data is not None else size,
+            "kept": "markdown" if kept else "skipped", "reason": None}
+
+
+def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
+           ) -> tuple[list[_Doc], list[dict]]:
+    """The filing's text documents with their bytes (primary first), and the inventory."""
+    url = index_url(rec.cik, rec.accession)
+    if url is None:
+        raise _NamedError(f"not an EDGAR accession: {rec.accession!r}")
+    base = url.rsplit("/", 1)[0]
+    rows = parse_index_page(fetcher.get_text(url), base_url=base)
+    if not rows:
+        raise _NamedError(f"the index page lists no document: {url}")
+    if not needs_complete_submission(rows):
+        chosen = _ordered(rows, rec)
+        for d in chosen:  # refused before anything is downloaded
+            if d.name.lower().endswith(_HTML_SUFFIXES) and d.size is not None \
+                    and d.size > config.max_html_bytes:
+                raise _Refused("too_large", f"{d.name}: index Size {d.size} bytes > "
+                                            f"max_html_bytes={config.max_html_bytes}")
+        docs = [_fetched(d, fetcher.get(d.url)) for d in chosen]
+        data = {doc.source: doc.data for doc in docs}
+        sources = [_source_row(r, kept=r in data, data=data.get(r), size=r.size) for r in rows]
+        return docs, sources
+
+    complete = next((r for r in rows if r.name.lower().endswith(".txt") and not r.type), None)
+    if complete is None:
+        complete = SourceDoc(name=f"{rec.accession}.txt", type="",
+                             description="Complete submission text file",
+                             url=f"{base}/{rec.accession}.txt", sequence=0)
+    resp = fetcher.get(complete.url)
+    try:
+        parts = sgml_documents(_decode_text(resp), accession=rec.accession)
+    except FilingIndexError as exc:
+        raise _Refused("no_primary", str(exc)) from None
+    bodies = dict(parts)
+    chosen = _ordered([d for d, _ in parts], rec)
+    sources = [_source_row(d, kept=d in chosen, data=body, size=None) for d, body in parts]
+    sources.append(_source_row(complete, kept=False, data=resp.content, size=complete.size))
+    docs = []
+    for d in chosen:
+        body = bodies[d]
+        # SGML names are often invented (doc<seq>.txt): the body decides, unless it is named .htm.
+        kind = None if d.name.lower().endswith(_HTML_SUFFIXES) else (
+            "html" if looks_like_html(body) else "text")
+        docs.append(_Doc(d, body, kind))
+    return docs, sources
+
+
+def _fetched(doc: SourceDoc, resp) -> _Doc:
+    """A document fetched by URL. HTML by suffix. A ``.txt`` is decoded with the fetcher's
+    charset rule (as the SGML path is); when, past EDGAR's ``<DOCUMENT><TYPE>…<TEXT>`` wrapper,
+    its body opens an HTML document, that body is converted as HTML."""
+    if doc.name.lower().endswith(_HTML_SUFFIXES):
+        return _Doc(doc, resp.content, None)
+    text = _decode_text(resp)
+    body = unwrap_edgar_document(text)
+    if looks_like_html(body.encode("utf-8")):
+        return _Doc(doc, resp.content, "html", text=body)
+    return _Doc(doc, resp.content, "text", text=text)
+
+
+def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dict],
+                          config: Config) -> tuple[str, dict]:
+    by_key = {(s["seq"], s["name"]): s for s in sources}
+    converted = []
+    for position, doc in enumerate(docs):
+        try:
+            # An HTML body found inside a .txt is converted from that body; the inventory keeps
+            # the hash of the bytes as fetched.
+            html_body = doc.kind == "html" and doc.text is not None
+            conv = convert_document(
+                doc.source.name, doc.text.encode("utf-8") if html_body else doc.data,
+                max_html_bytes=config.max_html_bytes,
+                min_word_ratio=config.conversion_min_word_ratio,
+                missing_words_tolerance=config.conversion_missing_words_tolerance,
+                max_replacement_chars=config.conversion_max_replacement_chars,
+                kind=doc.kind, text=None if html_body else doc.text)
+        except ConversionRefused as exc:
+            if exc.reason == "empty" and position > 0:  # an empty exhibit is left out
+                entry = by_key[(doc.source.sequence, doc.source.name)]
+                entry["kept"], entry["reason"] = "skipped", "empty"
+                continue
+            raise _Refused(exc.reason, str(exc)) from None
+        converted.append((doc.source, conv, doc.data))
+    title = filing_title(rec.company, rec.sec_form, rec.period_of_report, rec.filing_date or "")
+    markdown, sidecar = assemble_filing(converted, form=rec.sec_form, title=title,
+                                        min_word_ratio=config.conversion_min_word_ratio)
+    sidecar["conversion"]["missing_words_tolerance"] = config.conversion_missing_words_tolerance
+    sidecar["conversion"]["max_replacement_chars"] = config.conversion_max_replacement_chars
+    return markdown, sidecar
+
+
+def markdown_universe(
+    ciks: Iterable[str],
+    *,
+    scope: Sequence[FormType] = (FormType.A1,),
+    year_min: int | None = None,
+    year_max: int | None = None,
+    dry_run: bool = True,
+    limit: int | None = None,
+    config: Config | None = None,
+    fetcher=None,
+    storage: Storage | None = None,
+    run_id: str | None = None,
+    progress_every: int | None = None,
+    overwrite: bool = False,
+) -> MarkdownReport:
+    """Build the Markdown and sections sidecar of every selected filing (see the module).
+
+    ``scope`` selects the records by taxonomy family (A1 by default) and ``year_min`` /
+    ``year_max`` by filing year. ``limit`` (>= 0) caps the filings this run fetches
+    (converted, refused or failed; ``would_convert`` in a dry run); up-to-date filings are
+    skipped whatever the limit, at no cost. Records are walked newest first, issuer by issuer.
+    ``progress_every`` (>= 1) prints a progress line to stderr every that many filings walked.
+    ``overwrite`` re-converts up-to-date filings too (same writes: durable, no original kept).
+    Manifests are read strictly: an empty one skips its issuer (``empty_manifests``), one
+    that does not parse is an error of its issuer; neither stops the run.
+    """
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be >= 0, got {limit}")
+    if progress_every is not None and progress_every < 1:
+        raise ValueError(f"progress_every must be >= 1, got {progress_every}")
+    config = config or Config()
+    storage = storage or Storage(config)
+    report = MarkdownReport()
+    http = _CountingFetcher(fetcher or Fetcher(config), report)
+    scope_set = set(scope)
+    accepted: dict[str, dict[str, str | None] | Exception] = {}
+
+    def selected(cik: str, *, record: bool) -> list[FilingRecord]:
+        """The issuer's selected records, newest first. An empty manifest file is skipped
+        (counted, warned); one that does not parse is an error of this issuer only, which never
+        counts toward the abort (``record`` False: the progress pre-count, nothing counted)."""
+        try:
+            manifest = storage.load_manifest(cik, strict=True)
+        except ManifestUnreadable as exc:
+            if not record:
+                return []
+            if exc.empty:
+                report.empty_manifests += 1
+                report.empty_manifest_ciks.append(cik)
+                print(f"filings-markdown: warning: empty manifest for CIK {cik}, issuer skipped "
+                      f"({exc})", file=sys.stderr, flush=True)
+            else:
+                report.errors += 1
+                report.manifest_errors += 1
+                item = {"source": TRAIL_SOURCE, "context": cik,
+                        "url": str(config.manifest_file(cik)),
+                        "error": f"unreadable manifest: {exc}"}
+                report.error_items.append(item)
+                if not dry_run:
+                    _trail(storage, item, run_id=run_id, report=report)
+            return []
+        records = [r for r in manifest.values()
+                   if r.form_type in scope_set and _in_years(r, year_min, year_max)]
+        records.sort(key=lambda r: (r.filing_date or date.min, r.accession), reverse=True)
+        return records
+
+    ciks = list(ciks)
+    # Only the count is kept: one issuer's records are held at a time (each carries its
+    # ``sources`` inventory; ~17,000 of them would not be small).
+    total = sum(len(selected(cik, record=False)) for cik in ciks) if progress_every else 0
+
+    def attempted() -> int:  # filings fetched (an issuer's unreadable manifest is not one)
+        return (report.converted + report.would_convert + report.refused_total
+                + report.errors - report.manifest_errors)
+
+    consecutive = 0
+    walked = 0
+    for cik in ciks:
+        if report.aborted:
+            break
+        for rec in selected(cik, record=True):
+            walked += 1
+            if not overwrite and _up_to_date(config, rec):
+                report.skipped += 1
+            elif limit is not None and attempted() >= limit:
+                report.left_by_limit += 1
+            elif dry_run:
+                report.would_convert += 1
+            else:
+                outcome = _one(rec, http=http, config=config, storage=storage, report=report,
+                               accepted=accepted, run_id=run_id)
+                if outcome == "error":
+                    consecutive += 1
+                elif outcome != "error_not_counted":
+                    consecutive = 0
+                if consecutive >= config.filings_md_max_consecutive_errors:
+                    report.aborted = (
+                        f"aborted after {consecutive} consecutive errors "
+                        f"(Config.filings_md_max_consecutive_errors); last: "
+                        f"{report.error_items[-1]['error']}")
+                    log.error("filings-markdown %s", report.aborted)
+                    break
+            if progress_every and walked % progress_every == 0:
+                print(f"filings-markdown progress {walked}/{total} — "
+                      f"converted={report.converted} skipped={report.skipped} "
+                      f"would-convert={report.would_convert} refused={report.refused_total} "
+                      f"errors={report.errors} requests={report.requests}",
+                      file=sys.stderr, flush=True)
+    return report
+
+
+def _trail(storage: Storage, item: dict, *, run_id: str | None, report: MarkdownReport) -> None:
+    """Append one row to the error trail now. A failed append is counted and logged, never
+    raised: it must not hide the error it was recording, nor stop the run."""
+    try:
+        storage.record_errors([item], run_id=run_id)
+    except Exception as exc:  # noqa: BLE001 - the trail is best effort; the report keeps it
+        report.trail_write_failures += 1
+        log.warning("filings-markdown: could not append to the error trail: %s", exc)
+
+
+def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: Storage,
+         report: MarkdownReport, accepted: dict, run_id: str | None) -> str:
+    """Fetch, convert, write and record one filing; returns ``"converted"``, ``"refused"``,
+    ``"error"`` (counts toward the abort) or ``"error_not_counted"`` (a 404, a named per-filing
+    condition, or a filing of an issuer whose submissions JSON already failed: that failure
+    counted once, for its first filing). Fetch and conversion failures are counted and the run goes on; a failed write
+    or manifest save propagates (the run stops, and the next run redoes this filing: it is
+    not up to date until its row is saved)."""
+    url = index_url(rec.cik, rec.accession) or rec.accession
+    submissions = _SUBMISSIONS.format(cik=rec.cik)
+    first_of_issuer = rec.cik not in accepted
+    try:
+        if first_of_issuer:
+            try:
+                accepted[rec.cik] = acceptance_datetimes(
+                    rec.cik, http, clock_zone=config.accepted_at_zone,
+                    midnight_is_placeholder=config.accepted_at_midnight_is_placeholder)
+            except Exception as exc:  # noqa: BLE001 - cached: one attempt per issuer per run
+                accepted[rec.cik] = exc
+        stamps = accepted[rec.cik]
+        # Fail closed: a filing written without its acceptance time would be skipped by every
+        # later run and never get one. None is written only for an accession EDGAR lists.
+        if isinstance(stamps, Exception):
+            url = submissions
+            raise stamps
+        if rec.accession not in stamps:
+            url = submissions
+            raise _NamedError(f"accession {rec.accession} is absent from the submissions JSON "
+                              f"of CIK {rec.cik}")
+        docs, sources = _fetch(rec, http, config)
+        markdown, sidecar = _convert_and_assemble(rec, docs, sources, config)
+    except _Refused as exc:
+        report.refused[exc.reason] = report.refused.get(exc.reason, 0) + 1
+        item = {"source": REFUSAL_SOURCE, "context": rec.doc_id, "url": url,
+                "status": "refused", "reason": exc.reason, "error": str(exc)}
+        report.refused_items.append(item)
+        _trail(storage, item, run_id=run_id, report=report)
+        return "refused"
+    except Exception as exc:  # noqa: BLE001 - one bad filing must not stop a 17,000-filing run
+        report.errors += 1
+        item = {"source": TRAIL_SOURCE, "context": rec.doc_id,
+                "url": getattr(getattr(exc, "response", None), "url", None) or url,
+                "error": f"{type(exc).__name__}: {exc}"}
+        report.error_items.append(item)
+        _trail(storage, item, run_id=run_id, report=report)
+        issuer_failed = isinstance(accepted.get(rec.cik), Exception)
+        counted = (first_of_issuer if issuer_failed else _counts_toward_abort(exc))
+        return "error" if counted else "error_not_counted"
+
+    accepted_at = stamps[rec.accession]
+    sidecar["accepted_at"] = accepted_at
+    sidecar_text = json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n"
+    md_path, sidecar_path = _paths(storage, rec)
+    _atomic_write_text(md_path, markdown, durable=True)
+    _atomic_write_text(sidecar_path, sidecar_text, durable=True)
+    # The four always together: the sticky merge carries each one on its own.
+    rec.markdown_path = str(md_path.relative_to(config.data_dir))
+    rec.markdown_sha256 = text_sha256(markdown)
+    rec.sections_path = str(sidecar_path.relative_to(config.data_dir))
+    rec.sections_sha256 = text_sha256(sidecar_text)
+    rec.accepted_at = accepted_at
+    rec.sources = sources
+    storage.save_records([rec], dry_run=False, durable=True)
+    if not any(s["kind"] == "item" for s in sidecar["sections"]):
+        report.no_items += 1
+        report.no_items_items.append(rec.doc_id)
+    report.converted += 1
+    report.markdown_bytes += len(markdown.encode("utf-8"))
+    return "converted"

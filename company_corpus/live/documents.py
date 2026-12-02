@@ -79,7 +79,7 @@ from __future__ import annotations
 import codecs
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import lxml.etree
 import lxml.html
@@ -220,6 +220,19 @@ _NOT_CHARSETS = frozenset({"undefined", "idna", "punycode", "unicode-escape", "r
 def _rules_for(form: str) -> SectionRules | None:
     family = FORM_FAMILIES.get(form.upper().strip().removesuffix("/A"))
     return SECTION_RULES.get(family) if family else None
+
+
+def all_items_rules(form: str) -> SectionRules | None:
+    """The rules of ``form``'s family with **every** item named as a section, or ``None`` for a
+    form without rules. The default rules (:data:`SECTION_RULES`) name only the items an indexer
+    embeds first; these name all of them (``"Item 3"``, ``"Item 9A"``, ``"Part II Item 2"``…), for
+    a producer that labels the whole filing. Item detection is the same: only the names change."""
+    rules = _rules_for(form)
+    if rules is None:
+        return None
+    named = tuple((part, key, (f"Part {part} Item {key}" if part else f"Item {key}"))
+                  for part, key, _ in rules.positions)
+    return replace(rules, positions=named)
 
 
 def priority_sections(form: str) -> tuple[str, ...]:

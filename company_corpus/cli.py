@@ -23,6 +23,9 @@ discover-index        sec        manifest records seen        records added     
 download              sec        downloaded+skipped+empty+err files downloaded        download errors
 render-pdf            sec        rendered+would+skipped+
                                  no_primary+errors            rendered + would_render render errors
+filings-markdown      sec        converted+would+skipped+     converted               fetch/parse errors
+                                 refused+errors               + would_convert (dry)   (refusals: local
+                                                                                      refusals, see below)
 xbrl                  sec        issuers processed            period summaries        companyfacts errors
                                                                                       (f1_prune: local
                                                                                       refusals, see below)
@@ -196,6 +199,7 @@ REPORTING_CMDS = {
     "discover", "discover-index", "download", "render-pdf", "xbrl",
     "ownership", "enrich-openfigi", "eu-financials", "register-financials",
     "eu-acquire", "build-universe", "store-batches", "statements", "migrate-contract",
+    "filings-markdown",
 }
 
 
@@ -884,6 +888,81 @@ def _cmd_download(args: argparse.Namespace) -> int:
     return 0
 
 
+class FilingsMarkdownAborted(RuntimeError):
+    """``filings-markdown`` stopped after too many consecutive errors (an EDGAR block, a dead
+    network); the message is the reason, recorded as the run report's ``fatal``."""
+
+
+def _cmd_refetch(args: argparse.Namespace) -> int:
+    """Read-only on the corpus (no lock): writes only under ``--out``."""
+    from .filings_md.refetch import RefetchMismatch, refetch_sources
+
+    cfg = _config(args)
+    try:
+        paths = refetch_sources(args.doc_id, config=cfg, fetcher=Fetcher(cfg),
+                                out_dir=Path(args.out), names=args.names, cik=args.cik)
+    except (RefetchMismatch, ValueError, LookupError) as exc:
+        print(f"refetch: {exc}", file=sys.stderr)
+        return 1
+    for path in paths:
+        print(f"  {path}")
+    print(f"refetch — {len(paths)} document(s) verified against their recorded sha256")
+    return 0
+
+
+def _cmd_filings_markdown(args: argparse.Namespace) -> int:
+    from .filings_md.pipeline import markdown_universe  # lean path, loaded on use
+
+    cfg = _config(args)
+    ciks = _ciks_for(args, cfg)
+    scope = parse_scope(args.forms)
+    year_min, year_max, _since, _until = _period_args(args)
+    dry_run = not args.write
+    rep = markdown_universe(ciks, scope=scope, year_min=year_min, year_max=year_max,
+                            dry_run=dry_run, limit=args.limit, config=cfg,
+                            run_id=_run_id(args), progress_every=args.progress_every,
+                            overwrite=args.overwrite)
+    mode = "DRY-RUN (nothing written)" if dry_run else "WROTE"
+    print(f"filings-markdown [{mode}] — converted={rep.converted} skipped={rep.skipped} "
+          f"would-convert={rep.would_convert} refused={rep.refused_total} "
+          f"errors={rep.errors} no-items={rep.no_items} left-by-limit={rep.left_by_limit} "
+          f"empty-manifests={rep.empty_manifests} "
+          f"requests={rep.requests} fetched={rep.bytes_fetched}B "
+          f"markdown={rep.markdown_bytes}B")
+    if rep.refused:
+        print("  refused: " + " ".join(f"{k}={v}" for k, v in sorted(rep.refused.items()))
+              + (" (see discovery_errors.jsonl)" if not dry_run else ""))
+    if rep.error_items:
+        print(f"  errors logged: {len(rep.error_items)} (see discovery_errors.jsonl)")
+    if rep.trail_write_failures:
+        print(f"  warning: {rep.trail_write_failures} error-trail row(s) could not be written",
+              file=sys.stderr)
+    report = getattr(args, "report", None)
+    if report is not None:
+        report.details = {"filings_markdown": {"refused": dict(sorted(rep.refused.items())),
+                                               "requests": rep.requests,
+                                               "bytes_fetched": rep.bytes_fetched,
+                                               "markdown_bytes": rep.markdown_bytes,
+                                               "aborted": rep.aborted,
+                                               "no_items": rep.no_items,
+                                               "no_items_doc_ids": rep.no_items_items,
+                                               "left_by_limit": rep.left_by_limit,
+                                               "empty_manifests": rep.empty_manifests,
+                                               "empty_manifest_ciks": rep.empty_manifest_ciks}}
+    # Fetch/parse errors are the SEC row's failures; a refusal is the corpus's own decision,
+    # a local refusal (source "filings_md"), counted in totals.docs_failed all the same.
+    _feed_report(report, "sec",
+                 seen=rep.converted + rep.would_convert + rep.skipped + rep.refused_total
+                 + rep.errors,
+                 new=rep.converted + rep.would_convert, failed=rep.errors,
+                 errors=rep.error_items)
+    _feed_local_refusals(report, rep.refused_items)
+    if rep.aborted:
+        # Raised, not returned: the run report's ``fatal`` then carries the reason.
+        raise FilingsMarkdownAborted(rep.aborted)
+    return 0
+
+
 def _cmd_render_pdf(args: argparse.Namespace) -> int:
     cfg = _config(args)
     ciks = _ciks_for(args, cfg)
@@ -1471,6 +1550,20 @@ def _cmd_discover_index(args: argparse.Namespace) -> int:
     return 0
 
 
+def _non_negative_int(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {value}")
+    return value
+
+
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {value}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="company-corpus")
     p.add_argument("--version", action="version", version=f"company-corpus {__version__}")
@@ -1575,6 +1668,37 @@ def build_parser() -> argparse.ArgumentParser:
                          "document from bytes already on disk, reported as repaired=. "
                          "--limit 0 is therefore a download-free convergence pass)")
     dl.set_defaults(func=_cmd_download)
+
+    fm = sub.add_parser("filings-markdown",
+                        help="build each filing's Markdown + sections sidecar from EDGAR's text "
+                             "documents (A1; dry-run by default)")
+    fmsrc = fm.add_mutually_exclusive_group(required=True)
+    fmsrc.add_argument("--universe", help="universe name")
+    fmsrc.add_argument("--ciks", help="comma-separated CIKs")
+    fm.add_argument("--forms", default="A1", help="scope selector (default: A1, the 10-K)")
+    fm.add_argument("--years", default=None, help="filing-year filter, e.g. 2016-2026 or 2024")
+    fm.add_argument("--limit", type=_non_negative_int, default=None,
+                    help="cap the filings fetched (converted, refused or failed); up-to-date "
+                         "filings are skipped at no cost whatever the cap")
+    fm.add_argument("--overwrite", action="store_true",
+                    help="re-convert filings that are already up to date (still durable; the "
+                         "original HTML is still never stored)")
+    fm.add_argument("--progress-every", type=_positive_int, default=50, dest="progress_every",
+                    help="print a progress line to stderr every N filings walked (default 50)")
+    fm.add_argument("--write", action="store_true",
+                    help="fetch, write the .md + .sections.json and the manifest (else dry-run: "
+                         "no request at all)")
+    fm.set_defaults(func=_cmd_filings_markdown)
+
+    rf = sub.add_parser("refetch",
+                        help="download a filing's original documents again, checked against "
+                             "the sha256 its Markdown inventory recorded (never into the corpus)")
+    rf.add_argument("--doc-id", required=True, dest="doc_id", help="the filing's doc_id")
+    rf.add_argument("--cik", default=None, help="its CIK (else every manifest is searched)")
+    rf.add_argument("--out", required=True, help="directory to write the originals to")
+    rf.add_argument("--name", action="append", dest="names", default=None,
+                    help="only this document (repeatable); default: every converted one")
+    rf.set_defaults(func=_cmd_refetch)
 
     rp = sub.add_parser("report", help="completeness matrix (issuer x form x year)")
     rsrc = rp.add_mutually_exclusive_group(required=True)

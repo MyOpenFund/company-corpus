@@ -12,6 +12,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+
+try:  # POSIX only; fcntl.F_FULLFSYNC exists on macOS
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 import tempfile
 import warnings
 from collections.abc import Iterable, Sequence
@@ -66,8 +71,27 @@ def data_file_mode() -> int:
     return 0o666 & ~_UMASK
 
 
-def _atomic_write_text(path: Path, data: str) -> None:
+def _full_fsync(fd: int) -> None:
+    """Flush ``fd`` to stable storage. On macOS ``os.fsync`` only reaches the drive's cache;
+    ``fcntl(F_FULLFSYNC)`` asks the drive to flush it, so it is used when available (falling
+    back to ``os.fsync`` when the filesystem refuses it)."""
+    full = getattr(fcntl, "F_FULLFSYNC", None) if fcntl is not None else None
+    if full is not None:
+        try:
+            fcntl.fcntl(fd, full)
+            return
+        except OSError:
+            pass
+    os.fsync(fd)
+
+
+def _atomic_write_text(path: Path, data: str, *, durable: bool = False) -> None:
     """Write ``data`` to ``path`` atomically: a UNIQUE tmp sibling + ``os.replace``.
+
+    ``durable=True`` also flushes the file to stable storage before the rename and its
+    directory after it (:func:`_full_fsync`: ``F_FULLFSYNC`` on macOS, else ``fsync``), so a
+    power loss or a frozen host cannot leave an empty or truncated file under the final name (``filings-markdown`` writes its Markdown and sidecars this way). Off by default:
+    the other writers keep their cost.
 
     An interrupt mid-write leaves a tmp file behind, never a truncated
     destination. The tmp name is unique per call: a fixed ``<name>.tmp`` sibling
@@ -84,7 +108,16 @@ def _atomic_write_text(path: Path, data: str) -> None:
             # Undo mkstemp's 0o600 before the rename, so the destination is never
             # visible under its final name with owner-only permissions.
             os.fchmod(fd, data_file_mode())
+            if durable:
+                fh.flush()
+                _full_fsync(fd)
         os.replace(tmp, path)  # atomic on the same filesystem (tmp is a sibling)
+        if durable:
+            dir_fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                _full_fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -212,6 +245,20 @@ class MisplacedRecord(RuntimeError):
     Raised, never skipped: the next write of the file would drop a skipped row."""
 
 
+class ManifestUnreadable(RuntimeError):
+    """A manifest file that exists but holds no record, or a line that is not one, read
+    strictly (``filings-markdown``): after a hard freeze a renamed-but-unflushed manifest can be
+    empty or truncated, and reading it as "no record" would let the next save rewrite the
+    issuer's manifest from almost nothing. Restore the file (backup, snapshot) and rerun.
+
+    ``empty`` is True for a file of zero bytes or whitespace only (which may also be legitimate:
+    an issuer whose rows all moved to the F1 index), False for a line that is not a record."""
+
+    def __init__(self, message: str, *, empty: bool):
+        super().__init__(message)
+        self.empty = empty
+
+
 class ShrinkGuardError(RuntimeError):
     """A write would drop more of a table than ``no_shrink_fraction`` allows."""
 
@@ -331,20 +378,24 @@ class Storage:
         self._replaced: set[Path] = set()
 
     # ---- manifests (vault documents, families Config.vault_families) and the F1 index ----
-    def load_manifest(self, cik: str) -> dict[str, FilingRecord]:
+    def load_manifest(self, cik: str, *, strict: bool = False) -> dict[str, FilingRecord]:
         """Return ``{doc_id: FilingRecord}`` for an issuer's manifest (empty if none).
+
+        ``strict=True`` raises :class:`ManifestUnreadable` for a file that exists but holds no
+        record, or for any line that is not a record (instead of the default skip-and-warn).
 
         Never an F1 record: F1 lives in its own index (:meth:`load_f1`); an F1 row here raises
         :class:`MisplacedRecord`. A row in the pre-contract form raises
         :class:`ManifestNeedsMigration` (run ``migrate-contract --write``).
         """
-        return self._read_records(self.config.manifest_file(cik), f1=False)
+        return self._read_records(self.config.manifest_file(cik), f1=False, strict=strict)
 
     def load_f1(self, cik: str) -> dict[str, FilingRecord]:
         """Return ``{doc_id: FilingRecord}`` of an issuer's F1 index (``derived/f1/<cik>.jsonl``)."""
         return self._read_records(self.config.f1_index_file(cik), f1=True)
 
-    def _read_records(self, path: Path, *, f1: bool) -> dict[str, FilingRecord]:
+    def _read_records(self, path: Path, *, f1: bool,
+                      strict: bool = False) -> dict[str, FilingRecord]:
         """``{doc_id: record}`` of one JSONL file: the F1 index (``f1``) or a manifest.
 
         A row of the other kind raises :class:`MisplacedRecord`, a pre-contract row (``form_type``,
@@ -363,6 +414,11 @@ class Storage:
             except ManifestNeedsMigration as exc:
                 raise ManifestNeedsMigration(f"{path}:{lineno}: {exc}") from None
             except (json.JSONDecodeError, KeyError, ValueError, TypeError) as exc:
+                if strict:
+                    raise ManifestUnreadable(
+                        f"{path}:{lineno}: not a manifest record ({exc}); the file may have "
+                        "been truncated by a crash: restore it before rerunning",
+                        empty=False) from None
                 # One corrupt line (e.g. from an interrupted legacy write) must not
                 # take down the whole issuer's manifest -- skip it and warn.
                 warnings.warn(f"{path}:{lineno}: skipping unparseable manifest row ({exc})",
@@ -375,10 +431,14 @@ class Storage:
                 raise MisplacedRecord(
                     f"{path}:{lineno}: {code_article(code)} {code} row ({rec.doc_id}) in {where}")
             records[rec.doc_id] = rec
+        if strict and not records:
+            raise ManifestUnreadable(
+                f"{path}: the file exists but holds no record (empty or truncated by a crash?): "
+                "restore it before rerunning", empty=True)
         return records
 
     def save_records(
-        self, records: Iterable[FilingRecord], *, dry_run: bool = True
+        self, records: Iterable[FilingRecord], *, dry_run: bool = True, durable: bool = False
     ) -> SaveStats:
         """Merge ``records`` into their per-issuer manifests.
 
@@ -388,6 +448,11 @@ class Storage:
 
         Only vault documents: a record whose family is not in ``Config.vault_families``
         (F1 above all: :meth:`save_f1`) raises ``ValueError`` before anything is written.
+
+        ``durable=True`` (``filings-markdown``, which saves once per filing over a long
+        unattended run) reads the stored manifest strictly (:class:`ManifestUnreadable`) and
+        writes it with fsync (``_atomic_write_text(durable=True)``). Other callers keep the
+        default.
         """
         records = list(records)
         allowed = set(self.config.vault_families)
@@ -397,7 +462,7 @@ class Storage:
                 f"refusing to write {', '.join(refused)} record(s) to manifest/: only the "
                 f"families {self.config.vault_families} (Config.vault_families) are vault "
                 "documents (F1 goes to the F1 index: Storage.save_f1)")
-        return self._save_grouped(records, f1=False, dry_run=dry_run)
+        return self._save_grouped(records, f1=False, dry_run=dry_run, durable=durable)
 
     def save_f1(self, records: Iterable[FilingRecord], *, dry_run: bool = True) -> SaveStats:
         """Merge F1 records into their per-issuer F1 index, as :meth:`save_records` merges a
@@ -409,14 +474,14 @@ class Storage:
         return self._save_grouped(records, f1=True, dry_run=dry_run)
 
     def _save_grouped(self, records: list[FilingRecord], *, f1: bool,
-                      dry_run: bool) -> SaveStats:
+                      dry_run: bool, durable: bool = False) -> SaveStats:
         by_cik: dict[str, list[FilingRecord]] = {}
         for rec in records:
             by_cik.setdefault(normalize_cik(rec.cik), []).append(rec)
 
         total = SaveStats()
         for cik, recs in by_cik.items():
-            total += self._save_cik(cik, recs, f1=f1, dry_run=dry_run)
+            total += self._save_cik(cik, recs, f1=f1, dry_run=dry_run, durable=durable)
         return total
 
     def _carry_sticky(self, prior: FilingRecord, rec: FilingRecord) -> None:
@@ -424,9 +489,9 @@ class Storage:
 
         ``EdgarSubmissions.discover`` builds a fresh record on every run with
         ``submission_path``/``submission_sha256``/``primary_sha256``/``primary_path``/
-        ``text_path``/``pdf_path``
-        unset -- those are only ever written by ``fetch_and_store`` and
-        ``render_record``. The merge used to REPLACE the stored record with that
+        ``text_path``/``pdf_path``/``markdown_path``/``markdown_sha256``/``sections_path``/
+        ``sections_sha256``/``accepted_at``/``sources`` unset -- those are only ever written by
+        ``fetch_and_store``, ``render_record`` and ``filings-markdown``. The merge used to REPLACE the stored record with that
         fresh one, so a second ``discover --write`` orphaned every downloaded
         byte and destroyed the corpus's hash chain (DI-C1). Only *empty*
         incoming fields are filled, so a run that genuinely re-derives an
@@ -437,10 +502,11 @@ class Storage:
                 setattr(rec, name, getattr(prior, name))
 
     def _save_cik(
-        self, cik: str, records: list[FilingRecord], *, f1: bool = False, dry_run: bool
+        self, cik: str, records: list[FilingRecord], *, f1: bool = False, dry_run: bool,
+        durable: bool = False,
     ) -> SaveStats:
         path = self.config.f1_index_file(cik) if f1 else self.config.manifest_file(cik)
-        existing = self._read_records(path, f1=f1)
+        existing = self._read_records(path, f1=f1, strict=durable)
         stats = SaveStats(seen=len(records))
         changed = False
         for rec in records:
@@ -462,10 +528,14 @@ class Storage:
                 stats.unchanged += 1
 
         if changed and not dry_run:
-            (self._write_f1 if f1 else self._write_manifest)(cik, existing.values())
+            if f1:
+                self._write_f1(cik, existing.values())
+            else:
+                self._write_manifest(cik, existing.values(), durable=durable)
         return stats
 
-    def _write_records(self, path: Path, records: Iterable[FilingRecord]) -> None:
+    def _write_records(self, path: Path, records: Iterable[FilingRecord], *,
+                       durable: bool = False) -> None:
         # Deterministic order: by filing date then accession, for stable diffs.
         ordered = sorted(
             records,
@@ -473,10 +543,11 @@ class Storage:
         )
         preference = self.config.vault_artifact_preference
         _atomic_write_text(path, _jsonl(rec.to_row(artifact_preference=preference)
-                                        for rec in ordered))
+                                        for rec in ordered), durable=durable)
 
-    def _write_manifest(self, cik: str, records: Iterable[FilingRecord]) -> None:
-        self._write_records(self.config.manifest_file(cik), records)
+    def _write_manifest(self, cik: str, records: Iterable[FilingRecord], *,
+                        durable: bool = False) -> None:
+        self._write_records(self.config.manifest_file(cik), records, durable=durable)
         # The vault checks these rows against the corpus vocabulary: it travels with them.
         write_vocabulary(self.config)
 

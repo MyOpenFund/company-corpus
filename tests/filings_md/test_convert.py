@@ -1,0 +1,166 @@
+from pathlib import Path
+
+import pytest
+
+import company_corpus.filings_md.convert as convert_mod
+from company_corpus.filings_md import ConversionRefused, convert_document, visible_words
+from company_corpus.filings_md.convert import looks_like_html, unwrap_edgar_document
+
+FIX = Path(__file__).parent.parent / "fixtures" / "filings_md"
+KW = dict(max_html_bytes=20_000_000, min_word_ratio=0.98, missing_words_tolerance=0,
+          max_replacement_chars=0)
+
+
+def _small():
+    return (FIX / "primary_small.htm").read_bytes()
+
+
+def test_html_converted_and_ratio_close_to_one():
+    out = convert_document("primary_small.htm", _small(), **KW)
+    assert out.ratio >= 0.98
+    assert "| " in out.markdown
+    assert out.source_words > 40 and out.markdown_words > 0
+
+
+def test_hidden_and_ix_header_not_counted():
+    out = convert_document("primary_small.htm", _small(), **KW)
+    assert "hiddenblock" not in out.markdown and "HIDDENHEADERWORD" not in out.markdown
+    plain = b"<html><body><p>one two three</p></body></html>"
+    hidden = (b"<html><body><ix:header>a b c d</ix:header><div style='display:none'>e f g</div>"
+              b"<p>one two three</p></body></html>")
+    assert visible_words(plain) == visible_words(hidden) == 3
+
+
+def test_low_ratio_refused(monkeypatch):
+    def half(html, *, max_html_bytes):
+        return "\n\n".join(["alpha beta gamma delta"] * 5)
+
+    monkeypatch.setattr(convert_mod, "html_to_markdown", half)
+    html = ("<html><body>" + "<p>alpha beta gamma delta</p>" * 10 + "</body></html>").encode()
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("a.htm", html, **KW)
+    assert e.value.reason == "low_word_ratio"
+    assert e.value.ratio == pytest.approx(0.5, abs=0.02)
+
+
+def test_too_large_refused_not_truncated():
+    big = b"<html><body><p>" + b"word " * 4_300_000 + b"</p></body></html>"
+    assert len(big) > 20_000_000
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("big.htm", big, **KW)
+    assert e.value.reason == "too_large"
+
+
+def test_txt_kept_verbatim():
+    data = (FIX / "exhibit.txt").read_bytes()
+    out = convert_document("exhibit.txt", data, **KW)
+    assert out.ratio == 1.0
+    assert out.markdown.split() == data.decode().split()
+    bad = convert_document("x.txt", b"caf\xe9 bar", **{**KW, "max_replacement_chars": 1})
+    assert "�" in bad.markdown  # undecodable bytes are visible, and refused by default
+
+
+def test_empty_refused():
+    for name, data in (("a.htm", b"<html><body></body></html>"), ("a.txt", b"  \n ")):
+        with pytest.raises(ConversionRefused) as e:
+            convert_document(name, data, **KW)
+        assert e.value.reason == "empty"
+
+
+def test_markup_does_not_inflate_markdown_words():
+    assert convert_mod.markdown_words("## Title\n\n| a | b |\n|---|---|\n| **x** | _y_ |\n\n> [link](http://u) z") == 7
+
+
+def _ratio(body: str) -> float:
+    html = f"<html><head><title>T title</title></head><body>{body}</body></html>".encode()
+    return convert_document("p.htm", html, max_html_bytes=20_000_000, min_word_ratio=0.0,
+                            missing_words_tolerance=0, max_replacement_chars=0).ratio
+
+
+@pytest.mark.parametrize("body", [
+    "<p>see snake_case and ______ here</p>",
+    "<ol><li>first</li><li>second</li></ol><ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>",
+    '<p>logo <img src="x.png" alt="Acme company logo"> then <a href="http://e.com/a_(b)">li</a>nk and <u>un</u>derlined</p>',
+    "<p>Revenue<sup>1</sup> rose and costs<sup>(2)</sup> fell</p>",
+    "<table><tr><th>A</th><th>B</th></tr><tr><td>-</td><td>&gt; 5</td></tr></table>",
+])
+def test_counts_are_symmetric(body):
+    assert _ratio(body) == pytest.approx(1.0)
+
+
+def test_title_not_counted_body_only():
+    assert visible_words(b"<html><head><title>a b c</title></head><body><p>one</p></body></html>") == 1
+
+
+def test_suffix_rules():
+    ok = dict(max_html_bytes=1000, min_word_ratio=0.0, missing_words_tolerance=0,
+              max_replacement_chars=0)
+    assert convert_document("A.HTM", b"<p>hi there</p>", **ok).source_words == 2
+    assert convert_document("A.TXT", b"hi there", **ok).ratio == 1.0
+    with pytest.raises(ValueError):
+        convert_document("a.pdf", b"%PDF hi there", **ok)
+
+
+def test_kind_overrides_the_suffix():
+    html = b"<html><body><p>alpha beta gamma</p></body></html>"
+    as_html = convert_document("doc1.txt", html, kind="html", **KW)
+    assert "<html" not in as_html.markdown.lower() and "alpha beta gamma" in as_html.markdown
+    as_text = convert_document("doc1.htm", b"plain words here", kind="text", **KW)
+    assert as_text.markdown == "plain words here"
+    with pytest.raises(ValueError, match="kind"):
+        convert_document("a.htm", html, kind="pdf", **KW)
+
+
+@pytest.mark.parametrize("body,expected", [
+    (b"  \n<HTML><BODY>x</BODY></HTML>", True), (b"<!DOCTYPE html><html>", True),
+    (b"<body>", True), (b"<HEAD><TITLE>x</TITLE>", True),
+    # Pre-2001 plain-text layout markers, never HTML openers (EX-27: <TABLE> <S> <C>).
+    (b"<TABLE> <S> <C>\n<TOTAL-ASSETS> 5", False), (b"<p>x</p>", False), (b"<div>x</div>", False),
+    (b"<HTMLX>", False), (b"Plain text <html> later", False), (b"<ARTICLE> 5", False), (b"", False),
+    (b" " * 3000 + b"<html>", False),
+])
+def test_looks_like_html(body, expected):
+    assert looks_like_html(body) is expected
+
+
+def _lossy(monkeypatch, keep):
+    def cut(html, *, max_html_bytes):
+        return " ".join(["word"] * keep)
+    monkeypatch.setattr(convert_mod, "html_to_markdown", cut)
+
+
+def test_missing_words_tolerance_both_ways(monkeypatch):
+    html = ("<html><body><p>" + " ".join(["word"] * 40) + "</p></body></html>").encode()
+    _lossy(monkeypatch, 37)  # ratio 0.925, 3 words missing
+    kw = {**KW, "missing_words_tolerance": 20}
+    out = convert_document("a.htm", html, **kw)
+    assert out.markdown_words == 37 and out.ratio < 0.98
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("a.htm", html, **{**KW, "missing_words_tolerance": 2})
+    assert e.value.reason == "low_word_ratio"
+    _lossy(monkeypatch, 10)  # 30 missing: over the tolerance
+    with pytest.raises(ConversionRefused):
+        convert_document("a.htm", html, **kw)
+
+
+def test_replacement_characters_refused_over_the_threshold():
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("a.txt", b"x", text="caf\ufffd au lait", **KW)
+    assert e.value.reason == "replacement_chars"
+    out = convert_document("a.txt", b"x", text="caf\ufffd au lait",
+                           **{**KW, "max_replacement_chars": 1})
+    assert out.markdown == "caf\ufffd au lait"
+    with pytest.raises(ConversionRefused):  # undecodable bytes with no text given
+        convert_document("a.txt", b"caf\xe9 au lait", **KW)
+
+
+def test_text_newlines_normalised():
+    out = convert_document("a.txt", b"one\r\ntwo\rthree\n", **KW)
+    assert out.markdown == "one\ntwo\nthree\n"
+
+
+def test_unwrap_edgar_document():
+    wrapped = ("<DOCUMENT>\n<TYPE>EX-27\n<SEQUENCE>3\n<FILENAME>a.txt\n<TEXT>\n"
+               "<HTML><BODY>x</BODY></HTML>\n</TEXT>\n</DOCUMENT>\n")
+    assert unwrap_edgar_document(wrapped).strip() == "<HTML><BODY>x</BODY></HTML>"
+    assert unwrap_edgar_document("plain <TEXT> text") == "plain <TEXT> text"

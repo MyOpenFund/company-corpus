@@ -175,7 +175,7 @@ def test_report_forms_are_normalised_to_upper_case_stripped_tuple():
 
 def test_vault_settings_default_to_the_spec():
     cfg = Config()
-    assert cfg.vault_artifact_preference == ("pdf", "text")
+    assert cfg.vault_artifact_preference == ("markdown", "pdf", "text")
     assert cfg.vault_families == ("A", "B", "C", "D", "E")
 
 

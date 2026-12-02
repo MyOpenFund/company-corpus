@@ -53,6 +53,11 @@ ARTEFACT_POINTERS: tuple[str, ...] = (
     "submission_path", "primary_path", "text_path", "pdf_path",
 )
 
+#: The lean Markdown pointers (``filings-markdown``). Kept apart from
+#: :data:`ARTEFACT_POINTERS`: their hash is ``markdown_sha256``, not the primary
+#: document's, so they do not enter the primary/submission hash-chain checks.
+MARKDOWN_POINTERS: tuple[str, ...] = ("markdown_path", "sections_path")
+
 #: Raw files that legitimately exist with no manifest row pointing at them.
 #: ``Storage.store_companyfacts`` keeps the SEC's raw companyfacts JSON as
 #: provenance for the F1 summaries derived from it; it is an input, not a
@@ -391,7 +396,8 @@ class _Scan:
 
     def _check_pointers(self, where: str, record: FilingRecord) -> None:
         pointers = {name: getattr(record, name) for name in ARTEFACT_POINTERS}
-        for name, rel in pointers.items():
+        markdown = {name: getattr(record, name) for name in MARKDOWN_POINTERS}
+        for name, rel in {**pointers, **markdown}.items():
             if not rel:
                 continue
             if not self._inside_data_dir(rel):
@@ -402,6 +408,7 @@ class _Scan:
             self._referenced.add(rel)
             if not self._exists(rel):
                 self._add("missing-artefact", where, f"{name} is not on disk: {rel}")
+        self._check_markdown(where, record)
 
         if record.submission_path and not record.submission_sha256:
             # Storage._needs_repair's own marker: a submission on disk and no hash was
@@ -424,6 +431,34 @@ class _Scan:
                           "not; `migrate-contract --write` computes it from the files on disk")
             if self.check_hashes:
                 self._check_hashes(where, record)
+
+    def _check_markdown(self, where: str, record: FilingRecord) -> None:
+        """``filings-markdown`` sets four fields together: ``markdown_path``,
+        ``markdown_sha256``, ``sections_path``, ``sections_sha256``. Some set and others not is
+        ``incomplete-record``. ``--hash`` re-hashes both files against their hashes."""
+        fields = ("markdown_path", "markdown_sha256", "sections_path", "sections_sha256")
+        set_ = [f for f in fields if getattr(record, f)]
+        if not set_:
+            return
+        if len(set_) != len(fields):
+            missing = ", ".join(f for f in fields if f not in set_)
+            self._add("incomplete-record", where,
+                      f"{', '.join(set_)} set but {missing} not (the four are written together; "
+                      "`filings-markdown --write` redoes the filing)")
+            return
+        if not self.check_hashes:
+            return
+        for path_field, hash_field, kind in (
+                ("markdown_path", "markdown_sha256", "markdown-hash-mismatch"),
+                ("sections_path", "sections_sha256", "sections-hash-mismatch")):
+            rel, expected = getattr(record, path_field), getattr(record, hash_field)
+            if not (self._inside_data_dir(rel) and self._exists(rel)):
+                continue  # already reported as a missing artefact
+            actual = self._sha256_file(where, self.data_dir / rel)
+            if actual is not None and actual != expected:
+                self._add(kind, where,
+                          f"stored {hash_field} {expected[:12]}… but {rel} hashes to "
+                          f"{actual[:12]}… (`filings-markdown --write` redoes it)")
 
     def _check_hashes(self, where: str, record: FilingRecord) -> None:
         """Re-hash what each hash covers (``--hash``).

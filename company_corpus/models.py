@@ -35,6 +35,7 @@ SEC_ENTITY_SCHEME = "cik"
 
 #: A vault artefact kind -> (the record attribute pointing at it, the file's media type).
 VAULT_ARTIFACTS: dict[str, tuple[str, str]] = {
+    "markdown": ("markdown_path", "text/markdown"),
     "pdf": ("pdf_path", "application/pdf"),
     "text": ("text_path", "text/plain"),
 }
@@ -54,6 +55,23 @@ def index_url(cik: str, accession: str) -> str | None:
             f"{accession}-index.htm")
 
 
+def chosen_artifact_kind(record: "FilingRecord", preference: Sequence[str]) -> str | None:
+    """The first kind of ``preference`` the record points at, or None.
+
+    Decided by the pointer being set, never by a disk read. ``markdown`` also needs its
+    ``markdown_sha256``: a Markdown file with no hash cannot be a vault row (the row's
+    ``sha256`` would be empty or the wrong file's), so the choice falls through.
+    """
+    for kind in preference:
+        attr, _mime = VAULT_ARTIFACTS[kind]
+        if not getattr(record, attr):
+            continue
+        if kind == "markdown" and not record.markdown_sha256:
+            continue
+        return kind
+    return None
+
+
 def artifact_for_vault(record: "FilingRecord",
                        preference: Sequence[str]) -> tuple[str | None, str | None]:
     """``(local_path, mime_type)``: the first artefact of ``preference`` the record points at.
@@ -62,12 +80,12 @@ def artifact_for_vault(record: "FilingRecord",
     host. ``(None, None)`` when the record has none of them (not yet downloaded, or a filing
     with no primary document): the row stays in the manifest as inventory.
     """
-    for kind in preference:
-        attr, mime = VAULT_ARTIFACTS[kind]
-        path = getattr(record, attr)
-        if path:
-            return path, mime
-    return None, None
+    kind = chosen_artifact_kind(record, preference)
+    if kind is None:
+        return None, None
+    attr, mime = VAULT_ARTIFACTS[kind]
+    return getattr(record, attr), mime
+
 
 #: Taxonomy families whose ``doc_id`` also keys on the reported period, i.e. on
 #: the pair ``period_of_report | frequency``.
@@ -146,6 +164,17 @@ class FilingRecord:
     primary_path: str | None = None       # decomposed primary document
     text_path: str | None = None          # cleaned extracted text
     pdf_path: str | None = None           # populated by the separate render-pdf batch
+    markdown_path: str | None = None      # lean Markdown conversion of the filing (filings_md)
+    markdown_sha256: str | None = None    # hash of that Markdown; the row's sha256 when chosen
+    sections_path: str | None = None      # sidecar JSON locating the filing's sections
+    sections_sha256: str | None = None    # hash of that sidecar (set with sections_path)
+    #: ISO datetime with offset EDGAR accepted the filing; None when unknown.
+    accepted_at: str | None = None
+    #: Inventory of every document of the filing's EDGAR index, skipped ones included:
+    #: ``{"seq", "type", "name", "url", "sha256" (None if not fetched), "bytes", "kept",
+    #: "reason"}`` with ``kept`` in {"markdown", "skipped"} and ``reason`` None, or "empty" for an
+    #: exhibit left out because it has no text. None until the Markdown acquisition fills it.
+    sources: list[dict] | None = None
 
     language: str = "en"
     alt_urls: list[str] = field(default_factory=list)
@@ -182,8 +211,10 @@ class FilingRecord:
         :func:`artifact_for_vault`).
         """
         dated = self.filing_date is not None
+        kind = chosen_artifact_kind(self, artifact_preference)
         local_path, mime_type = artifact_for_vault(self, artifact_preference)
-        return {
+        markdown = kind == "markdown"
+        row = {
             "doc_id": self.doc_id,
             "corpus": CORPUS,
             "source_code": SEC_SOURCE_CODE,
@@ -198,7 +229,7 @@ class FilingRecord:
             "document_url": self.primary_doc_url or None,
             "source_url": index_url(self.cik, self.accession),
             "mime_type": mime_type,
-            "sha256": self.primary_sha256,
+            "sha256": self.markdown_sha256 if markdown else self.primary_sha256,
             "local_path": local_path,
             "entity_scheme": SEC_ENTITY_SCHEME,
             "entity_value": self.cik,
@@ -222,6 +253,26 @@ class FilingRecord:
             "alt_urls": list(self.alt_urls),
             "frequency": self.frequency,
         }
+        # The Markdown extras are written only when set, so a row of a record without them is
+        # byte for byte the row it was before they existed (the vault's golden rows included).
+        # With Markdown chosen the row's ``sha256`` is the Markdown's, so the primary
+        # document's hash travels under its own name or a round-trip would replace it.
+        for name, value in (
+                ("primary_sha256", self.primary_sha256 if markdown else None),
+                ("markdown_path", self.markdown_path),
+                ("markdown_sha256", self.markdown_sha256),
+                ("sections_path", self.sections_path),
+                ("sections_sha256", self.sections_sha256),
+                ("accepted_at", self.accepted_at),
+                ("sources", ([dict(s) for s in self.sources]
+                             if self.sources is not None else None))):
+            if value is not None:
+                row[name] = value
+        if self.markdown_path and "accepted_at" not in row:
+            # A Markdown row states "acceptance time unknown" explicitly; rows without
+            # Markdown keep omitting it (byte-identical to before).
+            row["accepted_at"] = None
+        return row
 
     @classmethod
     def from_row(cls, row: dict) -> "FilingRecord":
@@ -256,11 +307,20 @@ class FilingRecord:
             submission_url=row.get("submission_url", ""),
             provenance=row.get("provenance", "edgar_index"),
             submission_sha256=row.get("submission_sha256"),
-            primary_sha256=row.get("sha256"),
+            primary_sha256=(row.get("primary_sha256") if "primary_sha256" in row
+                            else None if row.get("mime_type") == "text/markdown"
+                            else row.get("sha256")),
             submission_path=row.get("submission_path"),
             primary_path=row.get("primary_path"),
             text_path=row.get("text_path"),
             pdf_path=row.get("pdf_path"),
             language=row.get("language", "en"),
             alt_urls=list(row.get("alt_urls", [])),
+            markdown_path=row.get("markdown_path"),
+            markdown_sha256=row.get("markdown_sha256"),
+            sections_path=row.get("sections_path"),
+            sections_sha256=row.get("sections_sha256"),
+            accepted_at=row.get("accepted_at"),
+            sources=([dict(s) for s in row["sources"]]
+                     if row.get("sources") is not None else None),
         )

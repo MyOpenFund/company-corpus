@@ -1,0 +1,171 @@
+"""Document bytes -> Markdown, with a word-ratio check against the source.
+
+Word counting rule. Both sides are reduced to plain text, then run through the SAME final
+step: the Markdown/literal marker characters ``| # * _ > ` ~`` are deleted (so a literal ``_``
+or ``>`` in the source cancels against its escaped form in the Markdown), the text is split on
+whitespace, and only tokens holding at least one letter or digit are counted (so ``-``, ``---``,
+``+`` and ``______`` count on neither side).
+- source: the visible text of ``<body>`` after the converter's own reduction
+  (``live.documents._reduced_html``: hidden content, scripts, styles and ``ix:header`` removed;
+  charset decoded as ``html_to_markdown`` does). Block elements break words, inline elements
+  (``sup``, ``b``, ``a``, ``u``...) do not, as in the Markdown.
+- Markdown: images dropped, ``[text](url)`` reduced to ``text``, raw HTML tags dropped,
+  leading list markers (``1.``, ``-``, ``*``, ``+``) dropped, backslash escapes undone.
+``ratio = markdown_words / source_words``. A ``.txt`` document is kept as text (ratio 1.0).
+Known bias: a literal paragraph starting ``1. `` loses that token on the Markdown side only.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+import lxml.etree
+import lxml.html
+
+from ..live.documents import _decode, _reduced_html, html_to_markdown
+
+_HTML_SUFFIXES = (".htm", ".html")
+_INLINE = frozenset({"a", "abbr", "b", "big", "cite", "code", "del", "em", "font", "i", "ins", "label",
+                     "mark", "q", "s", "small", "span", "strike", "strong", "sub", "sup", "tt", "u"})
+_IMAGE = re.compile(r"!\[[^\]]*\]\([^)\s]*(?:\([^)]*\)[^)\s]*)*(?:\s+\"[^\"]*\")?\)")
+_LINK = re.compile(r"\[([^\]]*)\]\([^)\s]*(?:\([^)]*\)[^)\s]*)*(?:\s+\"[^\"]*\")?\)")
+_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+_LIST_MARKER = re.compile(r"^[ \t]*(?:\d+\.|[*+-])[ \t]+", re.MULTILINE)
+_ESCAPE = re.compile(r"\\(.)")
+_MARKERS = re.compile(r"[|#*_>`~]")
+
+
+def _count(text: str) -> int:
+    """The shared final step of both counts (see the module docstring)."""
+    return sum(1 for t in _MARKERS.sub("", text).split() if any(c.isalnum() for c in t))
+
+
+class ConversionRefused(ValueError):
+    """A document that must not enter the corpus. ``reason`` is ``"too_large"``,
+    ``"low_word_ratio"``, ``"replacement_chars"`` or ``"empty"``; ``ratio`` is the measured word
+    ratio (None if unknown)."""
+
+    def __init__(self, reason: str, message: str = "", ratio: float | None = None):
+        super().__init__(message or reason)
+        self.reason = reason
+        self.ratio = ratio
+
+
+@dataclass(frozen=True)
+class Converted:
+    markdown: str
+    source_words: int
+    markdown_words: int
+    ratio: float
+
+
+def visible_words(html: bytes) -> int:
+    """Words of the visible ``<body>`` text, after the converter's own reduction (hidden content
+    and ``ix:header`` dropped, charset decoded as ``html_to_markdown`` does)."""
+    text = _decode(html)
+    if not text.strip():
+        return 0
+    try:
+        reduced, marker, _ = _reduced_html(text)
+    except lxml.etree.ParserError:
+        return 0
+    root = lxml.html.fromstring(reduced)
+    body = root.find("body")
+    body = body if body is not None else root
+    out: list[str] = []
+    for event, el in lxml.etree.iterwalk(body, events=("start", "end")):
+        tag = el.tag if isinstance(el.tag, str) else None
+        block = tag is not None and (tag not in _INLINE)
+        if event == "start":
+            out.append(" " if block else "")
+            out.append(el.text or "" if tag else "")
+        else:
+            out.append(" " if block else "")
+            if el is not body:
+                out.append(el.tail or "")
+    visible = "".join(out).replace("\xa0", " ")
+    return _count(re.sub(re.escape(marker) + r"\d+" + re.escape(marker), "", visible))
+
+
+def markdown_words(markdown: str) -> int:
+    """Words of ``markdown`` once its markup is stripped (see the module docstring)."""
+    text = _IMAGE.sub("", markdown)
+    text = _LINK.sub(r"\1", text)
+    text = _TAG.sub("", text)
+    text = _LIST_MARKER.sub("", text)
+    return _count(_ESCAPE.sub(r"\1", text))
+
+
+#: :func:`looks_like_html` reads at most this many leading bytes.
+HTML_SNIFF_BYTES = 2048
+_HTML_START = re.compile(rb"<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE)
+
+
+def looks_like_html(data: bytes, *, sniff_bytes: int = HTML_SNIFF_BYTES) -> bool:
+    """True when the first non-blank characters within the first ``sniff_bytes`` bytes open an
+    HTML document (``<!DOCTYPE html``, ``<html``, ``<head``, ``<body``; any case). Used for SGML
+    documents, which carry no file name suffix to go by. Block tags (``<table>``, ``<p>``) are
+    NOT openers: pre-2001 plain-text documents use ``<TABLE> <CAPTION> <S> <C>`` as layout
+    markers, and the EX-27 financial data schedule opens with ``<TABLE> <S> <C>``."""
+    head = data[:sniff_bytes].lstrip()
+    return bool(head) and _HTML_START.match(head) is not None
+
+
+_WRAPPER = re.compile(r"\A\s*<DOCUMENT>.*?<TEXT>[ \t]*\r?\n?(.*?)(?:</TEXT>.*)?\Z",
+                      re.IGNORECASE | re.DOTALL)
+
+
+def unwrap_edgar_document(text: str) -> str:
+    """The body of a document that carries EDGAR's ``<DOCUMENT><TYPE>…<TEXT>`` wrapper (old
+    per-document ``.txt`` files do), i.e. what lies between ``<TEXT>`` and ``</TEXT>``; any
+    other text unchanged."""
+    m = _WRAPPER.match(text)
+    return m.group(1) if m else text
+
+
+def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ratio: float,
+                     missing_words_tolerance: int, max_replacement_chars: int,
+                     kind: str | None = None, text: str | None = None) -> Converted:
+    """Convert one filing document. HTML goes through ``html_to_markdown``. Text is ``text``
+    when the caller decoded it (the fetcher's charset rule), else ``data`` decoded as UTF-8 with
+    replacement; its newlines are normalised to ``\\n``. ``kind`` is ``"html"`` or ``"text"``;
+    None decides by the suffix of ``name`` (``.htm``/``.html`` HTML, ``.txt`` text, any other
+    raises ValueError).
+
+    Raises :class:`ConversionRefused`: ``too_large`` (HTML over ``max_html_bytes``, never
+    truncated), ``empty`` (no visible word), ``low_word_ratio`` (markdown words / source words
+    under ``min_word_ratio`` AND more than ``missing_words_tolerance`` words missing: an
+    absolute tolerance, so a 200-word exhibit is not refused for three words),
+    ``replacement_chars`` (a text with more than ``max_replacement_chars`` U+FFFD: bytes that
+    did not decode, which the word ratio cannot see)."""
+    lower = name.lower()
+    if kind is None:
+        if not lower.endswith(_HTML_SUFFIXES + (".txt",)):
+            raise ValueError(f"{name}: only .htm, .html and .txt documents are converted")
+        kind = "html" if lower.endswith(_HTML_SUFFIXES) else "text"
+    if kind not in ("html", "text"):
+        raise ValueError(f"{name}: kind must be 'html' or 'text', got {kind!r}")
+    if kind == "html":
+        if len(data) > max_html_bytes:
+            raise ConversionRefused("too_large", f"{name}: {len(data)} bytes > max_html_bytes={max_html_bytes}")
+        source = visible_words(data)
+        if source == 0:
+            raise ConversionRefused("empty", f"{name}: no visible text")
+        markdown = html_to_markdown(data, max_html_bytes=max_html_bytes)
+        words = markdown_words(markdown)
+        ratio = words / source
+        if ratio < min_word_ratio and source - words > missing_words_tolerance:
+            raise ConversionRefused(
+                "low_word_ratio", f"{name}: word ratio {ratio:.3f} < {min_word_ratio} and "
+                f"{source - words} words missing > {missing_words_tolerance}", ratio)
+        return Converted(markdown, source, words, ratio)
+    markdown = data.decode("utf-8", errors="replace") if text is None else text
+    markdown = markdown.replace("\r\n", "\n").replace("\r", "\n")
+    bad = markdown.count("\ufffd")
+    if bad > max_replacement_chars:
+        raise ConversionRefused("replacement_chars", f"{name}: {bad} undecodable characters "
+                                f"(U+FFFD) > max_replacement_chars={max_replacement_chars}")
+    words = len(markdown.split())
+    if words == 0:
+        raise ConversionRefused("empty", f"{name}: no text")
+    return Converted(markdown, words, words, 1.0)
