@@ -55,6 +55,7 @@ from ..financials import (
 from .dictionary import Dictionary, load_dictionary
 from .selection import DEFAULT_FILING_TZ
 from .summaries import (
+    _ambiguous_flows,
     _derived_inputs,
     _F1_LABEL,
     _flow_series,
@@ -95,6 +96,8 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
     """
     d = dictionary or load_dictionary()
     zone = ZoneInfo(publication_tz)
+    rows = list(rows)
+    ambiguous = _ambiguous_flows(rows, d)
     rows = with_quarters(rows, d)
 
     def utc(at: datetime) -> datetime:  # a naive known_at is UTC, as the store writes it
@@ -164,7 +167,7 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
             sic=sic, sector_known=sector_known, debt_rule="concepts"))
     out.sort(key=lambda s: (s.period_end or date.min, s.frequency), reverse=True)
     _attach_ttm(_flow_series(ttm_rows(rows)), out, ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule,
-                filed_series=_flow_series(filed_ttm_rows(rows)))
+                filed_series=_flow_series(filed_ttm_rows(rows)), ambiguous=ambiguous)
     return out
 
 

@@ -91,9 +91,14 @@ def test_only_the_balance_sheets_current_lines_count(on_statement, values, expec
     {date(2016, 6, 24): 7156, date(2016, 6, 30): 14583},
     {date(2016, 6, 30): 14583, date(2016, 6, 24): 7156},
 ])
-def test_the_fourth_quarter_takes_the_latest_nine_months_in_any_row_order(ytd):
-    # Johnson Controls FY2016: Tyco's nine months to June 24 and the merged company's to June 30.
-    series = FlowSeries(quarterly={}, annual={"revenue": {date(2016, 9, 30): 20837}}, ytd9={"revenue": ytd})
+def test_the_fourth_quarter_takes_the_nine_months_sharing_the_fiscal_year_start_in_any_row_order(ytd):
+    # Johnson Controls FY2016: Tyco's nine months to June 24 and the merged company's to June 30;
+    # only the second starts with the fiscal year.
+    fy_start = date(2015, 10, 1)
+    series = FlowSeries(
+        quarterly={}, annual={"revenue": {date(2016, 9, 30): 20837}}, ytd9={"revenue": ytd},
+        annual_start={"revenue": {date(2016, 9, 30): fy_start}},
+        ytd9_start={"revenue": {date(2016, 6, 24): date(2015, 9, 27), date(2016, 6, 30): fy_start}})
     assert _standalone_quarter(series, "revenue", date(2016, 9, 30)) == 20837 - 14583
 
 

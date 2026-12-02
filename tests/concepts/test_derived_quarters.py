@@ -10,7 +10,11 @@ from company_corpus.concepts.quarters import (
     FORMULA_Q2,
     FORMULA_Q3,
     FORMULA_Q4,
+    _rounding_unit,
+    AMBIGUOUS,
+    ambiguous_quarters,
     hidden_semiannual,
+    metrics_from_ambiguous,
     metrics_from_derived,
     with_derived_quarters,
 )
@@ -615,14 +619,20 @@ def _semi_ends(rows):
     return {end for end, f in _summaries(rows) if f == "semi-annual"}
 
 
-def test_lone_h2_of_a_quarterly_filer_without_9m_is_hidden():
-    """Ruling T2-2 (spec 13 R0): no 9M, so no derived Q4 hides the H2; it is still redundant
-    with the FY and the filed quarters, and kept alone it would make an H2-only series."""
-    for parts in (("q1", "h1", "q3", "h2"), ("q1", "h1", "h2")):
-        rows = _year_2019(*parts)
-        assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30),
-                                                                  date(2019, 12, 31)}, parts
-        assert _semi_ends(rows) == set(), parts
+def test_h2_without_q4_stays_visible():
+    """Spec 14 §5.5 (agent's call, delegated by Marc; reverses ruling T2-2): no 9M, so no Q4
+    covers the H2 end; the H2 stays visible and lets a reader infer the missing quarter."""
+    rows = _year_2019("q1", "h1", "q3", "h2")
+    assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30)}
+    assert _semi_ends(rows) == {"2019-12-31"}
+
+
+def test_h2_without_q3_stays_visible():
+    """Spec 14 §5.5 (agent's call, delegated by Marc; reverses ruling T2-2): no Q3 starts at
+    the H2 start, so the H2 stays visible."""
+    rows = _year_2019("q1", "h1", "h2")
+    assert hidden_semiannual(with_derived_quarters(rows)) == {date(2019, 6, 30)}
+    assert _semi_ends(rows) == {"2019-12-31"}
 
 
 def test_fy_end_h2_with_9m_hidden_no_semiannual_summary():
@@ -785,6 +795,70 @@ def test_competing_derivations_with_equal_values_give_one():
         assert counters["quarters:ambiguous"] == 0
 
 
+def _change(six, nine_new, nine_old, fy):
+    """A fiscal-year change with explicit inputs: the 2013-12-31 quarter is ``nine_new - six``
+    (``9M - 6M``, first by formula order) and ``fy - nine_old`` (``FY - 9M``)."""
+    return [row("capex", "semiannual", "2013-04-01", "2013-09-30", six, "2013-11-01", "6M-new"),
+            row("capex", "ytd9", "2013-04-01", "2013-12-31", nine_new, "2014-02-01", "9M-new"),
+            row("capex", "ytd9", "2013-01-01", "2013-09-30", nine_old, "2013-11-01", "9M-old"),
+            row("capex", "annual", "2013-01-01", "2013-12-31", fy, "2014-03-01", "FY-old")]
+
+
+def test_candidates_within_one_rounding_unit_agree():
+    """Inputs in whole millions: 1,040,000,000 and 1,039,000,000 are one unit apart, so agree."""
+    counters = Counter()
+    rows = _change(30_000_000_000, 31_040_000_000, 40_000_000_000, 41_039_000_000)
+    (q4,) = derived(with_derived_quarters(rows, counters=counters))
+    assert q4["value"] == Decimal(1_040_000_000) and q4["derived"] == FORMULA_Q3
+    assert counters["quarters:agreed_within_rounding"] == 1
+    assert counters["quarters:ambiguous"] == 0
+
+
+def test_candidates_one_unit_beyond_tolerance_are_ambiguous():
+    counters = Counter()
+    rows = _change(30_000_000, 31_000_000, 40_000_000, 41_002_000)  # inputs in thousands, 2,000 apart
+    assert derived(with_derived_quarters(rows, counters=counters)) == []
+    assert counters["quarters:ambiguous"] == 1
+    assert counters["quarters:agreed_within_rounding"] == 0
+
+
+def test_difference_exactly_at_tolerance_agrees():
+    counters = Counter()
+    rows = _change(30_000_000, 31_000_000, 40_000_000, 41_001_000)  # thousands, exactly 1,000
+    (q4,) = derived(with_derived_quarters(rows, counters=counters))
+    assert q4["value"] == Decimal(1_000_000)
+    assert counters["quarters:agreed_within_rounding"] == 1
+
+
+def test_non_integral_input_gives_unit_one():
+    """Spread exactly 1,000 (1,000,000 vs 1,001,000), inputs otherwise in thousands: a .5 input
+    makes the unit 1, so they are ambiguous (at unit 1,000 they would agree)."""
+    counters = Counter()
+    rows = _change(Decimal("30000000.5"), Decimal("31000000.5"), 40_000_000, 41_001_000)
+    assert _rounding_unit([Decimal("1000000.5")]) == 1
+    assert derived(with_derived_quarters(rows, counters=counters)) == []
+    assert counters["quarters:ambiguous"] == 1
+
+
+def test_rounding_unit_capped_at_a_million():
+    assert _rounding_unit([5_000_000_000, 2_000_000_000]) == 1_000_000
+    assert _rounding_unit([1_234]) == 1
+    assert _rounding_unit([12_000]) == 1_000
+
+
+def test_three_candidates_two_agree_one_far_is_ambiguous():
+    """The spread is measured over every candidate, not between pairs."""
+    counters = Counter()
+    # candidates of the 2013-12-31 quarter: 9M-new - 6M = 14,000 (start 04-01), FY - 9M-old =
+    # 14,000 (start 01-01), and a third from another entity-wide pair 17,000 (9M-alt - 6M-alt)
+    rows = _change(30_000, 44_000, 46_000, 60_000)
+    rows.append(row("capex", "semiannual", "2013-04-01", "2013-09-30", 27_000, "2013-11-02",
+                    "6M-alt", unit="USD"))
+    out = with_derived_quarters(rows, counters=counters)
+    assert "2013-12-31" not in by_end(out)
+    assert counters["quarters:ambiguous"] == 1
+
+
 def _sorted_by_quarter_key(rows):
     from company_corpus.concepts.quarters import _quarter_key
 
@@ -814,7 +888,8 @@ def test_output_independent_of_row_order():
         hidden = hidden_semiannual(with_derived_quarters(case))
         summaries = _summary_snapshot(case)
         if any(r["filing_ref"] == "Q1-new" for r in case):  # the competing cases bite
-            assert hidden == {date(2013, 9, 30)}
+            # spec 14 §5.5: no quarter ends 2013-09-30, so the 6M fills a gap and stays visible
+            assert hidden == set()
             q4 = [s[:4] for s in summaries if s[:2] == (date(2013, 12, 31), "quarterly")]
             agree = any(r["filing_ref"] == "FY-old" and r["value"] == 60000 for r in case)
             assert q4 == ([(date(2013, 12, 31), "quarterly", date(2014, 2, 1), "9M-new")]
@@ -826,3 +901,202 @@ def test_output_independent_of_row_order():
             assert _sorted_by_quarter_key(got) == want
             assert hidden_semiannual(got) == hidden
             assert _summary_snapshot(rows) == summaries
+
+
+def test_ambiguous_record_carries_both_candidates():
+    rows = _fiscal_year_change(fy_value=59931)
+    (rec,) = ambiguous_quarters(rows)
+    assert AMBIGUOUS == "ambiguous"
+    assert [c["formula"] for c in rec["candidates"]] == ["9M - 6M", "FY - 9M"]
+    assert [c["value"] for c in rec["candidates"]] == [Decimal(14000), Decimal(13931)]
+    assert rec["frequency"] == "quarterly" and rec["valid_date"] == date(2013, 12, 31)
+    assert (rec["concept"], rec["unit"], rec["basis"]) == ("capex", "USD", "as_reported")
+    for c in rec["candidates"]:
+        assert c["period_start"] is not None and len(c["inputs"]) == 2
+        for i in c["inputs"]:
+            assert set(i) == {"frequency", "period_start", "valid_date", "value", "original_tag",
+                              "filing_ref", "source_doc_id", "known_at"}
+    first = rec["candidates"][0]["inputs"]
+    assert [i["frequency"] for i in first] == ["ytd9", "semiannual"]
+    assert "2013-12-31" not in by_end(with_derived_quarters(rows))
+
+
+def test_ambiguity_known_at_is_when_two_disagreeing_candidates_are_known():
+    (rec,) = ambiguous_quarters(_fiscal_year_change(fy_value=59931))
+    # 9M - 6M is known 2014-02-01 (9M-new), FY - 9M on 2014-03-01 (FY-old)
+    assert rec["known_at"] == at("2014-03-01")
+    assert rec["filing_ref"] == "FY-old" and rec["source_doc_id"] == "doc-FY-old"
+
+
+def test_ambiguity_appears_only_once_the_disagreeing_input_is_selected():
+    rows = _fiscal_year_change(fy_value=59931)
+    without = [r for r in rows if r["filing_ref"] != "9M-new"]
+    assert ambiguous_quarters(without) == []
+    assert "2013-12-31" in by_end(with_derived_quarters(without))
+    assert len(ambiguous_quarters(rows)) == 1
+    assert "2013-12-31" not in by_end(with_derived_quarters(rows))
+
+
+def test_agreeing_candidates_give_no_record():
+    assert ambiguous_quarters(_fiscal_year_change()) == []
+
+
+def test_ambiguous_quarters_is_deterministic_and_leaves_its_input_alone():
+    """It takes no counters (its phase 1 counts into a throwaway one)."""
+    import copy
+
+    rows = _fiscal_year_change(fy_value=59931)
+    before = copy.deepcopy(rows)
+    assert ambiguous_quarters(rows) == ambiguous_quarters(rows[::-1])
+    assert rows == before
+
+
+def test_ambiguities_return_derived_shaped_candidate_rows():
+    from company_corpus.concepts.quarters import _ambiguities
+    ((rec, cand_rows, seen),) = _ambiguities(_fiscal_year_change(fy_value=59931),
+                                       load_dictionary())
+    assert [r["derived"] for r in cand_rows] == ["9M - 6M", "FY - 9M"]
+    assert seen is cand_rows[1] and seen["filing_ref"] == rec["filing_ref"] == "FY-old"
+    assert all(r["frequency"] == "quarterly" for r in cand_rows)
+
+
+def test_margin_needing_an_ambiguous_revenue_is_marked():
+    s = _summary({"net_income": _v(30000)})
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(1000), _v(1200)]})
+    assert marks["net_margin"] == ("revenue",)
+
+
+def test_metric_not_needing_it_is_not_marked():
+    s = _summary({"cfo": _v(100), "capex": _v(40)})
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(1000), _v(1200)]})
+    assert "free_cash_flow" not in marks
+
+
+def test_metric_missing_another_input_is_not_marked():
+    s = _summary({"cfo": _v(100)})
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(1000), _v(1200)]})
+    assert "net_margin" not in marks
+
+
+def test_metrics_from_ambiguous_no_alternatives_and_leave_one_out():
+    s = _summary({"net_income": _v(30000), "cfo": _v(5)})
+    assert metrics_from_ambiguous(s, {}) == {}
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(1000)], "capex": [_v(1), _v(2)]})
+    assert marks["net_margin"] == ("revenue",)
+    assert marks["free_cash_flow"] == ("capex",)
+
+
+def test_metrics_from_ambiguous_past_the_bound(monkeypatch):
+    import company_corpus.financials as financials
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    s = _summary({"net_income": _v(30000), "cfo": _v(5)})
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(1000), _v(1200)]})
+    assert marks["net_margin"] == ("revenue",)
+    assert "free_cash_flow" not in marks
+
+
+# --- final review I1/I2: the combination bound, read from financials, per metric ------------
+
+_MANY = ("revenue", "cfo", "dep_amort", "operating_income", "net_income", "interest_expense",
+         "sga_expense", "rnd_expense")
+
+
+def _many_ambiguous():
+    """8 ambiguous concepts at one date, 2 candidates each: 2**8 = 256 > MAX_COMBINATIONS."""
+    s = _summary({"gross_profit": _v(400), "capex": _v(40)})
+    return s, {c: [_v(1000 + i), _v(1200 + i)] for i, c in enumerate(_MANY)}
+
+
+def test_past_the_bound_a_metric_points_only_to_the_concepts_it_needs():
+    import copy
+
+    import company_corpus.financials as financials
+
+    s, alternatives = _many_ambiguous()
+    assert 2 ** len(alternatives) > financials.MAX_COMBINATIONS
+    before = (copy.deepcopy(s.values), copy.deepcopy(alternatives))
+    marks = metrics_from_ambiguous(s, alternatives)
+    assert marks["gross_margin"] == ("revenue",)
+    assert marks["fcf_margin"] == ("cfo", "revenue")
+    assert marks["ebitda"] == ("dep_amort", "operating_income")
+    assert list(marks) == sorted(marks)
+    assert (s.values, alternatives) == before
+
+
+def test_past_the_bound_a_subset_above_the_bound_is_marked_without_trying(monkeypatch):
+    import company_corpus.financials as financials
+
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    s = _summary({"capex": _v(40)})
+    marks = metrics_from_ambiguous(s, {"cfo": [_v(100), _v(120)],
+                                       "revenue": [_v(1000), _v(1200)]})
+    assert marks["fcf_margin"] == ("cfo", "revenue")
+    assert marks["free_cash_flow"] == ("cfo",)
+
+
+def test_past_the_bound_a_metric_no_single_concept_holds_points_to_all(monkeypatch):
+    """``cash_ratio`` reads ``cash``, else ``cash_and_st_investments``: dropping either one keeps
+    it, so none can be isolated and it points to every ambiguous concept, as below the bound."""
+    import company_corpus.financials as financials
+
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    s = _summary({"liabilities_current": _v(500)})
+    alternatives = {"cash": [_v(100), _v(120)], "cash_and_st_investments": [_v(150), _v(170)]}
+    marks = metrics_from_ambiguous(s, alternatives)
+    assert marks["cash_ratio"] == ("cash", "cash_and_st_investments")
+
+
+def test_past_the_bound_a_metric_defined_only_with_a_later_candidate_is_marked(monkeypatch):
+    """Past the bound, a metric's inputs are found structurally (placeholders), not from the
+    first candidate: a first revenue of 0 gives no margin, the second one does, so the search
+    over that metric's subset alone (2 combinations, within the bound) marks it."""
+    import copy
+
+    import company_corpus.financials as financials
+
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 2)
+    s = _summary({"gross_profit": _v(400), "net_income": _v(30)})
+    alternatives = {"revenue": [_v(0), _v(1000)], "capex": [_v(1), _v(2)]}
+    before = (copy.deepcopy(s.values), copy.deepcopy(alternatives))
+    marks = metrics_from_ambiguous(s, alternatives)
+    assert marks["gross_margin"] == ("revenue",)
+    assert marks["net_margin"] == ("revenue",)
+    assert list(marks) == sorted(marks)
+    assert (s.values, alternatives) == before
+
+
+def test_past_the_bound_a_metric_the_placeholder_misses_is_found_by_a_candidate_probe(
+        monkeypatch):
+    """``total_payout`` divides by ``fcf = cfo - capex``: with ``cfo`` at the 1.0 placeholder and
+    a real ``capex`` of 100, ``fcf`` is negative and the metric is absent, but the candidate
+    probes (every concept at its i-th candidate) find it, so it is marked (Viatris, F3)."""
+    import company_corpus.financials as financials
+
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    s = _summary({"capex": _v(100), "dividends_paid": _v(50), "buybacks": _v(20)})
+    marks = metrics_from_ambiguous(s, {"cfo": [_v(5000), _v(6000)]})
+    assert marks["total_payout"] == ("cfo",)
+
+
+def test_past_the_bound_a_metric_impossible_with_all_placeholders_stays_unmarked(monkeypatch):
+    """``free_cash_flow`` needs ``cfo``, present nowhere: absent even with every ambiguous
+    concept at a placeholder, it is impossible for another reason and is not marked."""
+    import company_corpus.financials as financials
+
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    s = _summary({"net_income": _v(30)})
+    marks = metrics_from_ambiguous(s, {"revenue": [_v(0), _v(1000)], "capex": [_v(1), _v(2)]})
+    assert "free_cash_flow" not in marks
+
+
+def test_patching_the_bound_in_financials_changes_the_point_in_time_marks(monkeypatch):
+    """The bound is read from ``financials`` at call time. No revenue candidate gives a margin:
+    below the bound every one is tried and none marks it; past it (the subset ``revenue`` is
+    itself past the bound) the metric is marked without trying."""
+    import company_corpus.financials as financials
+
+    s = _summary({"net_income": _v(30)})
+    alternatives = {"revenue": [_v(0), _v(0)]}
+    assert "net_margin" not in metrics_from_ambiguous(s, alternatives)
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    assert metrics_from_ambiguous(s, alternatives)["net_margin"] == ("revenue",)

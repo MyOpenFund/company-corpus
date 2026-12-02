@@ -271,3 +271,280 @@ def test_attach_ttm_from_flat_leaves_marks_empty():
                          concepts_by_key=CONCEPTS_BY_KEY)
     assert any(s.ttm for s in summaries)
     assert all(s.ttm_from_derived == frozenset() for s in summaries)
+
+
+def _fy_9m(ytd9, ytd9_start, fy_start=date(2020, 1, 1)):
+    end = date(2020, 12, 31)
+    return FlowSeries(
+        quarterly={}, annual={"revenue": {end: 400.0}}, ytd9={"revenue": ytd9},
+        annual_start={"revenue": {end: fy_start}} if fy_start else {},
+        ytd9_start={"revenue": ytd9_start} if ytd9_start else {})
+
+
+def test_fy_minus_9m_uses_the_9m_sharing_the_fiscal_year_start():
+    s = _fy_9m({date(2020, 9, 30): 300.0, date(2020, 9, 27): 290.0},
+               {date(2020, 9, 30): date(2020, 1, 1), date(2020, 9, 27): date(2019, 12, 29)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) == 100.0
+
+
+def test_fy_minus_9m_never_takes_the_latest_by_default():
+    s = _fy_9m({date(2020, 9, 30): 290.0, date(2020, 9, 27): 300.0},
+               {date(2020, 9, 30): date(2019, 12, 29), date(2020, 9, 27): date(2020, 1, 1)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) == 100.0
+
+
+def test_no_9m_sharing_the_start_among_several_gives_none():
+    s = _fy_9m({date(2020, 9, 30): 290.0, date(2020, 9, 27): 295.0},
+               {date(2020, 9, 30): date(2019, 12, 29), date(2020, 9, 27): date(2019, 12, 30)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) is None
+
+
+def test_lone_9m_with_a_start_a_few_days_off_still_gives_q4():
+    """ConAgra (52/53-week): FY starts 2011-05-30, its only 9M starts 2011-05-28."""
+    end = date(2012, 5, 27)
+    s = FlowSeries(quarterly={}, annual={"revenue": {end: 400.0}},
+                   ytd9={"revenue": {date(2012, 2, 26): 300.0}},
+                   annual_start={"revenue": {end: date(2011, 5, 30)}},
+                   ytd9_start={"revenue": {date(2012, 2, 26): date(2011, 5, 28)}})
+    assert _standalone_quarter(s, "revenue", end) == 100.0
+
+
+def test_without_starts_a_single_9m_still_works_several_give_none():
+    one = _fy_9m({date(2020, 9, 30): 300.0}, None, fy_start=None)
+    assert _standalone_quarter(one, "revenue", date(2020, 12, 31)) == 100.0
+    two = _fy_9m({date(2020, 9, 30): 301.0, date(2020, 9, 27): 289.0}, None, fy_start=None)
+    assert _standalone_quarter(two, "revenue", date(2020, 12, 31)) is None
+
+
+# --- Chantier 14 §5.3: an ambiguous quarter blocks TTM, and the TTM it would give is a gap ----
+
+def test_ambiguous_quarter_blocks_the_fy_minus_9m_fallback():
+    """Deckers ``dep_amort`` 2013-12-31: its two candidates disagree. FY - 9M (the one 9M sharing
+    the fiscal year's start) would still give a value: the block takes it away."""
+    end, q3 = date(2013, 12, 31), date(2013, 9, 30)
+    s = FlowSeries(quarterly={}, annual={"dep_amort": {end: 60.0}}, ytd9={"dep_amort": {q3: 46.0}},
+                   annual_start={"dep_amort": {end: date(2013, 1, 1)}},
+                   ytd9_start={"dep_amort": {q3: date(2013, 1, 1)}})
+    key = ("dep_amort", end)
+    assert _standalone_quarter(s, "dep_amort", end) == 14.0
+    assert _standalone_quarter(s, "dep_amort", end, blocked={key}) is None
+    assert _standalone_quarter(s, "dep_amort", end, "sum_of_quarters", blocked={key}) is None
+    direct = FlowSeries(quarterly={"dep_amort": {end: 14.0}}, annual={}, ytd9={})
+    assert _standalone_quarter(direct, "dep_amort", end, blocked={key}) is None
+
+
+_Q_ENDS = (date(2024, 3, 31), date(2024, 6, 30), date(2024, 9, 30), date(2024, 12, 31))
+
+
+def _ambiguous_q4_series(*, net_income_q2=True):
+    """Revenue and net income filed for Q1-Q3 2024; their Q4 comes from FY - 9M. The revenue Q4
+    is ambiguous: FY - 9M alone would give 100."""
+    q4 = _Q_ENDS[-1]
+    income = {e: 10.0 for e in _Q_ENDS[:3]}
+    if not net_income_q2:
+        del income[_Q_ENDS[1]]
+    start = date(2024, 1, 1)
+    return FlowSeries(
+        quarterly={"revenue": {e: 100.0 for e in _Q_ENDS[:3]}, "net_income": income},
+        annual={"revenue": {q4: 400.0}, "net_income": {q4: 40.0}},
+        ytd9={"revenue": {_Q_ENDS[2]: 300.0}, "net_income": {_Q_ENDS[2]: 30.0}},
+        annual_start={"revenue": {q4: start}, "net_income": {q4: start}},
+        ytd9_start={"revenue": {_Q_ENDS[2]: start}, "net_income": {_Q_ENDS[2]: start}})
+
+
+def _q4_2024_summary(frequency="quarterly"):
+    from company_corpus.financials import PeriodSummary
+
+    return PeriodSummary(period_end=_Q_ENDS[-1], frequency=frequency,
+                         publication_date=date(2025, 2, 1), sec_form="10-K", accession="a",
+                         company="X", company_current="X")
+
+
+def test_ttm_needing_an_ambiguous_quarter_is_a_gap():
+    s = _q4_2024_summary()
+    key = ("revenue", _Q_ENDS[-1])
+    _attach_ttm(_ambiguous_q4_series(), [s], ttm_keys=("revenue", "net_income"),
+                ambiguous={key: (100.0, 120.0)})
+    assert "net_margin_ttm" not in s.ttm
+    assert s.ttm_ambiguous == {"net_margin_ttm": (key,)}
+    assert s.ttm_from_derived == frozenset()
+    plain = _q4_2024_summary()
+    _attach_ttm(_ambiguous_q4_series(), [plain], ttm_keys=("revenue", "net_income"))
+    assert plain.ttm["net_margin_ttm"]["value"] == pytest.approx(10.0)
+    assert plain.ttm_ambiguous == {}
+
+
+def test_annual_ttm_is_never_marked():
+    s = _q4_2024_summary("annual")
+    key = ("revenue", _Q_ENDS[-1])
+    _attach_ttm(_ambiguous_q4_series(), [s], ttm_keys=("revenue", "net_income"),
+                ambiguous={key: (100.0, 120.0)})
+    assert s.ttm["net_margin_ttm"]["value"] == pytest.approx(10.0)
+    assert s.ttm_ambiguous == {}
+
+
+def test_ttm_missing_another_quarter_stays_absent_not_a_gap():
+    """Review Focus 3: net income Q2 is missing too, so no candidate would give a value."""
+    s = _q4_2024_summary()
+    _attach_ttm(_ambiguous_q4_series(net_income_q2=False), [s],
+                ttm_keys=("revenue", "net_income"),
+                ambiguous={("revenue", _Q_ENDS[-1]): (100.0, 120.0)})
+    assert "net_margin_ttm" not in s.ttm
+    assert s.ttm_ambiguous == {}
+
+
+def test_combinations_past_the_bound_mark_a_gap(monkeypatch):
+    import company_corpus.financials as financials
+
+    series = _ambiguous_q4_series()
+    del series.quarterly["net_income"][_Q_ENDS[1]]
+    del series.quarterly["revenue"][_Q_ENDS[0]]  # missing too: no combination gives a value
+    amb = {("revenue", _Q_ENDS[-1]): (100.0, 120.0), ("net_income", _Q_ENDS[1]): (9.0, 11.0)}
+    tried = _q4_2024_summary()
+    _attach_ttm(series, [tried], ttm_keys=("revenue", "net_income"), ambiguous=amb)
+    assert "net_margin_ttm" not in tried.ttm and tried.ttm_ambiguous == {}
+    # 2 x 2 = 4 combinations > 1: a gap, conservatively, without trying
+    monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
+    s = _q4_2024_summary()
+    _attach_ttm(series, [s], ttm_keys=("revenue", "net_income"), ambiguous=amb)
+    assert "net_margin_ttm" not in s.ttm
+    assert s.ttm_ambiguous == {"net_margin_ttm": (("net_income", _Q_ENDS[1]),
+                                                  ("revenue", _Q_ENDS[-1]))}
+
+
+def test_two_ambiguous_quarters_within_the_bound_are_tried_together():
+    from company_corpus.financials import MAX_COMBINATIONS
+
+    assert MAX_COMBINATIONS == 64
+    s = _q4_2024_summary()
+    series = _ambiguous_q4_series()
+    del series.quarterly["net_income"][_Q_ENDS[1]]
+    amb = {("revenue", _Q_ENDS[-1]): (100.0, 120.0), ("net_income", _Q_ENDS[1]): (9.0, 11.0)}
+    _attach_ttm(series, [s], ttm_keys=("revenue", "net_income"), ambiguous=amb)
+    assert "net_margin_ttm" not in s.ttm
+    assert s.ttm_ambiguous == {"net_margin_ttm": (("net_income", _Q_ENDS[1]),
+                                                  ("revenue", _Q_ENDS[-1]))}
+
+
+def test_sum_of_quarters_marks_an_ambiguous_quarter_a_window_q4_rests_on():
+    """Under ``sum_of_quarters`` the window's Q4 2023 is FY 2023 minus Q1-Q3 2023: an ambiguous
+    Q2 2023, outside the window, is what the TTM at Q3 2024 needs. Filed net income everywhere."""
+    from company_corpus.financials import PeriodSummary
+
+    y23 = (date(2023, 3, 31), date(2023, 6, 30), date(2023, 9, 30))
+    q4, y24 = date(2023, 12, 31), _Q_ENDS[:3]
+    revenue = {e: 100.0 for e in (y23[0], y23[2], *y24)}
+    series = FlowSeries(
+        quarterly={"revenue": revenue, "net_income": {e: 10.0 for e in (*y23, q4, *y24)}},
+        annual={"revenue": {q4: 400.0}}, ytd9={})
+    key = ("revenue", y23[1])
+    s = PeriodSummary(period_end=y24[-1], frequency="quarterly", publication_date=None,
+                      sec_form="10-Q", accession="a", company="X", company_current="X")
+    _attach_ttm(series, [s], ttm_keys=("revenue", "net_income"), q4_rule="sum_of_quarters",
+                ambiguous={key: (100.0, 120.0)})
+    assert "net_margin_ttm" not in s.ttm
+    assert s.ttm_ambiguous == {"net_margin_ttm": (key,)}
+
+
+# --- R2: several 9M, none sharing the FY start: agreeing Q4s give a value ----------------------
+
+def test_several_9m_none_sharing_the_start_but_agreeing_give_q4():
+    """Jacobs FY 2009-10-02: 9M ending 06-30 and 07-03 both start 2008-10-01 (FY start 09-27)
+    and give the same Q4."""
+    end = date(2009, 10, 2)
+    a, b = date(2009, 6, 30), date(2009, 7, 3)
+    s = FlowSeries(quarterly={}, annual={"revenue": {end: 400.0}},
+                   ytd9={"revenue": {a: 300.0, b: 300.0}},
+                   annual_start={"revenue": {end: date(2008, 9, 27)}},
+                   ytd9_start={"revenue": {a: date(2008, 10, 1), b: date(2008, 10, 1)}})
+    assert _standalone_quarter(s, "revenue", end) == 100.0
+
+
+def test_several_9m_unknown_start_does_not_count_as_sharing():
+    s = _fy_9m({date(2020, 9, 30): 289.0, date(2020, 9, 27): 301.0},
+               {date(2020, 9, 27): date(2019, 12, 29)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) is None
+
+
+# --- R3: several 9M sharing the FY start: the agreement step over the shared set -------------
+
+def test_two_equal_9m_both_sharing_the_fy_start_give_q4():
+    s = _fy_9m({date(2020, 9, 30): 300.0, date(2020, 9, 27): 300.0},
+               {date(2020, 9, 30): date(2020, 1, 1), date(2020, 9, 27): date(2020, 1, 1)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) == 100.0
+
+
+def test_two_disagreeing_9m_both_sharing_the_fy_start_give_none():
+    s = _fy_9m({date(2020, 9, 30): 300.0, date(2020, 9, 27): 287.0},
+               {date(2020, 9, 30): date(2020, 1, 1), date(2020, 9, 27): date(2020, 1, 1)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) is None
+
+
+def test_agreement_is_over_the_shared_9ms_only_when_several_share():
+    """Two 9M share the FY start and agree; a third, starting elsewhere, disagrees: it is not
+    one of the fiscal year's, so the shared two give Q4 (the earliest-ending one)."""
+    a, b, c = date(2020, 9, 27), date(2020, 9, 30), date(2020, 10, 2)
+    s = _fy_9m({a: 300.0, b: 300.0, c: 250.0},
+               {a: date(2020, 1, 1), b: date(2020, 1, 1), c: date(2019, 12, 29)})
+    assert _standalone_quarter(s, "revenue", date(2020, 12, 31)) == 100.0
+
+
+def test_ttm_gap_mark_is_never_an_empty_tuple():
+    """M4: when re-blocking any one ambiguous quarter keeps the value (here a ``ttm_from`` that
+    needs only one of the two), none can be isolated and the mark holds them all."""
+    from company_corpus.financials import _ttm_gaps
+
+    s = _q4_2024_summary()
+    series = _ambiguous_q4_series()
+    pairs = (("revenue", _Q_ENDS[1]), ("revenue", _Q_ENDS[-1]))
+    amb = {p: (100.0, 120.0) for p in pairs}
+
+    def ttm_from(_trial, blocked):
+        return {} if all(p in blocked for p in pairs) else {"net_margin_ttm": {"value": 1.0}}
+
+    marks = _ttm_gaps(series, s, {}, ttm_from, amb, {"net_margin_ttm": frozenset({"revenue"})})
+    assert marks == {"net_margin_ttm": pairs}
+
+
+# --- Task 4 rulings: semi-annual summaries are marked too (T4-2); filed_series is blocked as well
+# and the derived marks stay consistent with the gaps (T4-4) ---------------------------------
+
+def test_semiannual_ttm_needing_an_ambiguous_quarter_is_a_gap():
+    """T4-2: a semi-annual summary's TTM sums the same quarter window, so it is blocked and
+    marked like a quarterly one; leaving it unmarked would make the value vanish silently."""
+    s = _q4_2024_summary("semi-annual")
+    key = ("revenue", _Q_ENDS[-1])
+    plain = _q4_2024_summary("semi-annual")
+    _attach_ttm(_ambiguous_q4_series(), [plain], ttm_keys=("revenue", "net_income"))
+    assert plain.ttm["net_margin_ttm"]["value"] == pytest.approx(10.0)
+    _attach_ttm(_ambiguous_q4_series(), [s], ttm_keys=("revenue", "net_income"),
+                ambiguous={key: (100.0, 120.0)})
+    assert "net_margin_ttm" not in s.ttm
+    assert s.ttm_ambiguous == {"net_margin_ttm": (key,)}
+
+
+def test_derived_marks_and_gaps_stay_consistent_with_a_filed_series():
+    """T4-4: the net income Q4 is ambiguous (net margin TTM a gap) and the revenue Q2 derived
+    (filed series without it): operating margin TTM is marked derived, the gap never is, even
+    though the filed series files a net income Q4 the block must ignore."""
+    import copy
+
+    keys = ("revenue", "net_income", "operating_income")
+    series = _ambiguous_q4_series()
+    q4, start = _Q_ENDS[-1], date(2024, 1, 1)
+    series.quarterly["operating_income"] = {e: 20.0 for e in _Q_ENDS[:3]}
+    series.annual["operating_income"] = {q4: 80.0}
+    series.ytd9["operating_income"] = {_Q_ENDS[2]: 60.0}
+    series.annual_start["operating_income"] = {q4: start}
+    series.ytd9_start["operating_income"] = {_Q_ENDS[2]: start}
+    filed = copy.deepcopy(series)
+    del filed.quarterly["revenue"][_Q_ENDS[1]]
+    filed.quarterly["net_income"][q4] = 10.0
+    key = ("net_income", q4)
+    s = _q4_2024_summary()
+    _attach_ttm(series, [s], ttm_keys=keys, filed_series=filed, ambiguous={key: (10.0, 12.0)})
+    assert s.ttm["operating_margin_ttm"]["value"] == pytest.approx(20.0)
+    assert s.ttm_from_derived == {"operating_margin_ttm"}
+    assert s.ttm_ambiguous == {"net_margin_ttm": (key,)}
+    assert not s.ttm_from_derived & set(s.ttm_ambiguous)
+    assert s.ttm_from_derived <= set(s.ttm)

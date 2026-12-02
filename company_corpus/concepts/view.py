@@ -13,10 +13,17 @@ visible; hiding never deletes, a hidden 6-month row stays available as filed):
   metric rows alike; ``ytd9`` rows (derivation inputs only) are never output; every instant
   (balance) row is output, whatever its date;
 - R4: every concept row carries its period's ``period_published`` / ``period_accession``;
-- metric rows with a None value are not output; a metric resting on a derived quarter is marked
-  :data:`DERIVED_INPUT` (point-in-time via
+- metric rows with a None value are not output, except gap rows; a metric resting on a derived
+  quarter is marked :data:`DERIVED_INPUT` (point-in-time via
   :func:`~company_corpus.concepts.quarters.metrics_from_derived`, TTM via
-  ``PeriodSummary.ttm_from_derived``, spec 13 R3).
+  ``PeriodSummary.ttm_from_derived``, spec 13 R3);
+- explained gaps (spec 14 §5.4): a quarter whose competing derivations disagree
+  (:func:`~company_corpus.concepts.quarters.ambiguous_quarters`) is a concept gap row
+  (``derived`` :data:`AMBIGUOUS`, no value, its ``candidates``), and a metric that would have a
+  value with one of its candidates is a metric gap row (``derived`` :data:`AMBIGUOUS_INPUT`, no
+  value, ``ambiguous_inputs`` pointing to those quarters). Nothing picks a candidate.
+
+One issuer only: rows of several ``(entity_scheme, entity_value)`` are refused.
 
 Left to the caller: identity columns (cik, name), origin, concept/metric/frequency/date-range
 filters (including "a duration frequency brings the instants dated at its period ends", which
@@ -27,13 +34,19 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import date
 
-from ..financials import DERIVED_INPUT, PeriodSummary
-from .dictionary import Dictionary
-from .quarters import hidden_semiannual, metrics_from_derived
-from .summaries import derived_formula, with_quarters
+from ..financials import (DERIVED_BY_KEY, DERIVED_INPUT, DERIVED_TTM_BY_KEY, PeriodSummary,
+                          _metric_unit, _sector_relevant)
+from .dictionary import Dictionary, load_dictionary
+from .quarters import (AMBIGUOUS, _ambiguities, _derived_order, hidden_semiannual,
+                       metrics_from_ambiguous, metrics_from_derived)
+from .summaries import _value, derived_formula, with_quarters
 
-__all__ = ["DERIVED_INPUT", "KIND_CONCEPT", "KIND_METRIC", "fundamentals_rows"]
+__all__ = ["AMBIGUOUS", "AMBIGUOUS_INPUT", "DERIVED_INPUT", "KIND_CONCEPT", "KIND_METRIC",
+           "fundamentals_rows"]
 
+#: The ``derived`` marker of a metric gap row: the metric needs an ambiguous quarter (spec 14
+#: §5.4); its ``ambiguous_inputs`` say which.
+AMBIGUOUS_INPUT = "ambiguous input"
 KIND_CONCEPT = "concept"
 KIND_METRIC = "metric"
 #: frequencies never output: derivation inputs only (the derived quarters, TTM)
@@ -82,25 +95,87 @@ def _concept_rows(rows: list[dict], summaries: list[PeriodSummary],
     return out
 
 
+def _gap_rows(ambiguities: list[tuple[dict, list[dict], dict]]) -> list[dict]:
+    """The concept gap rows (spec 14 §5.4) of ``_ambiguities``' records, shaped as
+    :func:`with_quarters` rows, with every key a selection row has: no value, no start (the
+    candidates may start on different days), ``conflict`` the OR and ``on_statement`` the AND of
+    all the candidates' inputs, ``review_status`` and ``dictionary_version`` from the candidate
+    that makes the gap visible (as its ``known_at``, ``filing_ref`` and ``source_doc_id``; a
+    candidate takes them from its inputs)."""
+    return [{**rec, "value": None, "period_start": None, "derived": AMBIGUOUS,
+             "location": "derived", "original_tag": None,
+             "conflict": any(bool(c.get("conflict")) for c in cands),
+             "on_statement": all(bool(c.get("on_statement")) for c in cands),
+             "review_status": seen.get("review_status"),
+             "dictionary_version": seen.get("dictionary_version")}
+            for rec, cands, seen in ambiguities]
+
+
+def _point_in_time_gaps(ambiguities: list[tuple[dict, list[dict], dict]], d: Dictionary
+                        ) -> dict[date, dict[str, list[dict]]]:
+    """Per quarter end, each ambiguous concept's candidates as summary values (the
+    ``alternatives`` of :func:`~company_corpus.concepts.quarters.metrics_from_ambiguous`); keys of
+    two units on one date pool their candidates."""
+    namespaces = sorted({t.ns for t in d.tag_specs().values()})
+    out: dict[date, dict[str, list[dict]]] = {}
+    for rec, cands, _ in ambiguities:
+        out.setdefault(rec["valid_date"], {}).setdefault(rec["concept"], []).extend(
+            _value(c, d, namespaces) for c in cands)
+    return out
+
+
+def _gap_metric(s: PeriodSummary, key: str, is_ttm: bool) -> tuple[str | None, str | None]:
+    """A gap metric's label and unit, from its definition (as ``compute_derived`` and
+    ``compute_ttm_derived`` set them: a point-in-time monetary unit takes the summary's currency);
+    None for both on a key outside the catalogue."""
+    m = (DERIVED_TTM_BY_KEY if is_ttm else DERIVED_BY_KEY).get(key)
+    if m is None:
+        return None, None
+    return m.label, m.unit if is_ttm else _metric_unit(m, s.currency)
+
+
 def _metric_rows(summaries: list[PeriodSummary], hidden: set[date],
-                 entity: tuple[str | None, str | None]) -> list[dict]:
+                 entity: tuple[str | None, str | None],
+                 alternatives: dict[date, dict[str, list[dict]]]) -> list[dict]:
     out = []
     for s in summaries:
         freq = _store_frequency(s)
         if s.period_end is None or (freq == "semiannual" and s.period_end in hidden):
             continue
         marks = (metrics_from_derived(s), getattr(s, "ttm_from_derived", frozenset()))
+        alt = alternatives.get(s.period_end) if freq == "quarterly" else None
+        pit_gaps = ({k: [(c, s.period_end) for c in cs]
+                     for k, cs in metrics_from_ambiguous(s, alt).items()} if alt else {})
+        gaps = (pit_gaps, getattr(s, "ttm_ambiguous", None) or {})
         for is_ttm, block in ((False, s.derived), (True, s.ttm)):
+            base = {"kind": KIND_METRIC, "entity_scheme": entity[0], "entity_value": entity[1],
+                    "period_end": s.period_end, "frequency": freq}
             for key, m in block.items():
                 if m.get("value") is None:
                     continue
-                out.append({"kind": KIND_METRIC, "entity_scheme": entity[0],
-                            "entity_value": entity[1], "period_end": s.period_end,
-                            "frequency": freq, "key": key, "label": m.get("label"),
-                            "value": m["value"], "unit": m.get("unit"), "ttm": is_ttm,
+                out.append({**base, "key": key, "label": m.get("label"), "value": m["value"],
+                            "unit": m.get("unit"), "ttm": is_ttm,
                             "sector_relevant": m.get("sector_relevant"),
                             "derived": DERIVED_INPUT if key in marks[is_ttm] else None})
+            for key, inputs in sorted(gaps[is_ttm].items()):
+                if block.get(key, {}).get("value") is not None:
+                    continue  # a metric with a value is never also a gap
+                label, unit = _gap_metric(s, key, is_ttm)
+                out.append({**base, "key": key, "label": label, "value": None, "unit": unit,
+                            "ttm": is_ttm,
+                            "sector_relevant": _sector_relevant(s.is_financial, key),
+                            "derived": AMBIGUOUS_INPUT,
+                            "ambiguous_inputs": [{"concept": c, "period_end": end}
+                                                 for c, end in inputs]})
     return out
+
+
+def _one_entity(rows: list[dict]) -> tuple[str | None, str | None]:
+    entities = {(r.get("entity_scheme"), r.get("entity_value")) for r in rows}
+    if len(entities) > 1:
+        raise ValueError(f"fundamentals_rows expects one entity, got {len(entities)}: "
+                         f"{sorted(entities, key=repr)}")
+    return next(iter(entities), (None, None))
 
 
 def fundamentals_rows(rows: Iterable[dict], summaries: Iterable[PeriodSummary], *,
@@ -121,19 +196,53 @@ def fundamentals_rows(rows: Iterable[dict], summaries: Iterable[PeriodSummary], 
       earliest publication (the annual one on a tie); None for both without a summary, and
       ``period_accession`` None for an empty accession. ``ytd9`` rows and hidden 6-month rows
       are left out; every instant is kept.
+      A **concept gap row** (spec 14 §5.4) stands for each ambiguous quarter
+      (:func:`~company_corpus.concepts.quarters.ambiguous_quarters`). When ``rows`` hold no
+      derived quarters, it is placed among the concept rows as a derived row of its key would
+      be (the derived tail, in its order); when they already hold them, that tail is part of
+      ``rows`` and the gap rows come after the concept rows, in the same order. It holds the
+      record's key fields, ``known_at``, ``filing_ref``, ``source_doc_id`` and ``candidates``,
+      with ``value`` and ``period_start`` None, ``derived`` :data:`AMBIGUOUS`, ``location``
+      ``"derived"``, ``original_tag`` None, ``conflict`` the OR and ``on_statement`` the AND of
+      all its candidates' inputs, ``review_status`` and ``dictionary_version`` from the
+      candidate that makes the gap visible, and its period's ``period_published`` /
+      ``period_accession`` as any row: every key a selection row has, plus ``candidates``.
+      Other concept rows have no ``candidates`` key.
     - **Metric rows**, summaries in the given order (no period end, or a hidden 6-month end,
       skipped), each summary's point-in-time block then its TTM block, values that are not
-      None: ``kind`` ``"metric"``, ``entity_scheme`` / ``entity_value`` (from the first input
-      row, else None), ``period_end``, ``frequency`` (store label: ``semiannual``), ``key``,
+      None: ``kind`` ``"metric"``, ``entity_scheme`` / ``entity_value`` (the rows' entity, else
+      None), ``period_end``, ``frequency`` (store label: ``semiannual``), ``key``,
       ``label``, ``value``, ``unit``, ``ttm``, ``sector_relevant`` and ``derived``:
       :data:`DERIVED_INPUT` when the metric rests on a derived quarter, else None.
+      Metric rows with a None value are not output, except gap rows: each block ends with its
+      **metric gap rows**, by key, for the metrics that have no value but would have one with a
+      candidate of an ambiguous quarter (point-in-time: the quarterly summary of that quarter's
+      end, :func:`~company_corpus.concepts.quarters.metrics_from_ambiguous`; TTM:
+      ``PeriodSummary.ttm_ambiguous``). Same fields, ``value`` None, ``derived``
+      :data:`AMBIGUOUS_INPUT`, ``label`` / ``unit`` from the metric's definition,
+      ``sector_relevant`` from the summary's sector, and ``ambiguous_inputs``: the
+      ``{"concept", "period_end"}`` quarters it needs (a pointer, not candidates). Other metric
+      rows have no ``ambiguous_inputs`` key.
+
+    Raises ``ValueError`` when ``rows`` hold more than one ``(entity_scheme, entity_value)``:
+    the view is one issuer's.
 
     Deterministic: the same input gives the same rows in the same order. The input is not
     modified.
     """
     rows = list(rows)
     summaries = list(summaries)
-    entity = (rows[0].get("entity_scheme"), rows[0].get("entity_value")) if rows else (None, None)
-    quarters = with_quarters(rows, dictionary)
-    hidden = hidden_semiannual(quarters)
-    return _concept_rows(quarters, summaries, hidden) + _metric_rows(summaries, hidden, entity)
+    entity = _one_entity(rows)
+    d = dictionary if dictionary is not None else load_dictionary()
+    quarters = with_quarters(rows, d)
+    hidden = hidden_semiannual(quarters)  # an ambiguous quarter is no quarter for the hiding
+    ambiguities = _ambiguities(rows, d)
+    if ambiguities:
+        # the gap rows join with_quarters' derived tail, in its order: exact for selection rows
+        # without derived quarters; rows that already hold them leave an empty tail, so the gap
+        # rows then come after the concept rows
+        n = len(rows)
+        quarters = quarters[:n] + sorted(quarters[n:] + _gap_rows(ambiguities),
+                                         key=_derived_order)
+    return (_concept_rows(quarters, summaries, hidden)
+            + _metric_rows(summaries, hidden, entity, _point_in_time_gaps(ambiguities, d)))

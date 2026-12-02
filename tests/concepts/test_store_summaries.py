@@ -555,3 +555,38 @@ def test_f1_path_matches_store_path():
     f1, store = marked(_f1("oracle")), marked(store_summaries("oracle"))
     assert f1 and f1 == store
     assert {d for _, d in f1.values()} == {"6M - Q1", "9M - 6M", "FY - 9M"}
+
+
+def _ambiguous_q4_rows() -> list[dict]:
+    """:func:`_standalone_rows` plus a fiscal-year change of revenue in 2024: a 6M and a 9M
+    starting 2024-04-01 give the 2024-12-31 revenue quarter as 9M - 6M = 653 - 403 = 250, where
+    FY - 9M gives 810 - 604 = 206. The two disagree: the quarter is ambiguous (spec 14 §5.2)."""
+    rows = _standalone_rows()
+    base = next(r for r in rows if r["concept"] == "revenue" and r["frequency"] == "ytd9")
+    for freq, end, value, filed in (("semiannual", "2024-09-30", 403, "2024-11-02"),
+                                    ("ytd9", "2024-12-31", 653, "2025-02-02")):
+        rows.append({**base, "frequency": freq, "period_start": date(2024, 4, 1),
+                     "valid_date": date.fromisoformat(end), "value": Decimal(value),
+                     "filing_ref": filed,
+                     "known_at": datetime.fromisoformat(filed).replace(hour=21,
+                                                                        tzinfo=timezone.utc)})
+    return rows
+
+
+def test_both_summary_paths_mark_ttm_ambiguity_alike():
+    """Spec 14 §5.3: ``build_summaries`` + ``attach_ttm`` and ``summaries_from_rows`` fill
+    ``ttm_ambiguous`` identically; the TTM net margin at 2024-12-31 needs the ambiguous revenue
+    quarter, so it is a gap there, on both paths."""
+    rows = _ambiguous_q4_rows()
+    facts = _facts_of(rows)
+    f1 = build_summaries(facts, company="x", company_current="x")
+    attach_ttm(facts, f1)
+    store = summaries_from_rows(rows, company="x")
+
+    def marks(summaries):
+        return {(s.period_end, s.frequency): s.ttm_ambiguous for s in summaries}
+
+    assert marks(f1) == marks(store)
+    q4 = by_period(store)[(date(2024, 12, 31), "quarterly")]
+    assert q4.ttm_ambiguous == {"net_margin_ttm": (("revenue", date(2024, 12, 31)),)}
+    assert "net_margin_ttm" not in q4.ttm

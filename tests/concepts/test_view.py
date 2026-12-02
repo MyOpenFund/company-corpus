@@ -6,13 +6,18 @@ from dataclasses import fields
 from datetime import date
 from types import SimpleNamespace
 
+import copy
+
+import pytest
+
 from company_corpus.concepts.quarters import FORMULA_Q4, metrics_from_derived
 from company_corpus.concepts.store_summaries import summaries_from_rows
-from company_corpus.concepts.view import (DERIVED_INPUT, KIND_CONCEPT, KIND_METRIC,
-                                          fundamentals_rows)
+from company_corpus.concepts.view import (AMBIGUOUS, AMBIGUOUS_INPUT, DERIVED_INPUT,
+                                          KIND_CONCEPT, KIND_METRIC, fundamentals_rows)
 from company_corpus.financials import PeriodSummary
 
 from .test_derived_quarters import _ttm_rows_for, row
+from .test_store_summaries import _ambiguous_q4_rows
 
 
 def _summaries(rows):
@@ -163,14 +168,150 @@ def test_view_empty_and_one_sided_inputs():
     assert all(r["entity_scheme"] is None and r["entity_value"] is None for r in metrics)
 
 
-def test_view_does_not_mutate_its_input():
-    rows = _ttm_rows_for((2024,))
-    before = [dict(r) for r in rows]
-    fundamentals_rows(rows, _summaries(rows))
-    assert rows == before
-
-
-def test_view_is_deterministic():
-    rows = _ttm_rows_for((2023, 2024)) + [_instant("assets", "2024-12-31", "2025-02-05", "FY")]
+@pytest.mark.parametrize("make", [lambda: _ttm_rows_for((2024,)), _ambiguous_q4_rows])
+def test_view_does_not_mutate_its_input(make):
+    rows = make()
     summaries = _summaries(rows)
-    assert fundamentals_rows(rows, summaries) == fundamentals_rows(list(rows), summaries)
+    before, before_s = copy.deepcopy(rows), copy.deepcopy(summaries)
+    fundamentals_rows(rows, summaries)
+    assert rows == before
+    assert summaries == before_s
+
+
+@pytest.mark.parametrize("make", [
+    lambda: _ttm_rows_for((2023, 2024)) + [_instant("assets", "2024-12-31", "2025-02-05", "FY")],
+    _ambiguous_q4_rows])
+def test_view_is_deterministic(make):
+    rows = make()
+    summaries = _summaries(rows)
+    first = fundamentals_rows(rows, summaries)
+    assert first == fundamentals_rows(list(rows), summaries)
+    # the gap rows do not depend on the input row order either
+    gaps = [r for r in first if r["derived"] in (AMBIGUOUS, AMBIGUOUS_INPUT)]
+    assert gaps == [r for r in fundamentals_rows(rows[::-1], summaries)
+                    if r["derived"] in (AMBIGUOUS, AMBIGUOUS_INPUT)]
+
+
+# --- spec 14 §5.4: ambiguous quarters as explained gap rows -----------------------------------
+
+_Q4 = date(2024, 12, 31)
+
+
+def _gap(out):
+    return [r for r in out if r["kind"] == KIND_CONCEPT and r["derived"] == AMBIGUOUS]
+
+
+def test_concept_gap_row_in_place_with_candidates():
+    rows = _ambiguous_q4_rows()
+    summaries = _summaries(rows)
+    out = fundamentals_rows(rows, summaries)
+    (gap,) = _gap(out)
+    s = _period(summaries, "2024-12-31", "quarterly")
+    assert AMBIGUOUS == "ambiguous"
+    assert (gap["concept"], gap["valid_date"], gap["frequency"]) == ("revenue", _Q4, "quarterly")
+    assert gap["value"] is None and gap["period_start"] is None
+    assert gap["kind"] == KIND_CONCEPT and gap["derived"] == "ambiguous"
+    assert gap["location"] == "derived" and gap["original_tag"] is None
+    assert len(gap["candidates"]) == 2
+    assert [c["value"] for c in gap["candidates"]] == [250, 206]
+    assert gap["conflict"] is False and gap["on_statement"] is True
+    assert (gap["entity_scheme"], gap["entity_value"], gap["basis"], gap["source_code"],
+            gap["unit"]) == ("cik", "1", "consolidated", "sec", "USD")
+    assert gap["known_at"] is not None and gap["filing_ref"] is not None
+    assert (gap["period_published"], gap["period_accession"]) == (s.publication_date,
+                                                                  s.accession or None)
+    assert gap["period_published"] is not None
+    # with_quarters order: the derived tail sorted by (concept, valid_date), the gap in place
+    concepts = [r for r in out if r["kind"] == KIND_CONCEPT]
+    tail = [(r["concept"], r["valid_date"]) for r in concepts if r["derived"] is not None]
+    assert tail == [("net_income", date(2023, 12, 31)), ("net_income", _Q4),
+                    ("revenue", date(2023, 12, 31)), ("revenue", _Q4)]
+    assert concepts[-1] is gap
+
+
+def test_metric_gap_rows_point_to_the_ambiguous_quarter():
+    rows = _ambiguous_q4_rows()
+    summaries = _summaries(rows)
+    s = _period(summaries, "2024-12-31", "quarterly")
+    out = fundamentals_rows(rows, summaries)
+    gaps = {(r["key"], r["ttm"]): r for r in _metrics(out, "2024-12-31", "quarterly")
+            if r["derived"] == AMBIGUOUS_INPUT}
+    assert AMBIGUOUS_INPUT == "ambiguous input"
+    assert set(gaps) >= {("net_margin", False), ("net_margin_ttm", True)}
+    pointer = [{"concept": "revenue", "period_end": _Q4}]
+    for (key, is_ttm), g in gaps.items():
+        assert g["value"] is None and "candidates" not in g
+        assert g["ambiguous_inputs"] == pointer
+        assert set(g) == {"kind", "entity_scheme", "entity_value", "period_end", "frequency",
+                          "key", "label", "value", "unit", "ttm", "sector_relevant", "derived",
+                          "ambiguous_inputs"}
+        assert (g["entity_scheme"], g["entity_value"]) == ("cik", "1")
+        block = s.ttm if is_ttm else s.derived
+        assert key not in block or block[key].get("value") is None
+    pit, ttm = gaps[("net_margin", False)], gaps[("net_margin_ttm", True)]
+    assert (pit["label"], pit["unit"]) == ("Net margin", "%")
+    assert (ttm["label"], ttm["unit"]) == ("Net margin (TTM)", "%")
+    assert pit["sector_relevant"] is True and ttm["sector_relevant"] is True
+    # metric rows with a value never also come as a gap, and carry no pointer
+    valued = [r for r in out if r["kind"] == KIND_METRIC and r["value"] is not None]
+    assert valued and all("ambiguous_inputs" not in r for r in valued)
+    assert not {(r["period_end"], r["frequency"], r["key"], r["ttm"]) for r in valued} & {
+        (g["period_end"], g["frequency"], g["key"], g["ttm"]) for g in gaps.values()}
+    # every metric row without a value is a gap row
+    assert all(r["derived"] == AMBIGUOUS_INPUT for r in out
+               if r["kind"] == KIND_METRIC and r["value"] is None)
+    # no gap at the other quarters
+    assert not [r for r in out if r["kind"] == KIND_METRIC and r["value"] is None
+                and r["period_end"] != _Q4]
+
+
+def test_filed_and_derived_rows_have_no_candidates_key():
+    rows = _ambiguous_q4_rows()
+    out = fundamentals_rows(rows, _summaries(rows))
+    others = [r for r in out if r["kind"] == KIND_CONCEPT and r["derived"] != AMBIGUOUS]
+    assert any(r["derived"] is None for r in others)
+    assert any(r["derived"] is not None for r in others)
+    assert all("candidates" not in r for r in others)
+    assert all("candidates" not in r for r in fundamentals_rows(*(lambda x: (x, _summaries(x)))(
+        _ttm_rows_for((2023, 2024)))))
+
+
+def test_ambiguous_quarter_at_a_6m_end_keeps_the_6m_visible():
+    """Review Focus 4: a quarterly filer whose Q2 is ambiguous (two year-to-date chains of
+    different starts, as a 52/53-week switch would give: 6M - Q1 = 150 and 110) keeps its 6M
+    rows: an ambiguous quarter is no quarter for the hiding, the 6M fills a gap with a sure
+    value (spec 14 §5.2)."""
+    rows = [row("capex", "quarterly", "2024-01-01", "2024-03-31", 100, "2024-04-25", "Q1"),
+            row("capex", "semiannual", "2024-01-01", "2024-06-30", 250, "2024-07-24", "Q2"),
+            row("capex", "quarterly", "2024-01-02", "2024-03-31", 100, "2024-04-25", "Q1b"),
+            row("capex", "semiannual", "2024-01-02", "2024-06-30", 210, "2024-07-24", "Q2b")]
+    out = fundamentals_rows(rows, _summaries(rows))
+    (gap,) = _gap(out)
+    assert gap["valid_date"] == date(2024, 6, 30)
+    assert sorted(c["value"] for c in gap["candidates"]) == [110, 150]
+    assert len(_concepts(out, "capex", "2024-06-30", "semiannual")) == 2
+
+
+
+def test_concept_gap_row_has_every_key_of_a_filed_row():
+    """M3: a gap row carries every key a selection row has, ``review_status`` from the candidate
+    that made the gap visible (FY - 9M, known with ``FY-old``) and ``dictionary_version`` from
+    its inputs. Only ``candidates`` is its own; ``value`` and ``period_start`` are None."""
+    from .test_derived_quarters import _fiscal_year_change
+
+    rows = [{**r, "dictionary_version": "9.9",
+             "review_status": "pending" if r["filing_ref"] == "FY-old" else "reviewed"}
+            for r in _fiscal_year_change(fy_value=59931, filed_q1=True)]
+    out = fundamentals_rows(rows, _summaries(rows))
+    (gap,) = _gap(out)
+    filed = next(r for r in out if r["kind"] == KIND_CONCEPT and r["derived"] is None)
+    assert set(gap) >= set(filed)
+    assert set(gap) - set(filed) == {"candidates"}
+    assert gap["filing_ref"] == "FY-old"
+    assert (gap["review_status"], gap["dictionary_version"]) == ("pending", "9.9")
+
+def test_view_rejects_rows_of_two_entities():
+    rows = _ttm_rows_for((2024,))
+    other = [{**r, "entity_value": "0000000002"} for r in rows]
+    with pytest.raises(ValueError, match="one entity"):
+        fundamentals_rows(rows + other, _summaries(rows))

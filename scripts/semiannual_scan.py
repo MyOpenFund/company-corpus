@@ -24,7 +24,10 @@ Per issuer it writes:
 - ``view`` (only where ``concepts.view`` exists): concept rows, those with ``period_published``,
   metric rows, marked metric rows;
 - ``summaries``: every summary's period end, frequency, publication date, accession, values,
-  derived metrics and TTM, which ``--compare`` diffs.
+  derived metrics and TTM, which ``--compare`` diffs;
+- ``ambiguous_records``, ``candidates_per_record`` (histogram: candidate count -> records),
+  ``metric_gap_rows`` (metric key -> gap rows ``ambiguous input``) and ``agreed_within_rounding``
+  (spec 14 §5.6; only where ``ambiguous_quarters`` exists, the gap rows only with the view).
 
 The scan exits 1 when an issuer fails (its entry holds ``error``) or when a ``--ciks`` entry has
 no companyfacts (listed in ``missing``), so a shrunken scan never passes for a full one.
@@ -51,6 +54,11 @@ import company_corpus
 from company_corpus.concepts.summaries import (attach_ttm, build_summaries, derived_formula,
                                                select_for_f1, with_quarters)
 from company_corpus.concepts.quarters import hidden_semiannual
+
+try:  # chantier 14 only
+    from company_corpus.concepts.quarters import ambiguous_quarters, with_derived_quarters
+except ImportError:  # pragma: no cover - code before chantier 14
+    ambiguous_quarters = with_derived_quarters = None
 
 try:  # chantier 13 only
     from company_corpus.concepts.view import fundamentals_rows
@@ -155,6 +163,24 @@ def scan_issuer(path: str) -> dict:
                        "metric_rows": len(metric),
                        "marked_metric_rows": sum(1 for r in metric if r["derived"]),
                        "marked_ttm_rows": sum(1 for r in metric if r["derived"] and r["ttm"])}
+    if ambiguous_quarters is not None:
+        out.update(_ambiguity_counts(sel_rows, view if fundamentals_rows is not None else None))
+    return out
+
+
+def _ambiguity_counts(sel_rows: list[dict], view: list[dict] | None) -> dict:
+    """Spec 14 §5.6: the ambiguity records, their candidate counts, the metric gap rows by metric
+    key (from the issuer's view, when it exists) and the quarters that agreed within rounding."""
+    records = ambiguous_quarters(sel_rows)
+    counters: Counter = Counter()
+    with_derived_quarters(sel_rows, counters=counters)
+    out = {"ambiguous_records": len(records),
+           "candidates_per_record": dict(Counter(str(len(r["candidates"])) for r in records)),
+           "agreed_within_rounding": counters["quarters:agreed_within_rounding"]}
+    if view is not None:
+        out["metric_gap_rows"] = dict(Counter(
+            r["key"] for r in view if r["kind"] == "metric" and r["value"] is None
+            and r["derived"] == "ambiguous input"))
     return out
 
 
@@ -184,10 +210,6 @@ def scan(data_dir: Path, ciks: list[str] | None, jobs: int) -> dict:
             "missing": missing}
 
 
-def _key(e: dict) -> tuple[str, str]:
-    return e["period_end"], e["frequency"]
-
-
 def _canon(obj) -> str:
     return json.dumps(obj, sort_keys=True)  # NaN-safe equality
 
@@ -195,12 +217,23 @@ def _canon(obj) -> str:
 _PARTS = ("values", "derived", "ttm")
 
 
+def _indexed(summaries: list[dict]) -> dict[tuple, dict]:
+    """The summaries by ``(period_end, frequency, n)``: several summaries of one period and
+    frequency stay distinct, ``n`` ranking them by (accession, publication date)."""
+    groups: dict[tuple, list[dict]] = {}
+    for e in summaries:
+        groups.setdefault((e["period_end"], e["frequency"]), []).append(e)
+    return {(*g, n): e for g, es in groups.items()
+            for n, e in enumerate(sorted(es, key=lambda e: (e["accession"] or "",
+                                                            e["publication_date"] or "")))}
+
+
 def _fields(issuer: dict) -> dict[tuple, str]:
-    """Every compared field of one issuer's scan, canonical: ``(period_end, frequency, "date")``
-    for the publication date and accession, ``(period_end, frequency, part, key)`` for a value."""
+    """Every compared field of one issuer's scan, canonical: ``(period_end, frequency, n, "date")``
+    for the publication date and accession, ``(period_end, frequency, n, part, key)`` for a
+    value."""
     out = {}
-    for e in issuer["summaries"]:
-        k = _key(e)
+    for k, e in _indexed(issuer["summaries"]).items():
         out[(*k, "date")] = _canon([e["publication_date"], e["accession"]])
         for part in _PARTS:
             for x, v in e[part].items():
@@ -227,50 +260,64 @@ def unstable_fields(bases: list[dict]) -> dict[str, dict[tuple, list]]:
 
 def compare(a: dict, b: dict, *more_bases: dict) -> tuple[dict, list[str], list[str]]:
     """Summary of B against the base scan A, the failures (removed, re-dated, changed,
-    unexpected) and the unstable fields. ``more_bases``: other runs of A's code; a field on which
-    the base runs disagree is unstable (pre-existing), reported apart and never a failure. A
-    summary present in some base runs only is unstable as a whole."""
-    unstable = unstable_fields([a, *more_bases]) if more_bases else {}
+    unexpected) and the unstable fields. ``more_bases``: other runs of A's code. A field of B is
+    reported only when its value (or absence) is outside the set of values the base runs hold
+    for it: a field the base runs disagree on is unstable (pre-existing), listed apart, and B
+    passes when it takes one of their values. Summaries of one period and frequency are told
+    apart by their accession (see :func:`_indexed`). An issuer is compared against the base runs
+    that hold it."""
+    bases = [a, *more_bases]
+    unstable = unstable_fields(bases) if more_bases else {}
     added_by_freq, added_by_issuer, failures = Counter(), Counter(), []
-    for cik in sorted(set(a["issuers"]) | set(b["issuers"])):
-        ia, ib = a["issuers"].get(cik), b["issuers"].get(cik)
+    for cik in sorted(set().union(*(x["issuers"] for x in bases)) | set(b["issuers"])):
+        runs = [r for x in bases if (r := x["issuers"].get(cik)) is not None]
+        good = [r for r in runs if "error" not in r]
+        ib = b["issuers"].get(cik)
         if ib is None or "error" in ib:
-            if ia is not None and "error" not in ia:
+            if good:
                 failures.append(f"{cik}: fails in B only: {ib and ib.get('error')}")
             continue
-        if ia is None or "error" in ia:
-            failures.append(f"{cik}: no A scan to compare ({ia and ia.get('error')})")
+        if not good:
+            failures.append(f"{cik}: no A scan to compare "
+                            f"({runs[0].get('error') if runs else None})")
             continue
-        shaky = unstable.get(cik, {})
-        shaky_periods = {f[:2] for f in shaky if f[2] == "date"}
-        old = {_key(e): e for e in ia["summaries"]}
-        new = {_key(e): e for e in ib["summaries"]}
-        for k, e in old.items():
-            got = new.get(k)
-            if k in shaky_periods:
+        name = ib["name"]
+        base_f, new_f = [_fields(r) for r in good], _fields(ib)
+
+        def allowed(f):
+            return {x.get(f) for x in base_f}
+
+        periods = sorted({f[:3] for x in (*base_f, new_f) for f in x}, key=repr)
+        for k in periods:
+            date_f = (*k, "date")
+            ok, got = allowed(date_f), new_f.get(date_f)
+            if got in ok:
+                pass
+            elif got is None:
+                failures.append(f"{cik} {name}: removed {k}")
+                continue
+            elif ok == {None}:
+                added_by_freq[k[1]] += 1
+                added_by_issuer[cik] += 1
+                if k[1] != _SEMI:
+                    failures.append(f"{cik} {name}: added a non-semiannual summary {k}")
+                continue
+            else:
+                failures.append(f"{cik} {name}: re-dated {k}: "
+                                f"{' | '.join(sorted(map(str, ok - {None})))} -> {got}")
                 continue
             if got is None:
-                failures.append(f"{cik} {ib['name']}: removed {k}")
-            elif (got["publication_date"], got["accession"]) != (e["publication_date"],
-                                                                 e["accession"]):
-                failures.append(f"{cik} {ib['name']}: re-dated {k}: "
-                                f"{e['publication_date']} {e['accession']} -> "
-                                f"{got['publication_date']} {got['accession']}")
-            else:
-                for part in _PARTS:
-                    changed = sorted(x for x in set(e[part]) | set(got[part])
-                                     if (*k, part, x) not in shaky
-                                     and _canon(e[part].get(x)) != _canon(got[part].get(x)))
-                    if changed:
-                        failures.append(f"{cik} {ib['name']}: changed {part} {k}: {changed}")
-        for k in new.keys() - old.keys():
-            if k in shaky_periods:
-                continue
-            added_by_freq[k[1]] += 1
-            added_by_issuer[cik] += 1
-            if k[1] != _SEMI:
-                failures.append(f"{cik} {ib['name']}: added a non-semiannual summary {k}")
-    unstable_lines = [f"{cik} {a['issuers'][cik]['name']}: {' '.join(map(str, f))}: "
+                continue  # absent from B and from some base run: unstable as a whole
+            for part in _PARTS:
+                names = {f[4] for x in (*base_f, new_f) for f in x if f[:3] == k and f[3] == part
+                         and len(f) == 5}
+                changed = sorted(x for x in names
+                                 if new_f.get((*k, part, x)) not in allowed((*k, part, x)))
+                if changed:
+                    failures.append(f"{cik} {name}: changed {part} {k}: {changed}")
+    names = {cik: next(r["name"] for x in bases if (r := x["issuers"].get(cik)))
+             for cik in unstable}
+    unstable_lines = [f"{cik} {names[cik]}: {' '.join(map(str, f))}: "
                       + " | ".join(str(v) for v in vals)
                       for cik in sorted(unstable) for f, vals in sorted(unstable[cik].items())]
     report = {"issuers_a": len(a["issuers"]), "issuers_b": len(b["issuers"]),
