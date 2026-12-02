@@ -504,3 +504,47 @@ def test_ttm_gap_mark_is_never_an_empty_tuple():
 
     marks = _ttm_gaps(series, s, {}, ttm_from, amb, {"net_margin_ttm": frozenset({"revenue"})})
     assert marks == {"net_margin_ttm": pairs}
+
+
+# --- Task 4 rulings: semi-annual summaries are marked too (T4-2); filed_series is blocked as well
+# and the derived marks stay consistent with the gaps (T4-4) ---------------------------------
+
+def test_semiannual_ttm_needing_an_ambiguous_quarter_is_a_gap():
+    """T4-2: a semi-annual summary's TTM sums the same quarter window, so it is blocked and
+    marked like a quarterly one; leaving it unmarked would make the value vanish silently."""
+    s = _q4_2024_summary("semi-annual")
+    key = ("revenue", _Q_ENDS[-1])
+    plain = _q4_2024_summary("semi-annual")
+    _attach_ttm(_ambiguous_q4_series(), [plain], ttm_keys=("revenue", "net_income"))
+    assert plain.ttm["net_margin_ttm"]["value"] == pytest.approx(10.0)
+    _attach_ttm(_ambiguous_q4_series(), [s], ttm_keys=("revenue", "net_income"),
+                ambiguous={key: (100.0, 120.0)})
+    assert "net_margin_ttm" not in s.ttm
+    assert s.ttm_ambiguous == {"net_margin_ttm": (key,)}
+
+
+def test_derived_marks_and_gaps_stay_consistent_with_a_filed_series():
+    """T4-4: the net income Q4 is ambiguous (net margin TTM a gap) and the revenue Q2 derived
+    (filed series without it): operating margin TTM is marked derived, the gap never is, even
+    though the filed series files a net income Q4 the block must ignore."""
+    import copy
+
+    keys = ("revenue", "net_income", "operating_income")
+    series = _ambiguous_q4_series()
+    q4, start = _Q_ENDS[-1], date(2024, 1, 1)
+    series.quarterly["operating_income"] = {e: 20.0 for e in _Q_ENDS[:3]}
+    series.annual["operating_income"] = {q4: 80.0}
+    series.ytd9["operating_income"] = {_Q_ENDS[2]: 60.0}
+    series.annual_start["operating_income"] = {q4: start}
+    series.ytd9_start["operating_income"] = {_Q_ENDS[2]: start}
+    filed = copy.deepcopy(series)
+    del filed.quarterly["revenue"][_Q_ENDS[1]]
+    filed.quarterly["net_income"][q4] = 10.0
+    key = ("net_income", q4)
+    s = _q4_2024_summary()
+    _attach_ttm(series, [s], ttm_keys=keys, filed_series=filed, ambiguous={key: (10.0, 12.0)})
+    assert s.ttm["operating_margin_ttm"]["value"] == pytest.approx(20.0)
+    assert s.ttm_from_derived == {"operating_margin_ttm"}
+    assert s.ttm_ambiguous == {"net_margin_ttm": (key,)}
+    assert not s.ttm_from_derived & set(s.ttm_ambiguous)
+    assert s.ttm_from_derived <= set(s.ttm)
