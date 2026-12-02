@@ -941,9 +941,14 @@ def test_agreeing_candidates_give_no_record():
     assert ambiguous_quarters(_fiscal_year_change()) == []
 
 
-def test_ambiguous_quarters_is_deterministic_and_leaves_counters_alone():
+def test_ambiguous_quarters_is_deterministic_and_leaves_its_input_alone():
+    """It takes no counters (its phase 1 counts into a throwaway one)."""
+    import copy
+
     rows = _fiscal_year_change(fy_value=59931)
+    before = copy.deepcopy(rows)
     assert ambiguous_quarters(rows) == ambiguous_quarters(rows[::-1])
+    assert rows == before
 
 
 def test_ambiguities_return_derived_shaped_candidate_rows():
