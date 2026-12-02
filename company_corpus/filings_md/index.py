@@ -1,0 +1,117 @@
+"""Select the text documents of a filing from its ``<accession>-index.htm`` page.
+
+The index page is the one source of per-document types (``index.json`` has none, and the
+``.hdr.sgml`` header lists no documents). Filings before 2001 are served with every Document
+link empty: their documents are then read from the complete submission ``.txt``.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from bs4 import BeautifulSoup
+
+from ..live.documents import _cell_text
+from ..submission import parse_submission
+
+
+class FilingIndexError(ValueError):
+    """The filing has no text document, in its index page nor in its complete submission."""
+
+
+@dataclass(frozen=True)
+class SourceDoc:
+    name: str  # file name; "" when the index page gives no link (pre-2001 filings)
+    type: str  # EDGAR document type: "10-K", "EX-13", ...
+    description: str
+    url: str  # absolute; "" when there is no name
+    sequence: int  # 0 when the index page gives none
+
+
+#: Document names that are never text documents to convert (matched on the lowercase name):
+#: XBRL rendering pages ``R<n>.htm``, ``FilingSummary``, the ``-index`` pages, and the
+#: ``.xml .xsd .jpg .gif .png .pdf .zip .xlsx .css .js`` files. Types ``EX-101.*`` and ``GRAPHIC``
+#: are excluded as well (see :data:`EXCLUDED_TYPE_PATTERNS`).
+EXCLUDED_NAME_PATTERNS: tuple[str, ...] = (
+    r"r\d+\.htm", r".*filingsummary.*", r".*-index.*",
+    r".*\.xml", r".*\.xsd", r".*\.jpg", r".*\.gif", r".*\.png", r".*\.pdf", r".*\.zip",
+    r".*\.xlsx", r".*\.css", r".*\.js")
+EXCLUDED_TYPE_PATTERNS: tuple[str, ...] = (r"ex-101(\..*)?", r"graphic")
+
+_EXCLUDED_NAME = re.compile("|".join(f"(?:{p})" for p in EXCLUDED_NAME_PATTERNS))
+_EXCLUDED_TYPE = re.compile("|".join(f"(?:{p})" for p in EXCLUDED_TYPE_PATTERNS))
+
+
+def _int(text: str) -> int:
+    return int(text) if text.isdigit() else 0
+
+
+def parse_index_page(html: str, *, base_url: str) -> list[SourceDoc]:
+    """The rows of the "Document Format Files" table (``tableFile``; columns found by their
+    header text), excluded ones included. ``base_url`` is the filing folder."""
+    soup = BeautifulSoup(html, "html.parser")
+    base = base_url.rstrip("/")
+    for table in soup.find_all("table", class_="tableFile"):
+        rows = table.find_all("tr")
+        if not rows:
+            continue
+        header = [_cell_text(c).lower() for c in rows[0].find_all(["th", "td"])]
+        if "document" not in header or "type" not in header:
+            continue
+        cols = {h: header.index(h) for h in ("seq", "description", "document", "type") if h in header}
+        out: list[SourceDoc] = []
+        for row in rows[1:]:
+            cells = row.find_all("td")
+            if len(cells) <= max(cols["document"], cols["type"]):
+                continue
+            link = cells[cols["document"]].find("a")
+            name = _cell_text(link) if link is not None else ""
+            if "/" in name or ".." in name:
+                name = ""
+            cell = lambda key: _cell_text(cells[cols[key]]) if key in cols and len(cells) > cols[key] else ""  # noqa: E731
+            out.append(SourceDoc(name=name, type=cell("type"), description=cell("description"),
+                                 url=f"{base}/{name}" if name else "", sequence=_int(cell("seq"))))
+        return out
+    return []
+
+
+def _is_text(doc: SourceDoc, extensions: tuple[str, ...]) -> bool:
+    name = doc.name.lower()
+    return bool(name and doc.type and name.endswith(extensions)
+                and not _EXCLUDED_NAME.fullmatch(name) and not _EXCLUDED_TYPE.fullmatch(doc.type.lower()))
+
+
+def needs_complete_submission(docs: list[SourceDoc]) -> bool:
+    """True when a text row (typed, not an excluded type) has no document name: old filings,
+    whose documents are read from the complete submission."""
+    return any(not d.name and d.type and not _EXCLUDED_TYPE.fullmatch(d.type.lower()) for d in docs)
+
+
+def text_documents(docs: list[SourceDoc], *, primary_type: str,
+                   extensions: tuple[str, ...] = (".htm", ".html", ".txt"),
+                   accession: str = "") -> list[SourceDoc]:
+    """The primary document (``type == primary_type``, lowest sequence) first, then the other
+    text documents in sequence order. ``extensions`` are the accepted file suffixes;
+    ``accession`` only names the filing in the error. Raises :class:`FilingIndexError` when no
+    document qualifies and the index is not an old one (see :func:`needs_complete_submission`)."""
+    kept = sorted((d for d in docs if _is_text(d, extensions)), key=lambda d: d.sequence)
+    primary = [d for d in kept if d.type.upper() == primary_type.upper()][:1]
+    out = primary + [d for d in kept if d not in primary]
+    if not out and not needs_complete_submission(docs):
+        raise FilingIndexError(f"no text document in the index of filing {accession or '?'}")
+    return out
+
+
+def sgml_documents(submission: str, *, accession: str = "") -> list[tuple[SourceDoc, bytes]]:
+    """The documents of a complete submission ``.txt`` with their bodies (UTF-8). ``name`` is
+    ``<FILENAME>`` or ``doc<sequence>.txt``; ``url`` is empty. Raises :class:`FilingIndexError`
+    when the submission holds no document."""
+    out = []
+    for position, d in enumerate(parse_submission(submission), start=1):
+        sequence = _int(d.sequence) or position
+        out.append((SourceDoc(name=d.filename or f"doc{sequence}.txt", type=d.type,
+                              description=d.description, url="", sequence=sequence),
+                    d.text.encode("utf-8")))
+    if not out:
+        raise FilingIndexError(f"no document in the complete submission of filing {accession or '?'}")
+    return out
