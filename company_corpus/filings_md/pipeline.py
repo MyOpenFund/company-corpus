@@ -602,8 +602,8 @@ def markdown_universe(
             elif dry_run:
                 report.would_convert += 1
             else:
-                outcome = _one(rec, http=http, config=config, storage=storage, report=report,
-                               accepted=accepted, run_id=run_id)
+                outcome = _commit(_work(rec, http=http, config=config, accepted=accepted),
+                                  config=config, storage=storage, report=report, run_id=run_id)
                 if outcome == "error":
                     consecutive += 1
                 elif outcome != "error_not_counted":
@@ -634,14 +634,33 @@ def _trail(storage: Storage, item: dict, *, run_id: str | None, report: Markdown
         log.warning("filings-markdown: could not append to the error trail: %s", exc)
 
 
-def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: Storage,
-         report: MarkdownReport, accepted: dict, run_id: str | None) -> str:
-    """Fetch, convert, write and record one filing; returns ``"converted"``, ``"refused"``,
-    ``"error"`` (counts toward the abort) or ``"error_not_counted"`` (a 404, a named per-filing
-    condition, or a filing of an issuer whose submissions JSON already failed: that failure
-    counted once, for its first filing). Fetch and conversion failures are counted and the run goes on; a failed write
-    or manifest save propagates (the run stops, and the next run redoes this filing: it is
-    not up to date until its row is saved)."""
+@dataclass
+class _Result:
+    """What :func:`_work` made of one filing, for :func:`_commit` to write and record.
+
+    ``outcome`` is ``"converted"`` (``markdown``, ``sidecar``, ``sources``, ``notes`` and
+    ``accepted_at`` set), ``"refused"`` (``reason``; ``item`` the trail row), ``"error"``
+    (counts toward the abort) or ``"error_not_counted"`` (``item`` the trail row)."""
+
+    rec: FilingRecord
+    outcome: str
+    url: str
+    item: dict | None = None
+    reason: str | None = None
+    markdown: str = ""
+    sidecar: dict = field(default_factory=dict)
+    sources: list[dict] = field(default_factory=list)
+    notes: dict = field(default_factory=dict)
+    accepted_at: str | None = None
+
+
+def _work(rec: FilingRecord, *, http: _CountingFetcher, config: Config,
+          accepted: dict) -> _Result:
+    """Fetch and convert one filing; writes nothing and records nothing (a worker's part: safe
+    off the main thread, the requests counted by ``http``). Fetch and conversion failures come
+    back as an ``error`` result: ``"error_not_counted"`` for a 404, a named per-filing
+    condition, or a filing of an issuer whose submissions JSON already failed (that failure
+    counts once, for its first filing)."""
     url = index_url(rec.cik, rec.accession) or rec.accession
     submissions = _SUBMISSIONS.format(cik=rec.cik)
     first_of_issuer = rec.cik not in accepted
@@ -667,32 +686,45 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
         docs, sources = _fetch(rec, http, config, notes)
         markdown, sidecar = _convert_and_assemble(rec, docs, sources, config, notes)
     except _Refused as exc:
-        report.refused[exc.reason] = report.refused.get(exc.reason, 0) + 1
-        item = {"source": REFUSAL_SOURCE, "context": rec.doc_id, "url": url,
-                "status": "refused", "reason": exc.reason, "error": str(exc)}
-        report.refused_items.append(item)
-        _trail(storage, item, run_id=run_id, report=report)
-        return "refused"
+        return _Result(rec, "refused", url, reason=exc.reason, item={
+            "source": REFUSAL_SOURCE, "context": rec.doc_id, "url": url,
+            "status": "refused", "reason": exc.reason, "error": str(exc)})
     except _DocumentFailed as failed:
-        exc = failed.cause
-        report.errors += 1
         item = {"source": TRAIL_SOURCE, "context": rec.doc_id, "url": failed.doc.url or url,
                 "error": str(failed)}
-        report.error_items.append(item)
-        _trail(storage, item, run_id=run_id, report=report)
-        return "error" if _counts_toward_abort(exc) else "error_not_counted"
+        counted = _counts_toward_abort(failed.cause)
+        return _Result(rec, "error" if counted else "error_not_counted", url, item=item)
     except Exception as exc:  # noqa: BLE001 - one bad filing must not stop a 17,000-filing run
-        report.errors += 1
         item = {"source": TRAIL_SOURCE, "context": rec.doc_id,
                 "url": getattr(getattr(exc, "response", None), "url", None) or url,
                 "error": f"{type(exc).__name__}: {exc}"}
-        report.error_items.append(item)
-        _trail(storage, item, run_id=run_id, report=report)
         issuer_failed = isinstance(accepted.get(rec.cik), Exception)
         counted = (first_of_issuer if issuer_failed else _counts_toward_abort(exc))
-        return "error" if counted else "error_not_counted"
+        return _Result(rec, "error" if counted else "error_not_counted", url, item=item)
+    return _Result(rec, "converted", url, markdown=markdown, sidecar=sidecar, sources=sources,
+                   notes=notes, accepted_at=stamps[rec.accession])
 
-    accepted_at = stamps[rec.accession]
+
+def _commit(result: _Result, *, config: Config, storage: Storage, report: MarkdownReport,
+            run_id: str | None) -> str:
+    """Write and record one filing's result (the main thread's part: the only writer); returns
+    its ``outcome``. Refusals and errors are counted and trailed and the run goes on; a failed
+    write or manifest save propagates (the run stops, and the next run redoes this filing: it
+    is not up to date until its row is saved)."""
+    rec = result.rec
+    if result.outcome == "refused":
+        report.refused[result.reason] = report.refused.get(result.reason, 0) + 1
+        report.refused_items.append(result.item)
+        _trail(storage, result.item, run_id=run_id, report=report)
+        return "refused"
+    if result.outcome != "converted":
+        report.errors += 1
+        report.error_items.append(result.item)
+        _trail(storage, result.item, run_id=run_id, report=report)
+        return result.outcome
+
+    markdown, sidecar, sources, url = result.markdown, result.sidecar, result.sources, result.url
+    accepted_at = result.accepted_at
     sidecar["accepted_at"] = accepted_at
     sidecar_text = json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n"
     md_path, sidecar_path = _paths(storage, rec)
@@ -718,7 +750,7 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
                          "level": "warning", "reason": reason, "cik": rec.cik,
                          "accession": rec.accession, "context": rec.doc_id,
                          "document": entry["name"], "url": entry["url"] or url,
-                         "error": notes.get((entry["seq"], entry["name"]))
+                         "error": result.notes.get((entry["seq"], entry["name"]))
                          or f"{entry['name']}: {reason}"}, run_id=run_id, report=report)
     report.converted += 1
     report.markdown_bytes += len(markdown.encode("utf-8"))
