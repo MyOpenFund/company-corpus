@@ -5,9 +5,11 @@
 Concurrent downloads for `filings-markdown` (docs/FILINGS_MARKDOWN.md § Workers).
 
 - **`filings-markdown --workers N`** fetches and converts N filings at once (threads;
-  `Config.filings_md_workers`, **default 4**, an int within 1–16). EDGAR latency, not CPU, bounded
-  the sequential run (about 1.8 of the 8 allowed requests per second); with 4 workers a run goes
-  about 3–4 times faster on the same request budget. `--workers 1` is the sequential run of 0.6.1,
+  `Config.filings_md_workers`, **default 4**, an int within 1–16). EDGAR latency bounded the
+  sequential run (about 1.8 of the 8 allowed requests per second over the 2016–2026 10-Ks);
+  workers overlap that wait on the same request budget. Measured on 25 large recent 10-Ks
+  (118 MB fetched): 80.5 s → 49.6 s with 4 workers (×1.6), the conversions (CPU, one Python
+  interpreter) then bounding the run. `--workers 1` is the sequential run of 0.6.1,
   byte for byte. **The default changes the throughput of every run that does not pass the
   option** (`markdown_universe(workers=None)` reads the Config too); the output is the same.
 - **One SEC budget for the whole run.** All workers share one thread-safe fetcher: the per-host

@@ -205,8 +205,11 @@ and `no_items_doc_ids` in the run report.
 
 `--workers N` (default `Config.filings_md_workers`, `4`; an int within 1–16) fetches and
 converts N filings at once. EDGAR latency bounds a sequential run (about 1.8 requests per second
-of the 8 allowed, Python at a quarter of one core), so 4 workers make a run about 3–4 times
-faster on the same budget. `--workers 1` is the sequential run, byte for byte.
+of the 8 allowed over the 2016–2026 10-Ks, Python at a quarter of one core): the workers overlap
+that wait on the same budget. The gain stops where the budget or the conversions (CPU, one Python
+interpreter: the threads take turns) bound the run; on 25 large recent 10-Ks (118 MB fetched),
+4 workers took 49.6 s against 80.5 s (×1.6, 5.2 requests per second). `--workers 1` is the
+sequential run, byte for byte.
 
 - **One SEC budget.** The workers share one fetcher (`Fetcher(thread_safe=True)`): the spacing
   of `Config.requests_per_second` (default 8, at most the SEC's 10 per second, which is per user
