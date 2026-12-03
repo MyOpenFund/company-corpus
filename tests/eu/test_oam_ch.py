@@ -226,3 +226,37 @@ def test_six_pagination_without_total_field():
     assert len(six_docs) == _PAGE * 2, (
         f"expected {_PAGE * 2} SIX docs (2 pages × {_PAGE}), got {len(six_docs)}"
     )
+
+
+def _six_item(item_id, title, news_date=1740960000000):
+    return {"id": item_id, "ad_hoc": False, "news_date": news_date,
+            "content": [{"title": title, "language": "en", "content": f"<p>{item_id}</p>"}],
+            "company": {"name": "ABB LTD"}}
+
+
+def test_six_items_with_distinct_ids_and_same_title_and_day_are_both_kept():
+    """Two SIX announcements titled alike on one day (e.g. two shareholding
+    disclosures) are two documents: within SIX, identity is SIX's own id."""
+    six = {"data": [_six_item("111", "Disclosure of shareholdings"),
+                    _six_item("222", "Disclosure of shareholdings")], "total": 2}
+    src = DisclosureCH(fetcher=_StubFetcher(six=six, eqs_feed="<html></html>"))
+    docs = src.discover(ABB)
+    assert sorted(d.native_id for d in docs) == ["six-111", "six-222"]
+    assert not src.errors
+
+
+def test_eqs_items_with_distinct_urls_and_same_title_and_day_are_both_kept(monkeypatch):
+    """Same rule within EQS (identity = the article URL); an EQS item matching a SIX
+    announcement (title + day) is still dropped."""
+    six = {"data": [_six_item("111", "Disclosure of shareholdings")], "total": 1}
+    src = DisclosureCH(fetcher=_StubFetcher(six=six))
+    ts = "2025-03-03T00:00:00+00:00"
+    items = [
+        ("https://www.eqs-news.com/news/a/1", _EQUITY_ISIN, "Disclosure of shareholdings", ts),
+        ("https://www.eqs-news.com/news/a/2", _EQUITY_ISIN, "Voting rights notice", ts),
+        ("https://www.eqs-news.com/news/a/3", _EQUITY_ISIN, "Voting rights notice", ts),
+        ("https://www.eqs-news.com/news/a/3", _EQUITY_ISIN, "Voting rights notice", ts),
+    ]
+    monkeypatch.setattr(src, "_eqs_enumerate", lambda entity, isins: iter(items))
+    docs = src.discover(ABB)
+    assert sorted(d.native_id for d in docs) == ["eqs-2", "eqs-3", "six-111"]
