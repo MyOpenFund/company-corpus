@@ -622,16 +622,26 @@ def _xml_safe(value: str) -> str:
 
 def _map_control_characters(root) -> None:
     """Texts, tails and attribute values of the tree mapped by :data:`CONTROL_CHARACTER_MAP`
-    (only those holding such a character are rewritten)."""
+    (only those holding such a character are rewritten). An attribute whose NAME holds such a
+    character (``<a hr\x01ef="x">``, ``<p \x01>``) is dropped: lxml refuses to edit, set or
+    even strip it by name, so the element's attributes are cleared and the others set back."""
     for el in root.iter():
         if el.text and _XML_INCOMPATIBLE.search(el.text) and isinstance(el.tag, str):
             el.text = _xml_safe(el.text)
         if el.tail and _XML_INCOMPATIBLE.search(el.tail):
             el.tail = _xml_safe(el.tail)
-        if isinstance(el.tag, str):
-            for name, value in el.attrib.items():
-                if _XML_INCOMPATIBLE.search(value):
+        if not isinstance(el.tag, str):
+            continue
+        items = list(el.attrib.items())
+        if any(_XML_INCOMPATIBLE.search(name) for name, _ in items):
+            el.attrib.clear()
+            for name, value in items:
+                if not _XML_INCOMPATIBLE.search(name):
                     el.set(name, _xml_safe(value))
+            continue
+        for name, value in items:
+            if _XML_INCOMPATIBLE.search(value):
+                el.set(name, _xml_safe(value))
 
 
 def _reduced_html(text: str) -> tuple[str, str, list[str]]:

@@ -274,6 +274,18 @@ def test_nul_and_controls_inside_attributes_do_not_break_the_conversion():
     assert out.ratio == 1.0
 
 
+@pytest.mark.parametrize("tag", [
+    "<a hr\x01ef='x'>", "<a data-x\x0b='1'>", "<p \x01>", "<a href=x \x1f>", "<p a￾b='1'>"])
+def test_attribute_names_with_xml_incompatible_characters_are_dropped(tag):
+    # lxml refuses to edit an element whose attribute NAME holds such a character; the
+    # attribute is dropped (a name is never kept text), the element and its words are kept.
+    html = f"<html><body><p>before</p>{tag}alpha beta</{tag[1]}><p>after</p></body></html>"
+    out = convert_document("attr_name.htm", html.encode(), **KW)
+    assert "alpha beta" in out.markdown and "after" in out.markdown
+    assert not _XML_INCOMPATIBLE.search(out.markdown)
+    assert out.ratio == 1.0
+
+
 def test_c1_heavy_exhibit_converts():
     # C1 controls are XML compatible: kept as decoded (UTF-8 U+0080-U+009F, or windows-1252
     # punctuation for single bytes); five cp1252 holes become U+FFFD and refuse, as before.
