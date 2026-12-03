@@ -97,6 +97,15 @@ MAX_HTML_BYTES = 64_000_000
 _HTML_SUFFIXES = (".htm", ".html")
 _KEPT_ATTRIBUTES = frozenset({"href", "colspan", "rowspan", "src", "alt", "start"})
 _UNWRAPPED_TAGS = frozenset({"span", "font"})
+#: Elements MarkItDown (markdownify) drops whole, with their whitespace, when they hold nothing
+#: but whitespace: inline markup it converts (``<b> </b>``), and ``div``/``p`` blocks, blank or
+#: empty. The words around them are then joined ("AMENDMENTNO.3TO", "changesin": exhibits
+#: refused at 0.975, General Mills' 10-K at 0.64, whose lines split words with
+#: ``<div style="display:inline-block">&nbsp;</div>``). They are replaced by a space instead.
+#: An empty inline element is left alone: it breaks no word, in a browser either.
+_BLANK_INLINE_TAGS = frozenset({"a", "b", "code", "del", "em", "i", "kbd", "s", "samp", "strike",
+                                "strong", "sub", "sup"})
+_BLANK_BLOCK_TAGS = frozenset({"div", "p"})
 
 
 class PrimaryDocumentNotFound(LookupError):
@@ -663,7 +672,58 @@ def _reduced_html(text: str) -> tuple[str, str, list[str]]:
             del el.attrib[name]
         if "start" in el.attrib and not _INTEGER.fullmatch(el.attrib["start"].strip()):
             del el.attrib["start"]
+    _space_out_blank_elements(root)
     return lxml.html.tostring(root, encoding="unicode"), marker, ids
+
+
+def _space_out_blank_elements(root) -> None:
+    """Word breaks markdownify would lose, kept: each blank element of
+    :data:`_BLANK_INLINE_TAGS` / :data:`_BLANK_BLOCK_TAGS` (no child element left,
+    whitespace-only text; for a block, empty too) is replaced by a space, innermost first, so
+    ``<div><b> </b></div>`` goes whole; and the whitespace at either edge of a non-blank inline
+    element of :data:`_BLANK_INLINE_TAGS` becomes one plain space, the only edge whitespace
+    markdownify keeps (``Ltd.<sup>&nbsp;(4)</sup>`` stays two words)."""
+    for el in reversed(list(root.iter())):
+        if not isinstance(el.tag, str):
+            continue
+        text = el.text or ""
+        if len(el) or text.strip():
+            if el.tag in _BLANK_INLINE_TAGS:
+                _plain_edges(el)
+            continue
+        if not (el.tag in _BLANK_BLOCK_TAGS or (el.tag in _BLANK_INLINE_TAGS and text)):
+            continue
+        parent = el.getparent()
+        if parent is None:
+            continue
+        space = " " + (el.tail or "")
+        prev = el.getprevious()
+        if prev is not None:
+            prev.tail = (prev.tail or "") + space
+        else:
+            parent.text = (parent.text or "") + space
+        parent.remove(el)
+
+
+_EDGE_START = re.compile(r"\A\s+")
+_EDGE_END = re.compile(r"\s+\Z")
+
+
+def _plain_edges(el) -> None:
+    """Leading whitespace of ``el``'s text and trailing whitespace of its last text (its own
+    text, or its last child's tail) made one plain space when not one already."""
+    lead = _EDGE_START.match(el.text or "")
+    if lead and lead.group(0) != " ":
+        el.text = " " + el.text[lead.end():]
+    last = el[-1] if len(el) else None
+    tail = (last.tail if last is not None else el.text) or ""
+    trail = _EDGE_END.search(tail)
+    if trail and trail.group(0) != " ":
+        tail = tail[:trail.start()] + " "
+        if last is not None:
+            last.tail = tail
+        else:
+            el.text = tail
 
 
 def _unmark(markdown: str, marker: str, ids: list[str]) -> tuple[str, dict[str, int]]:

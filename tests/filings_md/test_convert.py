@@ -282,3 +282,31 @@ def test_c1_heavy_exhibit_converts():
     assert out.ratio == 1.0 and "word199" in out.markdown
     single = b"<html><body><p><span>don\x92t \x93quoted\x94 \x96 dash</span></p></body></html>"
     assert "don’t" in convert_document("cp.htm", single, **KW).markdown
+
+
+def test_blank_separator_elements_keep_their_word_break():
+    # MarkItDown (markdownify) drops a whitespace-only <b>/<i>/<sup> and a blank <div>/<p>
+    # with its whitespace, joining the words around it ("AMENDMENTNO.3TO", "changesin"):
+    # real excerpts of three exhibits refused at 0.975-0.979 and of General Mills' 10-K (0.64).
+    out = convert_document("blank_separators.htm",
+                           (FIX / "blank_separators.htm").read_bytes(), **KW)
+    for phrase in ("**AMENDMENT** **NO.** **3** **TO**", "*State* *Antitakeover* *Statute*",
+                   "R.L. (Luxembourg) owns", "war, and changes in governmental agricultural"):
+        assert phrase in out.markdown
+    assert out.ratio == 1.0
+
+
+@pytest.mark.parametrize("html, expected", [
+    ("<p>A<i> </i>B</p>", "A B"), ("<p>A<sup>&#160;</sup>B</p>", "A B"),
+    ("<p>A<a href='#x'> </a>B</p>", "A B"), ("<div>A<p>&#160;</p>B</div>", "A B"),
+    ("<div>A<div></div>B</div>", "A B"), ("<div>A<div><b> </b></div>B</div>", "A B"),
+    ("<p>A<b></b>B</p>", "AB"),  # an empty inline element breaks no word, in a browser either
+    # markdownify keeps only a plain space at an inline element's edge (Equifax EX-21:
+    # "Ltd.<sup>&#160;(4)</sup>"); any other edge whitespace becomes one.
+    ("<p>Ltd.<sup>&#160;(4)</sup></p>", "Ltd. (4)"), ("<p>A<b>\nB\t</b>C</p>", "A **B** C"),
+    ("<p>A<i>&#160;<u>B</u>&#160;</i>C</p>", "A *<u>B</u>* C"),
+])
+def test_blank_elements_become_a_space(html, expected):
+    md = convert_document("x.htm", f"<html><body>{html}</body></html>".encode(),
+                          **KW).markdown
+    assert " ".join(md.split()) == expected
