@@ -152,16 +152,28 @@ class MarkdownReport:
         return sum(self.refused.values())
 
 
+class RunInterrupted(Exception):
+    """The run was interrupted twice (Ctrl-C while it was writing the in-flight filings): no
+    further request is sent; a worker's filing ends with this error, and is not written."""
+
+
 class _CountingFetcher:
     """Every request of the run goes through ``get``: counted, and its body size summed, under
-    a lock (the workers share it; the report's other counters are the main thread's)."""
+    a lock (the workers share it; the report's other counters are the main thread's). After
+    :meth:`stop_requests`, ``get`` raises :class:`RunInterrupted` instead of sending."""
 
     def __init__(self, inner, report: MarkdownReport):
         self._inner = inner
         self._report = report
         self._lock = threading.Lock()
+        self._stopped = threading.Event()
+
+    def stop_requests(self) -> None:
+        self._stopped.set()
 
     def get(self, url: str, **kw):
+        if self._stopped.is_set():
+            raise RunInterrupted(f"the run was interrupted: {url} not requested")
         with self._lock:
             self._report.requests += 1  # before the call: a failed request was still sent
         resp = self._inner.get(url, **kw)
@@ -645,7 +657,8 @@ def markdown_universe(
     def work(rec: FilingRecord) -> _Result:
         return _guarded_work(rec, http=http, config=config, accepted=accepted)
 
-    pool = (_Workers(workers, work, commit, aborted=lambda: report.aborted is not None)
+    pool = (_Workers(workers, work, commit, aborted=lambda: report.aborted is not None,
+                     abandon=http.stop_requests)
             if workers > 1 and not dry_run else None)
 
     def in_flight() -> int:  # submitted to a worker, not yet committed
@@ -716,12 +729,14 @@ class _Workers:
     those in flight are waited for and committed."""
 
     def __init__(self, n: int, work: Callable[[FilingRecord], _Result],
-                 commit: Callable[[_Result], None], *, aborted: Callable[[], bool]):
+                 commit: Callable[[_Result], None], *, aborted: Callable[[], bool],
+                 abandon: Callable[[], None]):
         self._executor = ThreadPoolExecutor(max_workers=n, thread_name_prefix="filings-md")
         self._window = 2 * n
         self._work = work
         self._commit = commit
         self._aborted = aborted
+        self._abandon = abandon
         self._pending: dict[Future, int] = {}  # submitted, not yet committed -> submission rank
         self._submitted = 0
 
@@ -767,17 +782,24 @@ class _Workers:
     def stop(self) -> None:
         """The run is stopping on an exception (a failed write, Ctrl-C): cancel the queued
         filings, wait for those in flight and commit them. A commit failing now is logged
-        and the next one tried: the exception that stopped the run is the one raised."""
+        and the next one tried: the exception that stopped the run is the one raised. A second
+        Ctrl-C meanwhile (``KeyboardInterrupt`` here) gives up the in-flight results: ``abandon``
+        makes the workers' next request raise (:class:`RunInterrupted`), so each stops at it
+        (a request already sent ends with its timeout and retries)."""
         self._cancel_queued()
-        while self._pending:
-            done, _ = wait(self._pending, return_when=FIRST_COMPLETED)
-            for future in sorted(done, key=self._pending.__getitem__):
-                del self._pending[future]
-                try:
-                    self._commit(future.result())
-                except Exception as exc:  # noqa: BLE001 - the first failure is re-raised
-                    log.error("filings-markdown: could not write an in-flight filing while "
-                              "stopping: %s: %s", type(exc).__name__, exc)
+        try:
+            while self._pending:
+                done, _ = wait(self._pending, return_when=FIRST_COMPLETED)
+                for future in sorted(done, key=self._pending.__getitem__):
+                    del self._pending[future]
+                    try:
+                        self._commit(future.result())
+                    except Exception as exc:  # noqa: BLE001 - the first failure is re-raised
+                        log.error("filings-markdown: could not write an in-flight filing "
+                                  "while stopping: %s: %s", type(exc).__name__, exc)
+        except KeyboardInterrupt:
+            self._abandon()
+            raise
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=True, cancel_futures=True)

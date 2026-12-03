@@ -678,3 +678,50 @@ def test_results_are_committed_during_a_stretch_of_skipped_filings(tmp_path, mon
     rep = _universe(cfg, storage, FakeFetcher(routes, status=blocked), workers=4)
     assert rep.aborted and rep.errors == 2
     assert rep.skipped == 1  # the abort stopped the walk at the next filing
+
+
+def test_a_second_interrupt_stops_the_workers_at_their_next_request(tmp_path, monkeypatch):
+    cfg, storage, recs, routes = _filings(tmp_path, "d", 8)
+    gate = _Gate(routes, held=[r.accession for r in recs[1:]], late=[recs[0].accession], busy=2)
+    state = {"stopping": False}
+
+    def save(self, records, **kw):  # the first Ctrl-C, while writing the first filing
+        state["stopping"] = True
+        raise KeyboardInterrupt
+
+    real_wait = pipeline_mod.wait
+
+    def wait(*a, **kw):  # the second Ctrl-C, while waiting for the in-flight filings
+        if state["stopping"]:
+            raise KeyboardInterrupt
+        return real_wait(*a, **kw)
+
+    real_stop = pipeline_mod._CountingFetcher.stop_requests
+
+    def stop_requests(self):  # the held workers go on only once requests are stopped
+        real_stop(self)
+        gate.release.set()
+
+    monkeypatch.setattr(Storage, "save_records", save)
+    monkeypatch.setattr(pipeline_mod, "wait", wait)
+    monkeypatch.setattr(pipeline_mod._CountingFetcher, "stop_requests", stop_requests)
+    with pytest.raises(KeyboardInterrupt):
+        _universe(cfg, storage, gate, workers=4)
+    assert gate.release.is_set()
+    held = [r for r in recs[1:] if _index(r.accession) in gate.indexes()]
+    assert len(held) >= 2
+    for rec in held:  # the index page was already sent; nothing after it
+        folder = rec.accession.replace("-", "")
+        assert [c for c in gate.fake.calls if folder in c] == [_index(rec.accession)]
+    assert not [t for t in threading.enumerate() if t.name.startswith("filings-md")]
+    assert _pointers(cfg) == set()
+
+
+def test_a_stopped_counting_fetcher_sends_nothing():
+    inner = _Inner()
+    inner.get = lambda url, **_: pytest.fail("a request was sent after the stop")
+    http = _CountingFetcher(inner, MarkdownReport())
+    http.stop_requests()
+    with pytest.raises(pipeline_mod.RunInterrupted):
+        http.get("https://www.sec.gov/x")
+    assert http._report.requests == 0
