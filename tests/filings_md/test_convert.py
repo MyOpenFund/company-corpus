@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -236,3 +237,48 @@ def test_html_from_a_lossy_decode_is_refused_on_its_decoded_text():
         convert_document("doc1.txt", data, kind="html", text=text, **KW)
     assert e.value.reason == "replacement_chars"
     assert convert_document("doc1.txt", data, kind="html", text=text.replace("�", "e"), **KW)
+
+
+_XML_INCOMPATIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
+
+
+def test_xml_incompatible_control_characters_are_mapped_before_the_tree_is_edited():
+    # Real excerpts (SLB EX-10.11, TJX EX-10.55): Word's optional hyphen U+001F and
+    # non-breaking hyphen U+001E as numeric references, inside <font> wrappers the reduction
+    # unwraps (lxml refused to set such text: "All strings must be XML compatible").
+    # Adversarial tail: raw U+000B/U+000C/U+001E/U+001F, U+FFFE, and a link target whose text
+    # starts with a control character (the anchor marker is prepended to it).
+    out = convert_document("control_chars.htm", (FIX / "control_chars.htm").read_bytes(), **KW)
+    assert not _XML_INCOMPATIBLE.search(out.markdown)
+    assert "exchanged by declaration" in out.markdown  # optional hyphen: dropped
+    assert "take-or-pay contract" in out.markdown and "non-financial" in out.markdown
+    assert "e-mail or by fax." in out.markdown  # U+000C is HTML whitespace
+    assert "Section 2. Notices" in out.markdown  # U+000B: a Word line break
+    assert out.ratio == 1.0
+
+
+def test_nul_in_text_is_still_an_undecodable_character():
+    html = b"<html><body><p>alpha\x00beta gamma</p></body></html>"
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("nul.htm", html, **KW)
+    assert e.value.reason == "replacement_chars"
+
+
+def test_nul_and_controls_inside_attributes_do_not_break_the_conversion():
+    html = (b'<html><body><p><a href="#t\x00a\x1fg">see the notes</a></p>'
+            b'<p id="t\x00a\x1fg" title="x\x01y"><span>Notes</span> to the statements.</p>'
+            b'<p><a href="https://example.com/a\x1fb" title="&#1;">link text</a></p></body></html>')
+    out = convert_document("attr.htm", html, **KW)
+    assert "Notes to the statements." in out.markdown and "link text" in out.markdown
+    assert not _XML_INCOMPATIBLE.search(out.markdown)
+    assert out.ratio == 1.0
+
+
+def test_c1_heavy_exhibit_converts():
+    # C1 controls are XML compatible: kept as decoded (UTF-8 U+0080-U+009F, or windows-1252
+    # punctuation for single bytes); five cp1252 holes become U+FFFD and refuse, as before.
+    c1 = "".join(f"<p><span>word{i} \u0085 \u0096 next{i}</span></p>" for i in range(200))
+    out = convert_document("c1.htm", f"<html><body>{c1}</body></html>".encode(), **KW)
+    assert out.ratio == 1.0 and "word199" in out.markdown
+    single = b"<html><body><p><span>don\x92t \x93quoted\x94 \x96 dash</span></p></body></html>"
+    assert "don’t" in convert_document("cp.htm", single, **KW).markdown

@@ -590,13 +590,47 @@ def _mark_anchor(el, marker: str) -> None:
     el.text = marker + (el.text or "")
 
 
+#: XML-incompatible characters the HTML parser keeps in the tree (raw, or from a numeric
+#: reference such as ``&#30;``), and what they become. lxml refuses to set a text or an attribute
+#: holding one, so they are mapped right after the parse, before the tree is edited: the source
+#: word count and the Markdown then read the same text. Word exports use U+000B for a manual line
+#: break, U+000C for a page break, U+001E for a non-breaking hyphen and U+001F for an optional
+#: hyphen (SLB 0001193125-26-021017, TJX 0000109198-20-000004). Every other C0 control (tab,
+#: newline and carriage return excepted) and the noncharacters U+FFFE/U+FFFF are dropped. A NUL
+#: never gets here: the parser turns it into U+FFFD, which the conversion check counts.
+CONTROL_CHARACTER_MAP: Mapping[str, str] = {
+    **{chr(c): "" for c in (*range(0x00, 0x09), *range(0x0E, 0x20))},
+    "\x0b": " ", "\x0c": " ", "\x1e": "-", "\x1f": "", "￾": "", "￿": ""}
+_XML_INCOMPATIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
+
+
+def _xml_safe(value: str) -> str:
+    return _XML_INCOMPATIBLE.sub(lambda m: CONTROL_CHARACTER_MAP.get(m.group(0), ""), value)
+
+
+def _map_control_characters(root) -> None:
+    """Texts, tails and attribute values of the tree mapped by :data:`CONTROL_CHARACTER_MAP`
+    (only those holding such a character are rewritten)."""
+    for el in root.iter():
+        if el.text and _XML_INCOMPATIBLE.search(el.text) and isinstance(el.tag, str):
+            el.text = _xml_safe(el.text)
+        if el.tail and _XML_INCOMPATIBLE.search(el.tail):
+            el.tail = _xml_safe(el.tail)
+        if isinstance(el.tag, str):
+            for name, value in el.attrib.items():
+                if _XML_INCOMPATIBLE.search(value):
+                    el.set(name, _xml_safe(value))
+
+
 def _reduced_html(text: str) -> tuple[str, str, list[str]]:
     """Hidden content removed, link targets marked, inline wrappers unwrapped, presentation
     attributes dropped (lxml: a native parse, much cheaper than a BeautifulSoup tree on
-    multi-MB filings). Returns ``(html, marker, anchor ids)``: anchor ``n`` is marked by
+    multi-MB filings), XML-incompatible characters mapped first (:data:`CONTROL_CHARACTER_MAP`).
+    Returns ``(html, marker, anchor ids)``: anchor ``n`` is marked by
     ``f"{marker}{n}{marker}"``."""
     parser = lxml.html.HTMLParser(encoding="utf-8", huge_tree=True, remove_comments=True)
     root = lxml.html.document_fromstring(text.encode("utf-8"), parser=parser)
+    _map_control_characters(root)
     dropped = [el for el in root.iter() if isinstance(el.tag, str) and (
         el.tag in ("script", "style", "ix:header") or "hidden" in el.attrib
         or _HIDDEN_STYLE.search(el.get("style") or ""))]
