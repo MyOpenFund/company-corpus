@@ -27,6 +27,7 @@ import os
 import re
 import unicodedata
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from ..documents import Document, source_key
 from ..entities import Entity
@@ -37,6 +38,9 @@ from ..oam_base import OamSource
 # ---------------------------------------------------------------------------
 
 _BASE = "https://weappegressprod.azurewebsites.net"
+# ``PublicationDateColumn`` is Copenhagen local time, "DD-MM-YYYY HH:MM:SS".
+_PUBLISHED_FORMAT = "%d-%m-%Y %H:%M:%S"
+_PUBLISHED_TZ = ZoneInfo("Europe/Copenhagen")
 # Per-request header so /details carries ENGLISH category labels ("Own shares", not
 # "Egne aktier"). Passed per-call (NOT on the shared session) so other backends in the
 # same acquire() run keep their own language.
@@ -77,6 +81,14 @@ _CATEGORY_MAP: dict[str, str] = {
     "managerstransactions": "holding_notification",
     "acquisitionordisposalofownshares": "other",
 }
+
+
+def _iso_published(value: str) -> str:
+    """``"04-02-2026 07:30:43"`` (Copenhagen local) -> ``"2026-02-04T07:30:43+01:00"``."""
+    if not isinstance(value, str):
+        raise TypeError(f"PublicationDateColumn is not a string: {value!r}")
+    local = datetime.strptime(value.strip(), _PUBLISHED_FORMAT)
+    return local.replace(tzinfo=_PUBLISHED_TZ).isoformat()
 
 
 def _doc_type(category: str) -> str:
@@ -220,7 +232,13 @@ class OamDK(OamSource):
                         ValueError("search row carries no id; document skipped"))
                     continue
                 category = row.get("CategoryColumn") or ""
-                published_ts = row.get("PublicationDateColumn")
+                raw_published = row.get("PublicationDateColumn")
+                published_ts = None
+                if raw_published:
+                    try:
+                        published_ts = _iso_published(raw_published)
+                    except (TypeError, ValueError) as exc:
+                        self._record_error("published-ts", f"{_BASE}/details/{row_id}", exc)
                 headline = row.get("HeadlineColumn")
 
                 # Fetch detail to get the blob URLs

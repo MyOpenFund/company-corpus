@@ -538,3 +538,39 @@ def test_a_row_with_no_id_is_recorded_and_costs_only_itself():
     docs = src.discover(NOVO_ENTITY)
     assert [d.native_id for d in docs] == ["r-1", "r-3"]
     assert [e["context"] for e in src.errors] == ["native-id"]
+
+
+def test_publication_date_is_parsed_to_iso_with_copenhagen_offset():
+    """``PublicationDateColumn`` is DD-MM-YYYY HH:MM:SS Copenhagen local time; passed raw,
+    the download layout's ``[:4]`` year became "04-0" and the ``[:10]`` day key was wrong."""
+    docs = {d.native_id: d for d in OamDK(fetcher=_make_stub()).discover(NOVO_ENTITY)}
+    assert docs["300003307"].published_ts == "2026-02-04T07:30:43+01:00"   # winter (CET)
+    assert docs["250054545"].published_ts == "2025-08-06T07:30:26+02:00"   # summer (CEST)
+
+
+class _DateStub(_RowIdStub):
+    def __init__(self, dates):
+        super().__init__([f"r-{n}" for n in range(len(dates))])
+        self._dates = dates
+
+    def post_json(self, url, body, **_):
+        resp = super().post_json(url, body)
+        for row, value in zip(resp["data"]["rows"], self._dates):
+            row["PublicationDateColumn"] = value
+        return resp
+
+
+def test_an_unparseable_publication_date_is_recorded_never_passed_raw():
+    src = OamDK(fetcher=_DateStub(["2025/13/45", "04-02-2026 07:30:43"]))
+    docs = {d.native_id: d for d in src.discover(NOVO_ENTITY)}
+    assert docs["r-0"].published_ts is None
+    assert docs["r-1"].published_ts == "2026-02-04T07:30:43+01:00"
+    assert [e["context"] for e in src.errors] == ["published-ts"]
+
+
+def test_a_non_string_publication_date_is_recorded_not_raised():
+    src = OamDK(fetcher=_DateStub([20260204, "04-02-2026 07:30:43"]))
+    docs = {d.native_id: d for d in src.discover(NOVO_ENTITY)}
+    assert docs["r-0"].published_ts is None
+    assert docs["r-1"].published_ts == "2026-02-04T07:30:43+01:00"
+    assert [e["context"] for e in src.errors] == ["published-ts"]

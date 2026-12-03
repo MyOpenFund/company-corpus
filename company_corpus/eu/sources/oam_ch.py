@@ -147,7 +147,7 @@ def _ts_from_eqs_date(text: str) -> str | None:
 
 
 def _dedup_key(title: str, published_ts: str | None) -> tuple[str, str]:
-    """Provider-independent identity for one announcement: title + calendar day.
+    """Cross-provider identity for one announcement: title + calendar day.
 
     The same announcement reaches SIX and EQS with identical wording and date,
     so normalising the title (lower-cased, whitespace-collapsed) and keeping only
@@ -192,25 +192,31 @@ class DisclosureCH(OamSource):
             return []
 
         now = datetime.now(timezone.utc).isoformat()
-        seen: set[tuple[str, str]] = set()
         docs: list[Document] = []
+        # Within one provider, identity is that provider's own id: two SIX (or two
+        # EQS) announcements with the same title on the same day are two documents
+        # (e.g. two "Disclosure of shareholdings"). The title + day key only
+        # collapses the SAME announcement reported by both providers.
+        six_keys: set[tuple[str, str]] = set()
+        six_ids: set[str] = set()
 
         # SIX first: it carries the richer metadata (the ad_hoc flag) and its
         # attachments come inline (no extra fetch), so it wins on any
         # announcement both providers report.
         for doc, key in self._six_documents(entity, isins, now):
-            if key in seen:
+            if doc.native_id in six_ids:
                 continue
-            seen.add(key)
+            six_ids.add(doc.native_id)
+            six_keys.add(key)
             docs.append(doc)
         # EQS: enumerate items cheaply (search + feed pages only), drop the ones
         # SIX already has, and fetch the article page *only* for the survivors —
         # so a deep back-catalogue that overlaps SIX costs no extra requests.
+        eqs_urls: set[str] = set()
         for url, isin, title, published_ts in self._eqs_enumerate(entity, isins):
-            key = _dedup_key(title, published_ts)
-            if key in seen:
+            if url in eqs_urls or _dedup_key(title, published_ts) in six_keys:
                 continue
-            seen.add(key)
+            eqs_urls.add(url)
             docs.append(
                 self._eqs_build_document(entity, url, isin, title, published_ts, now)
             )
