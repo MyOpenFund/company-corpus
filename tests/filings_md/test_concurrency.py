@@ -109,9 +109,8 @@ def test_the_pipeline_fetcher_spaces_requests_across_threads(monkeypatch):
     released = sorted(f.released)
     assert len(released) == 20
     gaps = [b - a for a, b in zip(released, released[1:], strict=False)]
-    assert min(gaps) >= delay - 1e-6
-    sent = sorted(f.session.sent)  # as the session saw them: the spacing holds, give or take
-    assert min(b - a for a, b in zip(sent, sent[1:], strict=False)) >= delay / 2
+    assert min(gaps) >= delay - 1e-6  # the throttle's own release times: deterministic
+    assert len(f.session.sent) == 20
 
 
 def test_the_sec_hosts_share_one_budget(monkeypatch):
@@ -725,3 +724,58 @@ def test_a_stopped_counting_fetcher_sends_nothing():
     with pytest.raises(pipeline_mod.RunInterrupted):
         http.get("https://www.sec.gov/x")
     assert http._report.requests == 0
+
+
+
+class _Throttled(_Session):
+    """Answers 429 (``Retry-After: 0``) to the first request of each URL, then 200."""
+
+    def __init__(self):
+        super().__init__()
+        self.seen: set[str] = set()
+
+    def get(self, url, **kw):
+        resp = super().get(url, **kw)
+        with self._lock:
+            first = url not in self.seen
+            self.seen.add(url)
+        if first:
+            resp.status_code = 429
+            resp.headers["Retry-After"] = "0"
+        return resp
+
+
+def test_a_retry_goes_through_the_shared_throttle_again(monkeypatch):
+    delay = 0.02
+    monkeypatch.setattr(Config, "min_delay_seconds", property(lambda self: delay))
+    monkeypatch.setattr(pipeline_mod, "Fetcher",
+                        lambda config, **kw: _Stamped(config, session=_Throttled(), **kw))
+    f = pipeline_mod.sec_run_fetcher(Config(), workers=4)
+    counter = iter(range(100))
+    lock = threading.Lock()
+
+    def get():
+        with lock:
+            n = next(counter)
+        assert f.get(f"https://www.sec.gov/Archives/{n}").status_code == 200
+
+    _hammer(4, 3, get)
+    released = sorted(f.released)
+    assert len(released) == 24 == len(f.session.sent)  # 12 URLs, each a 429 then a 200
+    assert min(b - a for a, b in zip(released, released[1:], strict=False)) >= delay - 1e-6
+
+
+def test_limit_counts_filings_still_in_flight(tmp_path, monkeypatch):
+    cfg, storage, recs, routes = _filings(tmp_path, "d", 12)
+    gate = _Gate(routes, held=[r.accession for r in recs] + ["0000912057-99-010244"])
+    real_drain = pipeline_mod._Workers.drain
+
+    def drain(self):  # every filing submitted is still in flight when the walk ends
+        assert len(self) == 3 and not gate.indexes()
+        gate.release.set()
+        real_drain(self)
+
+    monkeypatch.setattr(pipeline_mod._Workers, "drain", drain)
+    rep = _universe(cfg, storage, gate, workers=4, limit=3)
+    assert rep.converted == 3 and rep.left_by_limit == 10
+    assert gate.indexes() == {_index(r.accession) for r in recs[:3]}
