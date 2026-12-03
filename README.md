@@ -24,8 +24,8 @@ file. No proprietary datasets, no machine translation, no model-generated text.
 
 Only the SEC/EDGAR pillar is in production. The EU pillar (ESEF and the national
 OAM registers) and the business-register pillar are **experimental**: they are
-not exported to the store or the vault, they are frozen, and they have known open
-issues (tracked for a later release). All three are built to the same rules
+not exported to the store or the vault, they have known open issues (tracked for
+a later release), and they will keep evolving after the first public release. All three are built to the same rules
 (official sources, stable ids, exhaustive discovery, gaps recorded rather than
 silently dropped), but only the SEC pillar has been run and checked at production
 scale; the other two may still have gaps that nothing records. The
