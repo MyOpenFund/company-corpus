@@ -322,3 +322,19 @@ def test_blank_elements_become_a_space(html, expected):
     md = convert_document("x.htm", f"<html><body>{html}</body></html>".encode(),
                           **KW).markdown
     assert " ".join(md.split()) == expected
+
+
+def test_refusal_carries_the_source_words_when_counted():
+    html = b"<html><body><p>one two &#65533; three</p></body></html>"
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("r.htm", html, **KW)
+    assert e.value.source_words == 3  # a lone U+FFFD is no word (no alphanumeric character)
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("r.txt", "a b �".encode(), **KW)
+    assert e.value.source_words == 3
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("e.htm", b"<html><body> </body></html>", **KW)
+    assert e.value.source_words == 0
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("big.htm", b"x" * 10, **{**KW, "max_html_bytes": 5})
+    assert e.value.source_words is None

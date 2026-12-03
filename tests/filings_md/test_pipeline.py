@@ -772,6 +772,7 @@ def test_same_name_entries_are_told_apart_by_sequence(tmp_path):
     sgml = (FIX / "sgml_1999.txt").read_text().replace(
         "<FILENAME>ex13.txt\n", "<FILENAME>doc3.txt\n").replace(
         "Plain text exhibit.\nSecond line.", "   ")  # EX-13 empty and named like EX-27
+    # (an empty EX-13 is left out: exhibit_refuse_types applies to conversion failures only)
     routes = _routes()
     routes[f"{BASE_1999}/{ACC_1999}.txt"] = sgml.encode()
     rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
@@ -1234,7 +1235,8 @@ def test_exhibit_with_replacement_characters_is_left_out(tmp_path):
 
 
 def test_exhibit_too_large_by_index_size_is_left_out_unfetched(tmp_path):
-    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000)
+    # 2.5 MB of 2.5 MB + a few KB fetched: the loss floor would refuse it (tested below)
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000, max_exhibit_loss_share=1.0)
     routes = _routes()
     routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
     rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))
@@ -1344,6 +1346,7 @@ def test_second_row_typed_as_the_form_refuses_the_filing_on_failure(tmp_path):
     rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
     assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
     assert rep.exhibits_skipped == {}
+    assert "(typed 10-K, the filing's form)" in rep.refused_items[0]["error"]
 
 
 def test_second_row_typed_as_the_form_too_large_refuses_before_download(tmp_path):
@@ -1354,3 +1357,131 @@ def test_second_row_typed_as_the_form_too_large_refuses_before_download(tmp_path
     rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))
     assert rep.refused == {"too_large": 1} and rep.exhibits_skipped == {}
     assert fetcher.document_calls() == [INDEX_2024]
+
+
+def test_config_exhibit_floor_parameters_default_and_validate():
+    cfg = Config()
+    assert cfg.exhibit_refuse_types == ("EX-13",) and cfg.max_exhibit_loss_share == 0.10
+    assert Config(exhibit_refuse_types=[" ex-13 ", "EX-99"]).exhibit_refuse_types == (
+        "EX-13", "EX-99")
+    assert Config(exhibit_refuse_types=()).exhibit_refuse_types == ()
+    for bad in ("EX-13", ("",), (13,), None):
+        with pytest.raises(ValueError, match="exhibit_refuse_types"):
+            Config(exhibit_refuse_types=bad)
+    for bad in (-0.01, 1.5, True, "0.1", None):
+        with pytest.raises(ValueError, match="max_exhibit_loss_share"):
+            Config(max_exhibit_loss_share=bad)
+    assert Config(max_exhibit_loss_share=0).max_exhibit_loss_share == 0
+
+
+def _retype_ex4(routes: dict[str, bytes], new_type: bytes) -> None:
+    old = b'a10-kexhibit4109282024.htm</a></td>\n            <td scope="row">EX-4.1</td>'
+    routes[INDEX_2024] = routes[INDEX_2024].replace(
+        old, old.replace(b">EX-4.1<", b">" + new_type + b"<"))
+
+
+_BAD_EXHIBIT = b"<html><body><p>Annual report &#65533; to the shareholders.</p></body></html>"
+
+
+@pytest.mark.parametrize("ex_type", [b"EX-13", b"ex-13.1", b"EX-13.01", b"EX-13 (a)"])
+def test_exhibit_of_a_refuse_type_refuses_the_filing(tmp_path, ex_type):
+    cfg, storage = _only_2024(tmp_path, max_exhibit_loss_share=1.0)
+    routes = _routes()
+    _retype_ex4(routes, ex_type)
+    routes[_exhibit_url()] = _BAD_EXHIBIT
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
+    assert rep.exhibits_skipped == {}
+    assert "Config.exhibit_refuse_types" in rep.refused_items[0]["error"]
+
+
+@pytest.mark.parametrize("ex_type", [b"EX-130", b"EX-1", b"EX-4.1"])
+def test_exhibit_of_another_type_is_still_left_out(tmp_path, ex_type):
+    cfg, storage = _only_2024(tmp_path, max_exhibit_loss_share=1.0)
+    routes = _routes()
+    _retype_ex4(routes, ex_type)
+    routes[_exhibit_url()] = _BAD_EXHIBIT
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.exhibits_skipped == {"replacement_chars": 1}
+
+
+def test_refuse_types_are_configurable(tmp_path):
+    cfg, storage = _only_2024(tmp_path, exhibit_refuse_types=("EX-4",), max_exhibit_loss_share=1.0)
+    routes = _routes()
+    routes[_exhibit_url()] = _BAD_EXHIBIT  # EX-4.1
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"replacement_chars": 1}
+    cfg, storage = _only_2024(tmp_path / "b", exhibit_refuse_types=(), max_exhibit_loss_share=1.0)
+    routes = _routes()
+    _retype_ex4(routes, b"EX-13")
+    routes[_exhibit_url()] = _BAD_EXHIBIT
+    assert _run(cfg, storage, fetcher=FakeFetcher(routes))[0].converted == 1
+
+
+def test_exhibit_of_a_refuse_type_too_large_refuses_before_download(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000, max_exhibit_loss_share=1.0)
+    routes = _routes()
+    _retype_ex4(routes, b"EX-13")
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"too_large": 1} and fetcher.document_calls() == [INDEX_2024]
+
+
+def _text_words(routes: dict[str, bytes]) -> dict[str, int]:
+    """Source words of each text document of the 2024 filing (what the pipeline converts)."""
+    from company_corpus.filings_md import parse_index_page
+
+    rows = parse_index_page(routes[INDEX_2024].decode(), base_url=BASE_2024)
+    return {r.name: convert_mod.visible_words(routes[r.url]) for r in rows
+            if r.name.endswith(".htm")}
+
+
+def test_exhibit_loss_share_by_words_refuses_the_filing(tmp_path, monkeypatch):
+    words = _text_words(_routes())
+    share = words[_EX4] / sum(words.values())
+    assert 0 < share < 0.10  # the default admits it (the left-out tests above)
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0,
+                              max_exhibit_loss_share=share - 1e-6)
+    _lossy_exhibit(monkeypatch)
+    rep, _ = _run(cfg, storage)
+    assert rep.refused == {"exhibit_loss": 1} and rep.converted == 0
+    assert rep.exhibits_skipped == {}
+    message = rep.refused_items[0]["error"]
+    assert _EX4 in message and f"{share:.3f}" in message and "low_word_ratio" in message
+    trail = [json.loads(line) for line in cfg.discovery_errors_path.read_text().splitlines()]
+    assert [(r["status"], r["reason"]) for r in trail] == [("refused", "exhibit_loss")]
+
+
+def test_exhibit_loss_share_is_recorded_in_the_sidecar(tmp_path, monkeypatch):
+    words = _text_words(_routes())
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0)
+    _lossy_exhibit(monkeypatch)
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 1
+    conversion = _sidecar(cfg, storage)["conversion"]
+    assert conversion["exhibit_loss_share"] == pytest.approx(words[_EX4] / sum(words.values()))
+    assert conversion["max_exhibit_loss_share"] == 0.10
+    assert conversion["exhibit_refuse_types"] == ["EX-13"]
+
+
+def test_exhibit_loss_share_counts_an_unparsed_exhibit_by_bytes(tmp_path):
+    # The EX-4.1 is too large (index Size 2.5 MB), so its words are never counted: its share is
+    # its bytes over all text documents' bytes (the others as fetched), here nearly 1.
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000)
+    routes = _routes()
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"exhibit_loss": 1} and _exhibit_url() not in fetcher.calls
+    others = sum(len(routes[f"{BASE_2024}/{n}"]) for n in _text_words(routes) if n != _EX4)
+    share = 2_500_000 / (2_500_000 + others)
+    message = rep.refused_items[0]["error"]
+    assert f"{share:.3f}" in message and "too_large" in message and "bytes" in message
+
+
+def test_an_empty_exhibit_loses_no_words(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_exhibit_loss_share=0.0)
+    routes = _routes()
+    routes[_exhibit_url()] = b"<html><body>   </body></html>"
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.exhibits_skipped == {"empty": 1}
+    assert _sidecar(cfg, storage)["conversion"]["exhibit_loss_share"] == 0.0

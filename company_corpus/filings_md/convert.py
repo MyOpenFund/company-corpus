@@ -44,14 +44,16 @@ class ConversionRefused(ValueError):
     """A document that must not enter the corpus. ``reason`` is ``"too_large"``,
     ``"low_word_ratio"``, ``"replacement_chars"`` or ``"empty"``; ``ratio`` is the measured word
     ratio (None if unknown); ``replacement_chars`` the U+FFFD counted (``replacement_chars``
-    only, else None)."""
+    only, else None); ``source_words`` the document's source words when they were counted
+    (None for ``too_large``, never parsed; 0 for ``empty``)."""
 
     def __init__(self, reason: str, message: str = "", ratio: float | None = None,
-                 replacement_chars: int | None = None):
+                 replacement_chars: int | None = None, source_words: int | None = None):
         super().__init__(message or reason)
         self.reason = reason
         self.ratio = ratio
         self.replacement_chars = replacement_chars
+        self.source_words = source_words
 
 
 @dataclass(frozen=True)
@@ -126,12 +128,13 @@ def unwrap_edgar_document(text: str) -> str:
     return m.group(1) if m else text
 
 
-def _check_replacements(name: str, markdown: str, max_replacement_chars: int) -> None:
+def _check_replacements(name: str, markdown: str, max_replacement_chars: int,
+                        source_words: int) -> None:
     bad = markdown.count("\ufffd")
     if bad > max_replacement_chars:
         raise ConversionRefused("replacement_chars", f"{name}: {bad} undecodable characters "
                                 f"(U+FFFD) > max_replacement_chars={max_replacement_chars}",
-                                replacement_chars=bad)
+                                replacement_chars=bad, source_words=source_words)
 
 
 def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ratio: float,
@@ -166,22 +169,23 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
             raise ConversionRefused("too_large", f"{name}: {len(data)} bytes > max_html_bytes={max_html_bytes}")
         source = visible_words(data)
         if source == 0:
-            raise ConversionRefused("empty", f"{name}: no visible text")
+            raise ConversionRefused("empty", f"{name}: no visible text", source_words=0)
         if text is not None:  # a lossy decode the bytes no longer show (U+FFFD encoded as "?")
-            _check_replacements(name, text, max_replacement_chars)
+            _check_replacements(name, text, max_replacement_chars, source)
         markdown = html_to_markdown(data, max_html_bytes=max_html_bytes)
-        _check_replacements(name, markdown, max_replacement_chars)
+        _check_replacements(name, markdown, max_replacement_chars, source)
         words = markdown_words(markdown)
         ratio = words / source
         if ratio < min_word_ratio and source - words > missing_words_tolerance:
             raise ConversionRefused(
                 "low_word_ratio", f"{name}: word ratio {ratio:.3f} < {min_word_ratio} and "
-                f"{source - words} words missing > {missing_words_tolerance}", ratio)
+                f"{source - words} words missing > {missing_words_tolerance}", ratio,
+                source_words=source)
         return Converted(markdown, source, words, ratio)
     markdown = data.decode("utf-8", errors="replace") if text is None else text
     markdown = markdown.replace("\r\n", "\n").replace("\r", "\n")
-    _check_replacements(name, markdown, max_replacement_chars)
     words = len(markdown.split())
+    _check_replacements(name, markdown, max_replacement_chars, words)
     if words == 0:
-        raise ConversionRefused("empty", f"{name}: no text")
+        raise ConversionRefused("empty", f"{name}: no text", source_words=0)
     return Converted(markdown, words, words, 1.0)

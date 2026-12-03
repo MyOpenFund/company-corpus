@@ -217,6 +217,19 @@ class Config:
     #: 0 fails closed on all of them; measure the ``replacement_chars`` refusals on a pilot run
     #: over older years before the full run. Must be an int >= 0.
     conversion_max_replacement_chars: int = 0
+    #: Exhibit types whose failure refuses the filing as a primary's does (``filings-markdown``),
+    #: instead of leaving the exhibit out: an EX-13 is the annual report itself, incorporated
+    #: by reference into many 10-Ks. Matched on the index row's type, case-insensitive, as a
+    #: prefix followed by the end or a non-alphanumeric character: ``EX-13`` matches ``EX-13``,
+    #: ``EX-13.1``, ``ex-13 (a)``, not ``EX-130``. A tuple of non-empty strings (stored trimmed,
+    #: upper case); ``()`` leaves out any failing exhibit.
+    exhibit_refuse_types: tuple[str, ...] = ("EX-13",)
+    #: The largest share of a filing that its left-out exhibits may hold (``filings-markdown``):
+    #: above it the filing is refused (``exhibit_loss``). Each left-out exhibit counts by its
+    #: source words over all text documents' source words, or, when its words were never
+    #: counted (``too_large``), by its bytes over all text documents' bytes; the two shares
+    #: add up. Within [0, 1]; recorded in the sidecar's ``conversion.exhibit_loss_share``.
+    max_exhibit_loss_share: float = 0.10
     #: ``filings-markdown`` stops after this many consecutive network or unexpected errors
     #: (counted after the fetcher's own retries; an issuer whose submissions JSON fails counts
     #: once; a 404 or an accession missing from that JSON does not count; a converted or refused
@@ -296,6 +309,17 @@ class Config:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be an int >= 0, got {value!r}")
+        types = self.exhibit_refuse_types
+        if not (isinstance(types, (tuple, list))
+                and all(isinstance(t, str) and t.strip() for t in types)):
+            raise ValueError("exhibit_refuse_types must be a tuple of non-empty strings, got "
+                             f"{types!r}")
+        self.exhibit_refuse_types = tuple(t.strip().upper() for t in types)
+        share = self.max_exhibit_loss_share
+        if isinstance(share, bool) or not isinstance(share, (int, float)) \
+                or not 0.0 <= share <= 1.0:
+            raise ValueError(f"max_exhibit_loss_share must be a number within [0, 1], got "
+                             f"{share!r}")
         if isinstance(self.filings_md_max_consecutive_errors, bool) \
                 or not isinstance(self.filings_md_max_consecutive_errors, int) \
                 or self.filings_md_max_consecutive_errors < 1:

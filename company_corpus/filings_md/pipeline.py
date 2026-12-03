@@ -19,7 +19,10 @@ For every selected record of the issuers' manifests (A1 by default), in order:
    ``replacement_chars``) is left out and the filing converted without it: its ``sources``
    entry says ``kept: "skipped"`` with that ``reason`` (and ``ratio`` / ``replacement_chars``
    when measured), the sidecar lists it under ``conversion.skipped``, and the run counts it
-   (``exhibits_skipped[reason]``);
+   (``exhibits_skipped[reason]``). Two floors refuse the filing all the same: an exhibit of
+   ``Config.exhibit_refuse_types`` failing one of :data:`CONVERSION_FAILURES`, and left-out
+   exhibits holding more than ``Config.max_exhibit_loss_share`` of the filing
+   (``exhibit_loss``, :func:`_exhibit_loss_share`);
 6. assemble the Markdown and the sidecar (with ``accepted_at``) and write ``<doc_id>.md`` and
    ``<doc_id>.sections.json`` atomically and durably (fsync) under the record's raw dir;
 7. set the record's pointers and both hashes (always together), ``accepted_at`` and the
@@ -77,8 +80,11 @@ REFUSAL_SOURCE = "filings_md"
 
 #: Refusal reasons that leave an exhibit out instead of refusing its filing.
 EXHIBIT_SKIP_REASONS = ("empty", "too_large", "low_word_ratio", "replacement_chars")
-#: The reasons ``only_skipped_exhibits`` retries (an empty exhibit stays empty).
-RETRIED_SKIP_REASONS = ("too_large", "low_word_ratio", "replacement_chars")
+#: The conversion failures: the reasons ``only_skipped_exhibits`` retries (an empty exhibit
+#: stays empty), and those for which an exhibit of ``Config.exhibit_refuse_types`` refuses its
+#: filing (an empty one is left out, as before 0.6.1).
+CONVERSION_FAILURES = ("too_large", "low_word_ratio", "replacement_chars")
+RETRIED_SKIP_REASONS = CONVERSION_FAILURES
 
 _SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik}.json"
 _HTML_SUFFIXES = (".htm", ".html")
@@ -92,7 +98,7 @@ class MarkdownReport:
     """Aggregate outcome of a ``filings-markdown`` run.
 
     ``refused`` maps a reason (``too_large``, ``low_word_ratio``, ``replacement_chars``,
-    ``empty``, ``no_primary``) to the number of filings refused for it; ``refused_items`` names them.
+    ``empty``, ``no_primary``, ``exhibit_loss``) to the number of filings refused for it; ``refused_items`` names them.
     ``exhibits_skipped`` maps a reason (:data:`EXHIBIT_SKIP_REASONS`) to the number of exhibits
     left out of the filings written; ``exhibits_skipped_items`` names each (``doc_id``,
     ``name``, ``reason``), and each gets a warning row in the error trail
@@ -251,6 +257,34 @@ def _is_exhibit(position: int, doc: SourceDoc, rec: FilingRecord) -> bool:
     return position > 0 and doc.type.strip().upper() != rec.sec_form.strip().upper()
 
 
+def _of_refuse_type(doc: SourceDoc, config: Config) -> bool:
+    """The document's type matches ``Config.exhibit_refuse_types``: a prefix followed by the end
+    or a non-alphanumeric character (``EX-13`` matches ``EX-13.1``, ``EX-13 (a)``, not
+    ``EX-130``), any case."""
+    t = doc.type.strip().upper()
+    return any(t == p or (t.startswith(p) and not t[len(p)].isalnum())
+               for p in config.exhibit_refuse_types)
+
+
+def _left_out_on_failure(position: int, doc: SourceDoc, rec: FilingRecord, config: Config,
+                         reason: str) -> bool:
+    """An exhibit (:func:`_is_exhibit`) refused for one of :data:`EXHIBIT_SKIP_REASONS` is left
+    out, unless it is of a refuse type and the reason is one of :data:`CONVERSION_FAILURES`;
+    any other refusal refuses the filing."""
+    if not _is_exhibit(position, doc, rec) or reason not in EXHIBIT_SKIP_REASONS:
+        return False
+    return reason not in CONVERSION_FAILURES or not _of_refuse_type(doc, config)
+
+
+def _refusal_note(doc: SourceDoc, position: int, rec: FilingRecord) -> str:
+    """Why a non-primary document's failure refuses its filing (empty for the primary)."""
+    if position == 0:
+        return ""
+    if not _is_exhibit(position, doc, rec):
+        return f" (typed {doc.type}, the filing's form)"
+    return f" ({doc.type}: Config.exhibit_refuse_types)"
+
+
 def _source_row(doc: SourceDoc, *, kept: bool, data: bytes | None, size: int | None) -> dict:
     """One ``sources`` entry. ``data`` are the fetched bytes (None when not fetched): they give
     ``sha256`` and ``bytes``; otherwise ``bytes`` is ``size`` (the index Size column)."""
@@ -279,8 +313,8 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config,
                     and d.size > config.max_html_bytes:
                 message = (f"{d.name}: index Size {d.size} bytes > "
                            f"max_html_bytes={config.max_html_bytes}")
-                if not _is_exhibit(position, d, rec):
-                    raise _Refused("too_large", message)
+                if not _left_out_on_failure(position, d, rec, config, "too_large"):
+                    raise _Refused("too_large", message + _refusal_note(d, position, rec))
                 too_large[d] = message
         docs = [_fetched(d, fetcher.get(d.url)) for d in chosen if d not in too_large]
         data = {doc.source: doc.data for doc in docs}
@@ -346,7 +380,9 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
                           config: Config, notes: dict | None = None) -> tuple[str, dict]:
     by_key = {(s["seq"], s["name"]): s for s in sources}
     converted = []
+    words: dict[tuple[int, str], int | None] = {}  # source words by document; None: not counted
     for position, doc in enumerate(docs):
+        key = (doc.source.sequence, doc.source.name)
         try:
             # ``doc.html`` (a .txt's or a wrapped .htm's body) is converted when set, else
             # ``doc.data`` (a document as fetched, or an SGML part's own bytes); the inventory
@@ -359,31 +395,68 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
                 max_replacement_chars=config.conversion_max_replacement_chars,
                 kind=doc.kind, text=doc.text)
         except ConversionRefused as exc:
-            if _is_exhibit(position, doc.source, rec) and exc.reason in EXHIBIT_SKIP_REASONS:  # the exhibit is left out
-                entry = by_key[(doc.source.sequence, doc.source.name)]
+            if _left_out_on_failure(position, doc.source, rec, config, exc.reason):
+                words[key] = exc.source_words
+                entry = by_key[key]
                 entry["kept"], entry["reason"] = "skipped", exc.reason
                 if exc.ratio is not None:
                     entry["ratio"] = exc.ratio
                 if exc.replacement_chars is not None:
                     entry["replacement_chars"] = exc.replacement_chars
                 if notes is not None:
-                    notes[(doc.source.sequence, doc.source.name)] = str(exc)
+                    notes[key] = str(exc)
                 log.info("filings-markdown %s: exhibit left out: %s", rec.doc_id, exc)
                 continue
-            raise _Refused(exc.reason, str(exc)) from None
+            raise _Refused(exc.reason, str(exc) + _refusal_note(doc.source, position, rec)) \
+                from None
         except Exception as exc:  # noqa: BLE001 - re-raised with the document's name
             raise _DocumentFailed(doc.source, exc) from exc
+        words[key] = conv.source_words
         converted.append((doc.source, conv, doc.data))
+    share = _exhibit_loss_share(docs, sources, words, config)
     title = filing_title(rec.company, rec.sec_form, rec.period_of_report, rec.filing_date or "")
     markdown, sidecar = assemble_filing(converted, form=rec.sec_form, title=title,
                                         min_word_ratio=config.conversion_min_word_ratio)
     sidecar["conversion"]["missing_words_tolerance"] = config.conversion_missing_words_tolerance
     sidecar["conversion"]["max_replacement_chars"] = config.conversion_max_replacement_chars
+    sidecar["conversion"]["exhibit_loss_share"] = share
+    sidecar["conversion"]["max_exhibit_loss_share"] = config.max_exhibit_loss_share
+    sidecar["conversion"]["exhibit_refuse_types"] = list(config.exhibit_refuse_types)
     sidecar["conversion"]["skipped"] = [
         {"name": s["name"], "type": s["type"], "reason": s["reason"],
          **{k: s[k] for k in ("ratio", "replacement_chars") if k in s}}
         for s in _skipped_exhibits(sources)]
     return markdown, sidecar
+
+
+def _exhibit_loss_share(docs: list[_Doc], sources: list[dict],
+                        words: dict[tuple[int, str], int | None], config: Config) -> float:
+    """The share of the filing its left-out exhibits hold (``Config.max_exhibit_loss_share``):
+    each by its source words over all text documents' source words, or, when its words were
+    never counted (``too_large``: never parsed, maybe never downloaded), by its bytes over all
+    text documents' bytes (as fetched; the index Size for one not downloaded). Raises
+    :class:`_Refused` ``exhibit_loss`` above the maximum, naming the documents."""
+    fetched = {(d.source.sequence, d.source.name): len(d.data) for d in docs}
+    left_out = _skipped_exhibits(sources)
+    unfetched = [s for s in left_out if (s["seq"], s["name"]) not in fetched]
+    total_words = sum(w for w in words.values() if w is not None)
+    total_bytes = sum(fetched.values()) + sum(s["bytes"] or 0 for s in unfetched)
+    parts = []
+    for s in left_out:
+        key = (s["seq"], s["name"])
+        counted = words.get(key)
+        if counted is not None:
+            parts.append((s, counted / total_words if total_words else 0.0, "words"))
+        else:
+            size = fetched.get(key, s["bytes"] or 0)
+            parts.append((s, size / total_bytes if total_bytes else 0.0, "bytes"))
+    share = sum(p for _, p, _ in parts)
+    if share > config.max_exhibit_loss_share:
+        named = ", ".join(f"{s['name']} ({s['reason']}, {p:.3f} by {unit})"
+                          for s, p, unit in parts)
+        raise _Refused("exhibit_loss", f"exhibits left out hold {share:.3f} of the filing > "
+                       f"max_exhibit_loss_share={config.max_exhibit_loss_share}: {named}")
+    return share
 
 
 def _has_retried_skip(rec: FilingRecord) -> bool:
