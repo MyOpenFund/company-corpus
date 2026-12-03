@@ -693,7 +693,7 @@ Two exceptions to these principles exist in the code:
   constituent tables, not from a regulator or index provider.
 - **Belgium (FSMA STORI)**, an optional backend, uses a browser-impersonating
   client (`curl_cffi`) to get past the site's firewall. It runs only when the `be`
-  extra is installed (see [Fair access](#fair-access)).
+  extra is installed (see "Fair access" below).
 
 ## Fair access
 
