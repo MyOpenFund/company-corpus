@@ -319,8 +319,10 @@ def test_config_thresholds_reach_conversion_and_sidecar(tmp_path):
 
 def test_config_validates_the_conversion_parameters():
     assert Config().conversion_min_word_ratio == 0.98
-    # 64 MB: the 22-26 MB iXBRL 10-Ks of large issuers (AEP, AIG) fit with margin.
-    assert Config().max_html_bytes == 64_000_000 == MAX_HTML_BYTES
+    # The batch admits the 22-26 MB iXBRL 10-Ks of large issuers (AEP, AIG) with margin; the
+    # live path (filing_document, the MCP) keeps its 20 MB cap on one request's time and memory.
+    assert Config().max_html_bytes == 64_000_000
+    assert MAX_HTML_BYTES == 20_000_000
     for bad in (0.0, -0.1, 1.5):
         with pytest.raises(ValueError, match="conversion_min_word_ratio"):
             Config(conversion_min_word_ratio=bad)

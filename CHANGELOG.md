@@ -14,9 +14,10 @@ Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FIL
   space: MarkItDown dropped them and joined the words around them (General Mills' 10-Ks: word
   ratio 0.64 → 1.000; exhibits at 0.975–0.979 → 1.000). The Markdown of documents without such
   elements is unchanged.
-- **`max_html_bytes` defaults to 64 MB** (`Config.max_html_bytes`, `live.documents.MAX_HTML_BYTES`;
-  was 20 MB), admitting the 22–26 MB iXBRL 10-Ks of large issuers (AEP, AIG: 7–9 s, ~450 MB
-  peak RSS each).
+- **The batch's `max_html_bytes` defaults to 64 MB** (`Config.max_html_bytes`, used by
+  `filings-markdown`; was 20 MB), admitting the 22–26 MB iXBRL 10-Ks of large issuers (AEP, AIG: 7–9 s, ~450 MB
+  peak RSS each). The live path keeps 20 MB (`live.documents.MAX_HTML_BYTES`, the default of
+  `filing_document` and `html_to_markdown`, used by the MCP).
 - **An exhibit that fails conversion is left out, not its filing.** `too_large`,
   `low_word_ratio` and `replacement_chars` on a non-primary document now skip it: its `sources`
   entry says `kept: skipped` with the `reason` (and `ratio` or `replacement_chars`), the sidecar

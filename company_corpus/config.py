@@ -200,7 +200,8 @@ class Config:
     #: Within (0, 1]; real 10-Ks measure 0.997-1.000.
     conversion_min_word_ratio: float = 0.98
     #: An HTML document larger than this many bytes is refused (``too_large``), never
-    #: truncated. Same default as ``live.documents.MAX_HTML_BYTES``. 64 MB admits the 22-26 MB
+    #: truncated. The batch's own default: the live path (``live.documents.MAX_HTML_BYTES``,
+    #: ``filing_document``, the MCP) keeps 20 MB. 64 MB admits the 22-26 MB
     #: iXBRL 10-Ks of large issuers (AEP, AIG: 7-9 s, ~450 MB peak RSS each; a 52 MB document
     #: 27 s, ~730 MB). Must be > 0.
     max_html_bytes: int = 64_000_000
