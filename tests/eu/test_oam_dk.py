@@ -566,3 +566,11 @@ def test_an_unparseable_publication_date_is_recorded_never_passed_raw():
     assert docs["r-0"].published_ts is None
     assert docs["r-1"].published_ts == "2026-02-04T07:30:43+01:00"
     assert [e["context"] for e in src.errors] == ["published-ts"]
+
+
+def test_a_non_string_publication_date_is_recorded_not_raised():
+    src = OamDK(fetcher=_DateStub([20260204, "04-02-2026 07:30:43"]))
+    docs = {d.native_id: d for d in src.discover(NOVO_ENTITY)}
+    assert docs["r-0"].published_ts is None
+    assert docs["r-1"].published_ts == "2026-02-04T07:30:43+01:00"
+    assert [e["context"] for e in src.errors] == ["published-ts"]

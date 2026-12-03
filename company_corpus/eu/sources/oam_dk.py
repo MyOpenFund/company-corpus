@@ -85,6 +85,8 @@ _CATEGORY_MAP: dict[str, str] = {
 
 def _iso_published(value: str) -> str:
     """``"04-02-2026 07:30:43"`` (Copenhagen local) -> ``"2026-02-04T07:30:43+01:00"``."""
+    if not isinstance(value, str):
+        raise TypeError(f"PublicationDateColumn is not a string: {value!r}")
     local = datetime.strptime(value.strip(), _PUBLISHED_FORMAT)
     return local.replace(tzinfo=_PUBLISHED_TZ).isoformat()
 

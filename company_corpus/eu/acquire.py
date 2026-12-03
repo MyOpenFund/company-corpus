@@ -262,8 +262,7 @@ def acquire(specs, *, fetcher, config: Config, download: bool = True,
             day = (d.published_ts or "")[:10]
             shas = {f["sha256"] for f in man.get("files", []) if f.get("sha256")}
             sig = (d.lei, day)
-            if day and shas and any(doc_id != d.doc_id and shas <= kept
-                                    for doc_id, kept in kept_bytes.get(sig, ())):
+            if day and shas and any(shas <= kept for _, kept in kept_bytes.get(sig, ())):
                 _discard_download(man, config)
                 deduped_by_bytes += 1
                 continue
