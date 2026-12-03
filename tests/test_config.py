@@ -193,3 +193,15 @@ def test_vault_artifact_preference_accepts_a_list():
 def test_bad_vault_families_are_refused(families):
     with pytest.raises(ValueError, match="vault_families"):
         Config(vault_families=families)
+
+
+def test_filings_md_workers_defaults_to_four_and_accepts_one_to_sixteen():
+    assert Config().filings_md_workers == 4
+    assert Config(filings_md_workers=1).filings_md_workers == 1
+    assert Config(filings_md_workers=16).filings_md_workers == 16
+
+
+@pytest.mark.parametrize("workers", [0, -1, 17, True, False, "4", 4.0, None])
+def test_a_bad_filings_md_workers_is_refused(workers):
+    with pytest.raises(ValueError, match="filings_md_workers"):
+        Config(filings_md_workers=workers)
