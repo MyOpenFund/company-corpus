@@ -35,8 +35,10 @@ Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FIL
   `exhibit_refuse_types` (default `("EX-13",)`, prefix match: `EX-13`, `EX-13.1`) refuses the
   filing on `too_large`/`low_word_ratio`/`replacement_chars` as a primary does; and a filing
   whose left-out exhibits hold more than `max_exhibit_loss_share` (default `0.10`) of its source
-  words (bytes for an exhibit never parsed) is refused with reason `exhibit_loss`. The sidecar
-  records `exhibit_loss_share` and both parameters.
+  words (bytes for an exhibit never parsed) is refused with reason `exhibit_loss`, except that
+  exhibits of `exhibit_loss_exempt_types` (default `("EX-10", "EX-4")`, never `EX-101.*`) do not
+  count toward it (still left out, visible and retried; `exhibit_refuse_types` wins). The sidecar
+  records `exhibit_loss_share` and the three parameters.
 - A conversion error that is not a refusal names the document (trail URL and message prefix).
 
 Refused and failed filings are not up to date: the next `filings-markdown --write` retries them.

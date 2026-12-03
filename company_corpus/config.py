@@ -231,6 +231,15 @@ class Config:
     #: counted (``too_large``), by its bytes over all text documents' bytes; the two shares
     #: add up. Within [0, 1]; recorded in the sidecar's ``conversion.exhibit_loss_share``.
     max_exhibit_loss_share: float = 0.10
+    #: Exhibit types that never count toward ``max_exhibit_loss_share``: such an exhibit that
+    #: fails conversion is still left out (``kept: skipped``, in the run report and the trail,
+    #: retried by ``--only-skipped-exhibits``) but cannot refuse its filing. Material contracts
+    #: (EX-10) and instruments (EX-4) are often long next to a short 10-K wrapper (Pulte
+    #: 0000822416-26-000007: one U+FFFD in an EX-10 holding 0.556 of the words; PPL
+    #: 0000922224-21-000006: an EX-4 at 0.246). Matched like ``exhibit_refuse_types`` (``EX-10``
+    #: matches ``EX-10`` and ``EX-10.11``, never ``EX-101.*``); ``exhibit_refuse_types`` wins.
+    #: A tuple of non-empty strings (stored trimmed, upper case); ``()`` exempts none.
+    exhibit_loss_exempt_types: tuple[str, ...] = ("EX-10", "EX-4")
     #: ``filings-markdown`` stops after this many consecutive network or unexpected errors
     #: (counted after the fetcher's own retries; an issuer whose submissions JSON fails counts
     #: once; a 404 or an accession missing from that JSON does not count; a converted or refused
@@ -310,12 +319,12 @@ class Config:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be an int >= 0, got {value!r}")
-        types = self.exhibit_refuse_types
-        if not (isinstance(types, (tuple, list))
-                and all(isinstance(t, str) and t.strip() for t in types)):
-            raise ValueError("exhibit_refuse_types must be a tuple of non-empty strings, got "
-                             f"{types!r}")
-        self.exhibit_refuse_types = tuple(t.strip().upper() for t in types)
+        for name in ("exhibit_refuse_types", "exhibit_loss_exempt_types"):
+            types = getattr(self, name)
+            if not (isinstance(types, (tuple, list))
+                    and all(isinstance(t, str) and t.strip() for t in types)):
+                raise ValueError(f"{name} must be a tuple of non-empty strings, got {types!r}")
+            setattr(self, name, tuple(t.strip().upper() for t in types))
         share = self.max_exhibit_loss_share
         if isinstance(share, bool) or not isinstance(share, (int, float)) \
                 or not 0.0 <= share <= 1.0:

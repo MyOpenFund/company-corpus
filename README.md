@@ -149,7 +149,8 @@ written without it; `--only-skipped-exhibits` re-converts just those filings aft
 Two floors refuse the filing all the same: an exhibit of a type in `Config.exhibit_refuse_types`
 (default `("EX-13",)`, the annual report) fails like a primary, and the filing is refused
 (`exhibit_loss`) when its left-out exhibits hold more than `Config.max_exhibit_loss_share`
-(default `0.10`) of its source words (bytes for an exhibit never parsed). A row typed as the
+(default `0.10`) of its source words (bytes for an exhibit never parsed); exhibits of
+`Config.exhibit_loss_exempt_types` (default `("EX-10", "EX-4")`) are left out without counting. A row typed as the
 form is never an exhibit.
 It stops after `Config.filings_md_max_consecutive_errors` (default `20`) consecutive network or
 unexpected errors (an EDGAR block must not burn the whole run; exit 1, the reason in the run

@@ -257,13 +257,17 @@ def _is_exhibit(position: int, doc: SourceDoc, rec: FilingRecord) -> bool:
     return position > 0 and doc.type.strip().upper() != rec.sec_form.strip().upper()
 
 
+def _type_matches(doc_type: str, prefixes: Sequence[str]) -> bool:
+    """``doc_type`` matches one of ``prefixes`` (upper case): equal to it, or starting with it
+    followed by a non-alphanumeric character (``EX-13`` matches ``EX-13.1``, ``EX-13 (a)``, not
+    ``EX-130``; ``EX-10`` never matches the XBRL ``EX-101.*``), any case."""
+    t = doc_type.strip().upper()
+    return any(t == p or (t.startswith(p) and not t[len(p)].isalnum()) for p in prefixes)
+
+
 def _of_refuse_type(doc: SourceDoc, config: Config) -> bool:
-    """The document's type matches ``Config.exhibit_refuse_types``: a prefix followed by the end
-    or a non-alphanumeric character (``EX-13`` matches ``EX-13.1``, ``EX-13 (a)``, not
-    ``EX-130``), any case."""
-    t = doc.type.strip().upper()
-    return any(t == p or (t.startswith(p) and not t[len(p)].isalnum())
-               for p in config.exhibit_refuse_types)
+    """The document's type matches ``Config.exhibit_refuse_types`` (:func:`_type_matches`)."""
+    return _type_matches(doc.type, config.exhibit_refuse_types)
 
 
 def _left_out_on_failure(position: int, doc: SourceDoc, rec: FilingRecord, config: Config,
@@ -422,6 +426,7 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
     sidecar["conversion"]["exhibit_loss_share"] = share
     sidecar["conversion"]["max_exhibit_loss_share"] = config.max_exhibit_loss_share
     sidecar["conversion"]["exhibit_refuse_types"] = list(config.exhibit_refuse_types)
+    sidecar["conversion"]["exhibit_loss_exempt_types"] = list(config.exhibit_loss_exempt_types)
     sidecar["conversion"]["skipped"] = [
         {"name": s["name"], "type": s["type"], "reason": s["reason"],
          **{k: s[k] for k in ("ratio", "replacement_chars") if k in s}}
@@ -434,7 +439,8 @@ def _exhibit_loss_share(docs: list[_Doc], sources: list[dict],
     """The share of the filing its left-out exhibits hold (``Config.max_exhibit_loss_share``):
     each by its source words over all text documents' source words, or, when its words were
     never counted (``too_large``: never parsed, maybe never downloaded), by its bytes over all
-    text documents' bytes (as fetched; the index Size for one not downloaded). Raises
+    text documents' bytes (as fetched; the index Size for one not downloaded). An exhibit of
+    ``Config.exhibit_loss_exempt_types`` counts 0 (still left out, visible and retried). Raises
     :class:`_Refused` ``exhibit_loss`` above the maximum, naming the documents."""
     fetched = {(d.source.sequence, d.source.name): len(d.data) for d in docs}
     left_out = _skipped_exhibits(sources)
@@ -443,6 +449,8 @@ def _exhibit_loss_share(docs: list[_Doc], sources: list[dict],
     total_bytes = sum(fetched.values()) + sum(s["bytes"] or 0 for s in unfetched)
     parts = []
     for s in left_out:
+        if _type_matches(s["type"] or "", config.exhibit_loss_exempt_types):
+            continue
         key = (s["seq"], s["name"])
         counted = words.get(key)
         if counted is not None:

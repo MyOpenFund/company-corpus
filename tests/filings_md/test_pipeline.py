@@ -1441,7 +1441,8 @@ def test_exhibit_loss_share_by_words_refuses_the_filing(tmp_path, monkeypatch):
     share = words[_EX4] / sum(words.values())
     assert 0 < share < 0.10  # the default admits it (the left-out tests above)
     cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0,
-                              max_exhibit_loss_share=share - 1e-6)
+                              max_exhibit_loss_share=share - 1e-6,
+                              exhibit_loss_exempt_types=())  # the EX-4.1 counts
     _lossy_exhibit(monkeypatch)
     rep, _ = _run(cfg, storage)
     assert rep.refused == {"exhibit_loss": 1} and rep.converted == 0
@@ -1454,7 +1455,8 @@ def test_exhibit_loss_share_by_words_refuses_the_filing(tmp_path, monkeypatch):
 
 def test_exhibit_loss_share_is_recorded_in_the_sidecar(tmp_path, monkeypatch):
     words = _text_words(_routes())
-    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0)
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0,
+                              exhibit_loss_exempt_types=())  # the EX-4.1 counts
     _lossy_exhibit(monkeypatch)
     rep, _ = _run(cfg, storage)
     assert rep.converted == 1
@@ -1467,7 +1469,8 @@ def test_exhibit_loss_share_is_recorded_in_the_sidecar(tmp_path, monkeypatch):
 def test_exhibit_loss_share_counts_an_unparsed_exhibit_by_bytes(tmp_path):
     # The EX-4.1 is too large (index Size 2.5 MB), so its words are never counted: its share is
     # its bytes over all text documents' bytes (the others as fetched), here nearly 1.
-    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000)
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000,
+                              exhibit_loss_exempt_types=())  # the EX-4.1 counts
     routes = _routes()
     routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
     rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))
@@ -1485,3 +1488,59 @@ def test_an_empty_exhibit_loses_no_words(tmp_path):
     rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
     assert rep.converted == 1 and rep.exhibits_skipped == {"empty": 1}
     assert _sidecar(cfg, storage)["conversion"]["exhibit_loss_share"] == 0.0
+
+
+def test_config_exhibit_loss_exempt_types_default_and_validate():
+    assert Config().exhibit_loss_exempt_types == ("EX-10", "EX-4")
+    assert Config(exhibit_loss_exempt_types=[" ex-99 "]).exhibit_loss_exempt_types == ("EX-99",)
+    assert Config(exhibit_loss_exempt_types=()).exhibit_loss_exempt_types == ()
+    for bad in ("EX-10", ("",), (10,), None):
+        with pytest.raises(ValueError, match="exhibit_loss_exempt_types"):
+            Config(exhibit_loss_exempt_types=bad)
+
+
+@pytest.mark.parametrize("ex_type, exempt", [
+    (b"EX-10", True), (b"ex-10.11", True), (b"EX-4", True), (b"EX-4.1", True),
+    (b"EX-40", False), (b"EX-21", False)])
+def test_exhibit_of_an_exempt_type_is_left_out_without_counting_toward_the_loss(
+        tmp_path, ex_type, exempt):
+    cfg, storage = _only_2024(tmp_path, max_exhibit_loss_share=0.0)
+    routes = _routes()
+    _retype_ex4(routes, ex_type)
+    routes[_exhibit_url()] = _BAD_EXHIBIT
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    if exempt:  # still left out, visible and retryable, but loses nothing
+        assert rep.converted == 1 and rep.exhibits_skipped == {"replacement_chars": 1}
+        assert _sidecar(cfg, storage)["conversion"]["exhibit_loss_share"] == 0.0
+        assert _sidecar(cfg, storage)["conversion"]["exhibit_loss_exempt_types"] == [
+            "EX-10", "EX-4"]
+        assert _entry(storage)["reason"] == "replacement_chars"
+    else:
+        assert rep.refused == {"exhibit_loss": 1} and rep.converted == 0
+
+
+def test_exempt_types_match_like_refuse_types_never_the_xbrl_exhibits():
+    # EX-101.* rows are never text documents; the rule must not match them all the same.
+    match = pipeline_mod._type_matches
+    prefixes = Config().exhibit_loss_exempt_types
+    for t in ("EX-10", "ex-10.11", "EX-10 (a)", "EX-4", "EX-4.1"):
+        assert match(t, prefixes), t
+    for t in ("EX-101", "EX-101.INS", "EX-101.SCH", "EX-40", "EX-104", "EX-21"):
+        assert not match(t, prefixes), t
+
+
+def test_an_exempt_too_large_exhibit_does_not_count_by_bytes(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000)  # EX-4.1, 2.5 MB
+    routes = _routes()
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.exhibits_skipped == {"too_large": 1}
+
+
+def test_refuse_types_win_over_the_exemption(tmp_path):
+    cfg, storage = _only_2024(tmp_path, exhibit_refuse_types=("EX-4",),
+                              max_exhibit_loss_share=1.0)
+    routes = _routes()
+    routes[_exhibit_url()] = _BAD_EXHIBIT  # EX-4.1: both refused and exempt
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"replacement_chars": 1}
