@@ -40,10 +40,13 @@ import hashlib
 import json
 import logging
 import sys
+import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+
+import requests
 
 from ..config import Config
 from ..http import Fetcher
@@ -88,6 +91,7 @@ RETRIED_SKIP_REASONS = CONVERSION_FAILURES
 
 _SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik}.json"
 _HTML_SUFFIXES = (".htm", ".html")
+_POOL_DEFAULT = 10  # requests' connections kept per host
 
 #: The fetcher's own charset rule for text bodies (declared charset, else strict UTF-8, ...).
 _decode_text = Fetcher._decode
@@ -143,16 +147,20 @@ class MarkdownReport:
 
 
 class _CountingFetcher:
-    """Every request of the run goes through ``get``: counted, and its body size summed."""
+    """Every request of the run goes through ``get``: counted, and its body size summed, under
+    a lock (the workers share it; the report's other counters are the main thread's)."""
 
     def __init__(self, inner, report: MarkdownReport):
         self._inner = inner
         self._report = report
+        self._lock = threading.Lock()
 
     def get(self, url: str, **kw):
-        self._report.requests += 1  # before the call: a failed request was still sent
+        with self._lock:
+            self._report.requests += 1  # before the call: a failed request was still sent
         resp = self._inner.get(url, **kw)
-        self._report.bytes_fetched += len(resp.content)
+        with self._lock:
+            self._report.bytes_fetched += len(resp.content)
         return resp
 
     def get_text(self, url: str, **kw) -> str:
@@ -160,6 +168,19 @@ class _CountingFetcher:
 
     def get_json(self, url: str, **kw):
         return self.get(url, **kw).json()
+
+
+def _run_fetcher(config: Config, *, workers: int):
+    """The run's own fetcher: one for all workers (``thread_safe``: the per-host spacing of
+    ``Config.requests_per_second`` holds across threads, so the run keeps one SEC budget and one
+    User-Agent), with a connection pool as large as the workers."""
+    fetcher = Fetcher(config, thread_safe=True)
+    session = getattr(fetcher, "session", None)
+    if workers > _POOL_DEFAULT and session is not None:  # else urllib3 drops connections
+        adapter = requests.adapters.HTTPAdapter(pool_maxsize=workers)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+    return fetcher
 
 
 class _NamedError(Exception):
@@ -524,7 +545,7 @@ def markdown_universe(
     config = config or Config()
     storage = storage or Storage(config)
     report = MarkdownReport()
-    http = _CountingFetcher(fetcher or Fetcher(config), report)
+    http = _CountingFetcher(fetcher or _run_fetcher(config, workers=1), report)
     scope_set = set(scope)
     accepted: dict[str, dict[str, str | None] | Exception] = {}
 

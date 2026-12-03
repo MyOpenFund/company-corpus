@@ -431,7 +431,7 @@ def test_cli_dry_run_prints_the_summary(corpus, tmp_path, monkeypatch, capsys):
 def test_cli_write_uses_the_fetcher_and_reports(corpus, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("COMPANY_DATA_DIR", str(tmp_path / "data"))
     fake = FakeFetcher(_routes())
-    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: fake)
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config, **_: fake)
     rc = _cli(tmp_path, "--write", "--forms", "A1", "--years", "2024-2024")
     out = capsys.readouterr().out
     assert rc == 0
@@ -641,7 +641,7 @@ def test_cli_abort_is_identifiable(tmp_path, monkeypatch, capsys):
     blocked = {f"{ARCH}/{r.accession.replace('-', '')}/{r.accession}-index.htm": 403
                for r in recs}
     monkeypatch.setattr(pipeline_mod, "Fetcher",
-                        lambda config: FakeFetcher(routes, status=blocked))
+                        lambda config, **_: FakeFetcher(routes, status=blocked))
     monkeypatch.setattr(Config, "__post_init__", _with(filings_md_max_consecutive_errors=2))
     rc = _cli(tmp_path, "--write")
     assert rc == 1
@@ -734,7 +734,7 @@ def test_cli_refusal_is_a_local_refusal(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("COMPANY_DATA_DIR", str(data))
     routes = _routes()
     routes[INDEX_2024] = (FIX / "index_xml_only.htm").read_bytes()
-    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(routes))
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config, **_: FakeFetcher(routes))
     rc = _cli(tmp_path, "--write")
     assert rc == 3  # nothing new and one failure (the refusal): degraded
     report = json.loads((data / "runs.jsonl").read_text().splitlines()[-1])
@@ -1016,7 +1016,7 @@ def test_conversion_tolerances_recorded_in_the_sidecar(tmp_path):
 
 def test_cli_overwrite_and_summary_counts(corpus, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("COMPANY_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(_routes()))
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config, **_: FakeFetcher(_routes()))
     assert _cli(tmp_path, "--write", "--limit", "1") == 0
     out = capsys.readouterr().out
     assert "no-items=0 left-by-limit=1 " in out
@@ -1279,7 +1279,7 @@ def test_cli_reports_the_skipped_exhibits(tmp_path, monkeypatch, capsys):
     routes = _routes()
     routes[_exhibit_url()] = b"<html><body><p>bad &#0; byte</p></body></html>"
     monkeypatch.setenv("COMPANY_DATA_DIR", str(data))
-    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(routes))
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config, **_: FakeFetcher(routes))
     assert _cli(tmp_path, "--write") == 0
     out = capsys.readouterr().out
     assert "  exhibits skipped: replacement_chars=1" in out
@@ -1320,7 +1320,7 @@ def test_cli_only_skipped_exhibits_flag(tmp_path, monkeypatch, capsys):
     routes = _routes()
     routes[_exhibit_url()] = b"<html><body><p>bad &#0; byte</p></body></html>"
     monkeypatch.setenv("COMPANY_DATA_DIR", str(data))
-    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(routes))
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config, **_: FakeFetcher(routes))
     assert _cli(tmp_path, "--write") == 0
     routes[_exhibit_url()] = _exhibit_html(1)
     assert _cli(tmp_path, "--write", "--only-skipped-exhibits") == 0
