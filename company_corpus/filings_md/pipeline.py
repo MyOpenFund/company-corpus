@@ -161,6 +161,16 @@ class _Refused(Exception):
         self.reason = reason
 
 
+class _DocumentFailed(Exception):
+    """An unexpected exception while converting one document: the trail names the document
+    (``url``, and its name before the message), not only the filing's index page."""
+
+    def __init__(self, doc: SourceDoc, cause: BaseException):
+        super().__init__(f"{doc.name}: {type(cause).__name__}: {cause}")
+        self.doc = doc
+        self.cause = cause
+
+
 @dataclass
 class _Doc:
     source: SourceDoc
@@ -319,6 +329,8 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
                 entry["kept"], entry["reason"] = "skipped", "empty"
                 continue
             raise _Refused(exc.reason, str(exc)) from None
+        except Exception as exc:  # noqa: BLE001 - re-raised with the document's name
+            raise _DocumentFailed(doc.source, exc) from exc
         converted.append((doc.source, conv, doc.data))
     title = filing_title(rec.company, rec.sec_form, rec.period_of_report, rec.filing_date or "")
     markdown, sidecar = assemble_filing(converted, form=rec.sec_form, title=title,
@@ -487,6 +499,14 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
         report.refused_items.append(item)
         _trail(storage, item, run_id=run_id, report=report)
         return "refused"
+    except _DocumentFailed as failed:
+        exc = failed.cause
+        report.errors += 1
+        item = {"source": TRAIL_SOURCE, "context": rec.doc_id, "url": failed.doc.url or url,
+                "error": str(failed)}
+        report.error_items.append(item)
+        _trail(storage, item, run_id=run_id, report=report)
+        return "error" if _counts_toward_abort(exc) else "error_not_counted"
     except Exception as exc:  # noqa: BLE001 - one bad filing must not stop a 17,000-filing run
         report.errors += 1
         item = {"source": TRAIL_SOURCE, "context": rec.doc_id,

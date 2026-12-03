@@ -1132,3 +1132,25 @@ def test_wrapped_txt_html_body_with_undecodable_bytes_is_refused_not_hidden(tmp_
     fetcher = FakeFetcher(_txt_routes(body), types={url: "text/plain; charset=windows-1252"})
     rep, _ = _run(cfg, storage, fetcher=fetcher)
     assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
+
+
+# ---- 0.6.1: live-run fixes ----
+
+def test_unexpected_document_error_names_the_document(tmp_path, monkeypatch):
+    cfg, storage = _only_2024(tmp_path)
+    real = pipeline_mod.convert_document
+
+    def flaky(name, data, **kw):
+        if name == "a10-kexhibit4109282024.htm":
+            raise ValueError("All strings must be XML compatible")
+        return real(name, data, **kw)
+
+    monkeypatch.setattr(pipeline_mod, "convert_document", flaky)
+    rep, _ = _run(cfg, storage)
+    assert rep.errors == 1 and rep.converted == 0
+    item = rep.error_items[0]
+    assert item["url"] == _exhibit_url()
+    assert item["error"] == ("a10-kexhibit4109282024.htm: ValueError: "
+                             "All strings must be XML compatible")
+    trail = [json.loads(line) for line in cfg.discovery_errors_path.read_text().splitlines()]
+    assert trail[-1]["error"].startswith("a10-kexhibit4109282024.htm: ValueError")
