@@ -41,6 +41,7 @@ import json
 import logging
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
@@ -116,6 +117,7 @@ class MarkdownReport:
     ``no_items`` counts the filings written whose Markdown has no Item section (an
     unrecognised layout: the RAG gets ``Other`` sections only), ``no_items_items`` names them;
     ``left_by_limit`` counts the filings ``--limit`` left for a later run.
+    ``workers`` is the run's number of workers, ``wall_seconds`` its wall-clock time.
     ``empty_manifests`` counts the issuers whose manifest file is empty (skipped, named in
     ``empty_manifest_ciks``); a manifest that does not parse is an error of its issuer
     (``errors``, ``manifest_errors``), never read as "no record".
@@ -141,6 +143,8 @@ class MarkdownReport:
     empty_manifests: int = 0
     empty_manifest_ciks: list[str] = field(default_factory=list)
     manifest_errors: int = 0
+    workers: int = 1
+    wall_seconds: float = 0.0
 
     @property
     def refused_total(self) -> int:
@@ -555,8 +559,9 @@ def markdown_universe(
             or not 1 <= workers <= MAX_FILINGS_MD_WORKERS:
         raise ValueError(f"workers must be an int within 1-{MAX_FILINGS_MD_WORKERS}, "
                          f"got {workers!r}")
+    started = time.monotonic()
     storage = storage or Storage(config)
-    report = MarkdownReport()
+    report = MarkdownReport(workers=workers)
     http = _CountingFetcher(fetcher or _run_fetcher(config, workers=workers), report)
     scope_set = set(scope)
     accepted = _acceptance_cache(http, config)
@@ -661,6 +666,7 @@ def markdown_universe(
     finally:
         if pool is not None:
             pool.shutdown()
+        report.wall_seconds = time.monotonic() - started
     return report
 
 

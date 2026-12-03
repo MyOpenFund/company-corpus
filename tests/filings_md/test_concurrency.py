@@ -523,3 +523,54 @@ def test_an_abort_cancels_the_queued_filings(tmp_path, monkeypatch):
     assert INDEX_1999 not in gate.fake.calls  # queued (or never submitted): never fetched
     assert rep.converted == len(requested) - 2 >= 2
     assert _pointers(cfg) == {r.accession for r in recs[2:] if _index(r.accession) in requested}
+
+
+# ---- CLI: --workers and the run report ----
+
+def _cli_run(tmp_path, monkeypatch, *extra):
+    from company_corpus import cli
+
+    from .test_pipeline import FakeFetcher
+
+    cfg, storage, recs, routes = _filings(tmp_path, "data", 3)
+    monkeypatch.setenv("COMPANY_DATA_DIR", str(cfg.data_dir))
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config, **_: FakeFetcher(routes))
+    rc = cli.main(["--data-dir", str(cfg.data_dir), "filings-markdown", "--ciks", "320193",
+                   "--write", *extra])
+    report = json.loads((cfg.data_dir / "runs.jsonl").read_text().splitlines()[-1])
+    return rc, report
+
+
+def test_cli_workers_reach_the_run_and_its_report(tmp_path, monkeypatch, capsys):
+    made = _spy_executor(monkeypatch)
+    rc, report = _cli_run(tmp_path, monkeypatch, "--workers", "2")
+    assert rc == 0 and [m for m, _ in made] == [2]
+    details = report["details"]["filings_markdown"]
+    assert details["workers"] == 2
+    assert isinstance(details["wall_seconds"], float) and details["wall_seconds"] >= 0
+    out = capsys.readouterr().out
+    assert "converted=4 " in out and " workers=2 wall=" in out
+
+
+def test_cli_workers_default_to_the_config(tmp_path, monkeypatch):
+    made = _spy_executor(monkeypatch)
+    rc, report = _cli_run(tmp_path, monkeypatch)
+    assert rc == 0 and [m for m, _ in made] == [Config().filings_md_workers] == [4]
+    assert report["details"]["filings_markdown"]["workers"] == 4
+
+
+def test_cli_one_worker_is_the_sequential_run(tmp_path, monkeypatch):
+    made = _spy_executor(monkeypatch)
+    rc, report = _cli_run(tmp_path, monkeypatch, "--workers", "1")
+    assert rc == 0 and made == []
+    assert report["details"]["filings_markdown"]["workers"] == 1
+
+
+@pytest.mark.parametrize("bad", ["0", "17", "two"])
+def test_cli_refuses_workers_out_of_range(tmp_path, bad, capsys):
+    from company_corpus import cli
+
+    with pytest.raises(SystemExit):
+        cli.main(["--data-dir", str(tmp_path), "filings-markdown", "--ciks", "320193",
+                  "--workers", bad])
+    assert "--workers" in capsys.readouterr().err
