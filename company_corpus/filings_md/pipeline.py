@@ -665,6 +665,10 @@ def markdown_universe(
                     break
             walked_ciks.add(cik)
             for rec in selected(cik, record=True):
+                if pool is not None:
+                    pool.poll()  # results done are written now, even in a stretch of skips
+                    if report.aborted:
+                        break
                 walked += 1
                 if not (overwrite or only_skipped_exhibits) and _up_to_date(config, rec):
                     report.skipped += 1
@@ -723,6 +727,10 @@ class _Workers:
 
     def __len__(self) -> int:
         return len(self._pending)
+
+    def poll(self) -> None:
+        """Commit the results already done, without waiting."""
+        self._collect(block=False)
 
     def submit(self, rec: FilingRecord) -> None:
         self._pending[self._executor.submit(self._work, rec)] = self._submitted

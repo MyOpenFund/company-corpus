@@ -643,3 +643,38 @@ def test_an_issuer_listed_twice_counts_as_in_a_sequential_run(tmp_path, overwrit
     assert _counters(reports[4]) == _counters(reports[1])
     assert reports[1].converted == (26 if overwrite else 13)
     assert reports[1].skipped == (0 if overwrite else 13)
+
+
+def test_results_are_committed_during_a_stretch_of_skipped_filings(tmp_path, monkeypatch):
+    """The abort is noticed while walking up-to-date filings, not after the whole stretch."""
+    from concurrent.futures import wait as wait_all
+
+    from .test_pipeline import FakeFetcher
+
+    cfg, storage, recs, routes = _filings(tmp_path, "d", 12, filings_md_max_consecutive_errors=2)
+    _universe(cfg, storage, FakeFetcher(routes), workers=1)  # all converted: up to date
+    for rec in recs[:2]:  # the two newest are redone, and their index pages are now blocked
+        row = storage.load_manifest(rec.cik)[rec.doc_id]
+        (cfg.data_dir / row.markdown_path).unlink()
+    blocked = {_index(r.accession): 403 for r in recs[:2]}
+    pools = []
+    real_init = pipeline_mod._Workers.__init__
+
+    def init(self, *a, **kw):
+        real_init(self, *a, **kw)
+        pools.append(self)
+
+    real_up_to_date = pipeline_mod._up_to_date
+    calls = []
+
+    def up_to_date(config, rec):
+        calls.append(rec.accession)
+        if len(calls) == 3:  # the first of the up-to-date stretch: both errors are done now
+            wait_all(list(pools[0]._pending))
+        return real_up_to_date(config, rec)
+
+    monkeypatch.setattr(pipeline_mod._Workers, "__init__", init)
+    monkeypatch.setattr(pipeline_mod, "_up_to_date", up_to_date)
+    rep = _universe(cfg, storage, FakeFetcher(routes, status=blocked), workers=4)
+    assert rep.aborted and rep.errors == 2
+    assert rep.skipped == 1  # the abort stopped the walk at the next filing
