@@ -69,6 +69,31 @@ Every error is a `SecError`, and each keeps a built-in base:
 `PrimaryDocumentNotFound`, `UnsupportedDocument` (not HTML, or a `primary_document` holding `/`
 or `..`) and `DocumentTooLarge`.
 
+## Output changes in 0.6.1
+
+`html_to_markdown` and `filing_document` (hence the MCP's documents) produce a different
+Markdown since 0.6.1, for most real filings to some degree:
+
+* **Blank separators keep their word break.** A whitespace-only inline element (`<b> </b>`,
+  `<i>`, `<sup>&nbsp;</sup>`, `<a>` …) or a blank `<div>`/`<p>` becomes a space, and other
+  whitespace at an inline element's edge a plain space; MarkItDown used to drop them and join the
+  words around them ("changesin", "AMENDMENTNO.3TO"). Measured on the primary 10-Ks of the
+  0.6.1 investigation: 4 of 7 changed (AEP 2 lines, AIG 4, General Mills about 7,000 lines in
+  each of two years, whose words were split by inline-block `<div>&nbsp;</div>`); SLB, TJX and
+  Church & Dwight unchanged. Any document holding such an element changes.
+* **XML-incompatible characters** (C0 controls other than tab, newline and carriage return,
+  U+FFFE/U+FFFF; raw or as numeric references such as Word's `&#30;`) are mapped right after
+  the parse (`CONTROL_CHARACTER_MAP`) instead of failing the conversion with `ValueError`, and an
+  attribute whose name holds one is dropped.
+* **Surrogate-pair references** (`&#55349;&#56380;`, decimal or hex) are combined into the code
+  point they encode (U+1D43C) before the parse, where each half used to become U+FFFD; a lone
+  surrogate reference still becomes U+FFFD.
+
+For a caller this means: Item `sections` offsets and anything derived from the Markdown (chunks,
+embeddings, cached answers) shift for a filing re-fetched after the upgrade; do not mix offsets
+computed before and after 0.6.1 for the same filing. Filings converted earlier keep their joined
+words until converted again.
+
 ## Costs
 
 * **Cold `fetch_submissions`**: one request for the main submissions file plus one per
@@ -82,8 +107,12 @@ or `..`) and `DocumentTooLarge`.
   embedded in the `.xsd` (at most `max_schemas`, default 4). A ten-year window of 10-K and 10-Q
   filings is about 120 requests, about 25 s at 5 requests per second.
 * **Documents**: the primary document only (plus its filing index when `primary_document` is
-  unknown). Documents over `max_html_bytes` (20 MB by default) are refused before parsing.
-  Measured on real 10-Ks (eight issuers, 2.0 to 12.9 MB of HTML): 0.6 to 5.5 s and at most
-  320 MB peak RSS per document; the synthetic worst case under the 20 MB cap (nested layout
-  tables) is about 45 s and over 1 GB. Run conversions off the request thread and size the
+  unknown). Documents over `max_html_bytes` (`live.documents.MAX_HTML_BYTES`,
+  20 MB by default on the live path and the MCP) are refused before parsing; the batch
+  (`filings-markdown`) has its own default, `Config.max_html_bytes` = 64 MB since 0.6.1. Measured on real 10-Ks (eight issuers, 2.0 to 12.9 MB of HTML): 0.6
+  to 5.5 s and at most 320 MB peak RSS per document; the 26 MB iXBRL 10-Ks of AEP and AIG: 6 to
+  9 s and 420 to 450 MB (over the live cap: pass a larger `max_html_bytes` to convert them);
+  a synthetic 27 MB of General Mills' blank-separator layout: 6 to 7 s and 470 MB; that AEP document
+  doubled (52 MB): 22 to 23 s and about 730 MB (measured at 0.6.1). The synthetic
+  worst case under the former 20 MB cap (nested layout tables) is about 45 s and over 1 GB. Run conversions off the request thread and size the
   cap to the host's memory.

@@ -200,20 +200,53 @@ class Config:
     #: Within (0, 1]; real 10-Ks measure 0.997-1.000.
     conversion_min_word_ratio: float = 0.98
     #: An HTML document larger than this many bytes is refused (``too_large``), never
-    #: truncated. Same default as ``live.documents.MAX_HTML_BYTES``. Must be > 0.
-    max_html_bytes: int = 20_000_000
+    #: truncated. The batch's own default: the live path (``live.documents.MAX_HTML_BYTES``,
+    #: ``filing_document``, the MCP) keeps 20 MB. 64 MB admits the 22-26 MB
+    #: iXBRL 10-Ks of large issuers (measured at 0.6.1, one process per document: AEP and AIG
+    #: 26 MB, 6-9 s and 420-450 MB peak RSS; a synthetic 27 MB of General Mills' blank-separator
+    #: layout 6-7 s, 470 MB; AEP doubled, 52 MB, 22-23 s, 730 MB). Must be > 0.
+    max_html_bytes: int = 64_000_000
     #: A document under ``conversion_min_word_ratio`` is refused only when more than this many
     #: words are missing: an absolute tolerance for short documents, where one dropped
     #: signature line moves the ratio (a real EX-31 measures 0.989). Must be an int >= 0.
     conversion_missing_words_tolerance: int = 20
     #: A document whose Markdown holds more than this many U+FFFD characters is refused: text
     #: (``.txt``, SGML part), whose word ratio is 1.0 by construction, and HTML, whose word
-    #: ratio compares two texts that carry the same ones. A U+FFFD comes from bytes the charset
-    #: rule could not decode, from the source itself (a literal U+FFFD, ``&#65533;``), or from
-    #: the HTML parser (a NUL byte, ``&#0;``, an out-of-range or surrogate numeric reference).
-    #: 0 fails closed on all of them; measure the ``replacement_chars`` refusals on a pilot run
+    #: ratio compares two texts that carry the same ones. Counted: the U+FFFD our decoding or
+    #: the HTML parser introduced (bytes the charset rule could not decode; a NUL byte, ``&#0;``,
+    #: an out-of-range or a lone surrogate numeric reference; a surrogate PAIR of references is
+    #: combined first). Not counted since 0.6.1: a U+FFFD the HTML source writes itself
+    #: (``&#65533;``, ``&#xFFFD;``, or a literal one when the HTML decodes strictly as UTF-8;
+    #: Pulte's OCR'd signature line): it is marked before the conversion and restored after,
+    #: so it is kept where visible and never hides one of ours
+    #: (``filings_md.convert.mark_written_replacements``).
+    #: 0 fails closed on the counted ones; measure the ``replacement_chars`` refusals on a pilot run
     #: over older years before the full run. Must be an int >= 0.
     conversion_max_replacement_chars: int = 0
+    #: Exhibit types whose failure refuses the filing as a primary's does (``filings-markdown``),
+    #: instead of leaving the exhibit out: an EX-13 is the annual report itself, incorporated
+    #: by reference into many 10-Ks. Matched on the index row's type, case-insensitive, as a
+    #: prefix followed by the end or anything but a digit: ``EX-13`` matches ``EX-13``,
+    #: ``EX-13.1``, ``EX-13A``, ``ex-13 (a)``, not ``EX-130``. A tuple of strings ending with a
+    #: letter or digit (``EX-`` is refused; stored trimmed, upper case, deduplicated in order);
+    #: ``()`` leaves out any failing exhibit.
+    exhibit_refuse_types: tuple[str, ...] = ("EX-13",)
+    #: The largest share of a filing that its left-out exhibits may hold (``filings-markdown``):
+    #: above it the filing is refused (``exhibit_loss``). Each left-out exhibit counts by its
+    #: source words over all text documents' source words, or, when its words were never
+    #: counted (``too_large``), by its bytes over all text documents' bytes; the two shares
+    #: add up. Within [0, 1]; the counted share is recorded in the sidecar's
+    #: ``conversion.exhibit_loss_share``, each exhibit's own in ``conversion.skipped``.
+    max_exhibit_loss_share: float = 0.10
+    #: Exhibit types that never count toward ``max_exhibit_loss_share``: such an exhibit that
+    #: fails conversion is still left out (``kept: skipped``, in the run report and the trail,
+    #: retried by ``--only-skipped-exhibits``) but cannot refuse its filing. Material contracts
+    #: (EX-10) and instruments (EX-4) are often long next to a short 10-K wrapper (Pulte
+    #: 0000822416-26-000007: one U+FFFD in an EX-10 holding 0.556 of the words; PPL
+    #: 0000922224-21-000006: an EX-4 at 0.246). Matched like ``exhibit_refuse_types`` (``EX-10``
+    #: matches ``EX-10``, ``EX-10.11``, ``EX-10A``, never ``EX-101.*``); ``exhibit_refuse_types``
+    #: wins. Validated like it; ``()`` exempts none.
+    exhibit_loss_exempt_types: tuple[str, ...] = ("EX-10", "EX-4")
     #: ``filings-markdown`` stops after this many consecutive network or unexpected errors
     #: (counted after the fetcher's own retries; an issuer whose submissions JSON fails counts
     #: once; a 404 or an accession missing from that JSON does not count; a converted or refused
@@ -293,6 +326,19 @@ class Config:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be an int >= 0, got {value!r}")
+        for name in ("exhibit_refuse_types", "exhibit_loss_exempt_types"):
+            types = getattr(self, name)
+            if not (isinstance(types, (tuple, list))
+                    and all(isinstance(t, str) and t.strip() and t.strip()[-1].isalnum()
+                            for t in types)):
+                raise ValueError(f"{name} must be a tuple of non-empty strings ending with a "
+                                 f"letter or digit (a type prefix: 'EX-13'), got {types!r}")
+            setattr(self, name, tuple(dict.fromkeys(t.strip().upper() for t in types)))
+        share = self.max_exhibit_loss_share
+        if isinstance(share, bool) or not isinstance(share, (int, float)) \
+                or not 0.0 <= share <= 1.0:
+            raise ValueError(f"max_exhibit_loss_share must be a number within [0, 1], got "
+                             f"{share!r}")
         if isinstance(self.filings_md_max_consecutive_errors, bool) \
                 or not isinstance(self.filings_md_max_consecutive_errors, int) \
                 or self.filings_md_max_consecutive_errors < 1:

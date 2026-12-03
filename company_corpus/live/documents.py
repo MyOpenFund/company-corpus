@@ -7,9 +7,13 @@ declaration; a declared Latin-1 is read as windows-1252 and a declared UTF-16 as
 does, whatever the spelling of the name); with none, or when the declared one fails, UTF-8,
 falling back to cp1252 when UTF-8 fails. Empty or unparseable HTML
 gives an empty Markdown. Documents larger than ``max_html_bytes`` are refused
-(:class:`DocumentTooLarge`) before any parsing. Measured worst case under the default 20 MB cap:
-about 45 s and over 1 GB on nested layout tables (synthetic). Real 10-Ks (A6, eight issuers,
-2.0 to 12.9 MB of HTML): 0.6 to 5.5 s and at most 320 MB peak RSS per document. The HTML is
+(:class:`DocumentTooLarge`) before any parsing: 20 MB by default here (:data:`MAX_HTML_BYTES`,
+the live path and the MCP), 64 MB in the batch (``Config.max_html_bytes``). Measured worst case
+under 20 MB: about 45 s and over 1 GB on nested layout tables (synthetic). Real 10-Ks (A6, eight issuers,
+2.0 to 12.9 MB of HTML): 0.6 to 5.5 s and at most 320 MB peak RSS per document; the 26 MB iXBRL
+10-Ks of AEP and AIG (the reason for the batch's 64 MB default): 6 to 9 s and 420 to 450 MB; a
+synthetic 27 MB of General Mills' blank-separator layout: 6 to 7 s and 470 MB; that AEP document
+doubled (52 MB): 22 to 23 s and about 730 MB (measured at 0.6.1, one process per document). The HTML is
 then cleaned and reduced before MarkItDown, which bounds its cost on table-dense filings:
 
 * hidden content is dropped: the inline-XBRL ``ix:header`` block, elements with the ``hidden``
@@ -88,12 +92,24 @@ from bs4 import BeautifulSoup
 from .filings import FilingRef
 from .sec import SecGet
 
-#: Default for ``max_html_bytes``: the largest primary document converted.
+#: Default for ``max_html_bytes`` on the live path (:func:`filing_document`,
+#: :func:`html_to_markdown`, the MCP): the largest primary document converted in one request
+#: (see the module docstring for the measured costs). The batch (``filings-markdown``) has its
+#: own, larger default, ``Config.max_html_bytes`` (64 MB).
 MAX_HTML_BYTES = 20_000_000
 
 _HTML_SUFFIXES = (".htm", ".html")
 _KEPT_ATTRIBUTES = frozenset({"href", "colspan", "rowspan", "src", "alt", "start"})
 _UNWRAPPED_TAGS = frozenset({"span", "font"})
+#: Elements MarkItDown (markdownify) drops whole, with their whitespace, when they hold nothing
+#: but whitespace: inline markup it converts (``<b> </b>``), and ``div``/``p`` blocks, blank or
+#: empty. The words around them are then joined ("AMENDMENTNO.3TO", "changesin": exhibits
+#: refused at 0.975, General Mills' 10-K at 0.64, whose lines split words with
+#: ``<div style="display:inline-block">&nbsp;</div>``). They are replaced by a space instead.
+#: An empty inline element is left alone: it breaks no word, in a browser either.
+_BLANK_INLINE_TAGS = frozenset({"a", "b", "code", "del", "em", "i", "kbd", "s", "samp", "strike",
+                                "strong", "sub", "sup"})
+_BLANK_BLOCK_TAGS = frozenset({"div", "p"})
 
 
 class PrimaryDocumentNotFound(LookupError):
@@ -561,18 +577,25 @@ def unwrap_edgar_html(data: bytes) -> bytes:
 
 
 def _decode(html: bytes) -> str:
+    return _decode_checked(html)[0]
+
+
+def _decode_checked(html: bytes) -> tuple[str, str | None]:
+    """The decoded text (see the module docstring) and the codec of a lossless (strict) decode,
+    whose every U+FFFD is the source's own; None after the lossy windows-1252 fallback."""
     m = _DECLARED.search(html[:4096])
     if m:
         try:
             info = codecs.lookup((m.group(1) or m.group(2)).decode("ascii").lower())
             if getattr(info, "_is_text_encoding", True) and info.name not in _NOT_CHARSETS:
-                return html.decode(_HTML_CHARSETS.get(info.name, info.name))
+                codec = codecs.lookup(_HTML_CHARSETS.get(info.name, info.name)).name
+                return html.decode(codec), codec
         except (LookupError, UnicodeError):
             pass  # unknown codec name or wrong declaration: treated as undeclared
     try:
-        return html.decode("utf-8")
+        return html.decode("utf-8"), "utf-8"
     except UnicodeDecodeError:
-        return html.decode("cp1252", errors="replace")
+        return html.decode("cp1252", errors="replace"), None
 
 
 _VOID = frozenset({"br", "hr", "img", "input", "col", "area", "meta", "link", "wbr"})
@@ -590,13 +613,91 @@ def _mark_anchor(el, marker: str) -> None:
     el.text = marker + (el.text or "")
 
 
+#: XML-incompatible characters the HTML parser keeps in the tree (raw, or from a numeric
+#: reference such as ``&#30;``), and what they become. lxml refuses to set a text or an attribute
+#: holding one, so they are mapped right after the parse, before the tree is edited: the source
+#: word count and the Markdown then read the same text. Word exports use U+000B for a manual line
+#: break, U+000C for a page break, U+001E for a non-breaking hyphen and U+001F for an optional
+#: hyphen (SLB 0001193125-26-021017, TJX 0000109198-20-000004). Every other C0 control (tab,
+#: newline and carriage return excepted) and the noncharacters U+FFFE/U+FFFF are dropped. A NUL
+#: never gets here: the parser turns it into U+FFFD, which the conversion check counts.
+CONTROL_CHARACTER_MAP: Mapping[str, str] = {
+    **{chr(c): "" for c in (*range(0x00, 0x09), *range(0x0E, 0x20))},
+    "\x0b": " ", "\x0c": " ", "\x1e": "-", "\x1f": "", "\ufffe": "", "\uffff": ""}
+_XML_INCOMPATIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+_CHAR_REFERENCE = re.compile(r"&#(?:([0-9]+)|[xX]([0-9a-fA-F]+));")
+
+
+def _reference_value(m: re.Match) -> int:
+    return int(m.group(1)) if m.group(1) is not None else int(m.group(2), 16)
+
+
+def combine_surrogate_references(text: str) -> str:
+    """A numeric reference to a high surrogate (U+D800-U+DBFF, decimal or hex, ``;``-terminated)
+    immediately followed by one to a low surrogate (U+DC00-U+DFFF) becomes the reference to the
+    code point the UTF-16 pair encodes: ``&#55349;&#56380;`` -> ``&#119868;`` (U+1D43C). The HTML
+    parser turns each surrogate reference into U+FFFD, as browsers do; some filers write math
+    this way (PPL 0000922224-21-000006, EX-4: 792 U+FFFD). A lone or reversed surrogate
+    reference is left as is, so it still becomes a counted U+FFFD."""
+    if "&#" not in text:
+        return text
+    out: list[str] = []
+    last = 0
+    pending: re.Match | None = None  # a high-surrogate reference awaiting its low half
+    for m in _CHAR_REFERENCE.finditer(text):
+        value = _reference_value(m)
+        if pending is not None and m.start() == pending.end() and 0xDC00 <= value <= 0xDFFF:
+            high = _reference_value(pending)
+            out.append(text[last:pending.start()])
+            out.append(f"&#{0x10000 + ((high - 0xD800) << 10) + (value - 0xDC00)};")
+            last = m.end()
+            pending = None
+            continue
+        pending = m if 0xD800 <= value <= 0xDBFF else None
+    out.append(text[last:])
+    return "".join(out)
+
+
+def _xml_safe(value: str) -> str:
+    return _XML_INCOMPATIBLE.sub(lambda m: CONTROL_CHARACTER_MAP.get(m.group(0), ""), value)
+
+
+def _map_control_characters(root) -> None:
+    """Texts, tails and attribute values of the tree mapped by :data:`CONTROL_CHARACTER_MAP`
+    (only those holding such a character are rewritten). An attribute whose NAME holds such a
+    character (``<a hr\x01ef="x">``, ``<p \x01>``) is dropped: lxml refuses to edit, set or
+    even strip it by name, so the element's attributes are cleared and the others set back."""
+    for el in root.iter():
+        if el.text and _XML_INCOMPATIBLE.search(el.text) and isinstance(el.tag, str):
+            el.text = _xml_safe(el.text)
+        if el.tail and _XML_INCOMPATIBLE.search(el.tail):
+            el.tail = _xml_safe(el.tail)
+        if not isinstance(el.tag, str):
+            continue
+        items = list(el.attrib.items())
+        if any(_XML_INCOMPATIBLE.search(name) for name, _ in items):
+            el.attrib.clear()
+            for name, value in items:
+                if not _XML_INCOMPATIBLE.search(name):
+                    el.set(name, _xml_safe(value))
+            continue
+        for name, value in items:
+            if _XML_INCOMPATIBLE.search(value):
+                el.set(name, _xml_safe(value))
+
+
 def _reduced_html(text: str) -> tuple[str, str, list[str]]:
     """Hidden content removed, link targets marked, inline wrappers unwrapped, presentation
     attributes dropped (lxml: a native parse, much cheaper than a BeautifulSoup tree on
-    multi-MB filings). Returns ``(html, marker, anchor ids)``: anchor ``n`` is marked by
+    multi-MB filings), XML-incompatible characters mapped first (:data:`CONTROL_CHARACTER_MAP`).
+    Returns ``(html, marker, anchor ids)``: anchor ``n`` is marked by
     ``f"{marker}{n}{marker}"``."""
+    text = combine_surrogate_references(text)
     parser = lxml.html.HTMLParser(encoding="utf-8", huge_tree=True, remove_comments=True)
     root = lxml.html.document_fromstring(text.encode("utf-8"), parser=parser)
+    _map_control_characters(root)
     dropped = [el for el in root.iter() if isinstance(el.tag, str) and (
         el.tag in ("script", "style", "ix:header") or "hidden" in el.attrib
         or _HIDDEN_STYLE.search(el.get("style") or ""))]
@@ -626,7 +727,58 @@ def _reduced_html(text: str) -> tuple[str, str, list[str]]:
             del el.attrib[name]
         if "start" in el.attrib and not _INTEGER.fullmatch(el.attrib["start"].strip()):
             del el.attrib["start"]
+    _space_out_blank_elements(root)
     return lxml.html.tostring(root, encoding="unicode"), marker, ids
+
+
+def _space_out_blank_elements(root) -> None:
+    """Word breaks markdownify would lose, kept: each blank element of
+    :data:`_BLANK_INLINE_TAGS` / :data:`_BLANK_BLOCK_TAGS` (no child element left,
+    whitespace-only text; for a block, empty too) is replaced by a space, innermost first, so
+    ``<div><b> </b></div>`` goes whole; and the whitespace at either edge of a non-blank inline
+    element of :data:`_BLANK_INLINE_TAGS` becomes one plain space, the only edge whitespace
+    markdownify keeps (``Ltd.<sup>&nbsp;(4)</sup>`` stays two words)."""
+    for el in reversed(list(root.iter())):
+        if not isinstance(el.tag, str):
+            continue
+        text = el.text or ""
+        if len(el) or text.strip():
+            if el.tag in _BLANK_INLINE_TAGS:
+                _plain_edges(el)
+            continue
+        if not (el.tag in _BLANK_BLOCK_TAGS or (el.tag in _BLANK_INLINE_TAGS and text)):
+            continue
+        parent = el.getparent()
+        if parent is None:
+            continue
+        space = " " + (el.tail or "")
+        prev = el.getprevious()
+        if prev is not None:
+            prev.tail = (prev.tail or "") + space
+        else:
+            parent.text = (parent.text or "") + space
+        parent.remove(el)
+
+
+_EDGE_START = re.compile(r"\A\s+")
+_EDGE_END = re.compile(r"\s+\Z")
+
+
+def _plain_edges(el) -> None:
+    """Leading whitespace of ``el``'s text and trailing whitespace of its last text (its own
+    text, or its last child's tail) made one plain space when not one already."""
+    lead = _EDGE_START.match(el.text or "")
+    if lead and lead.group(0) != " ":
+        el.text = " " + el.text[lead.end():]
+    last = el[-1] if len(el) else None
+    tail = (last.tail if last is not None else el.text) or ""
+    trail = _EDGE_END.search(tail)
+    if trail and trail.group(0) != " ":
+        tail = tail[:trail.start()] + " "
+        if last is not None:
+            last.tail = tail
+        else:
+            el.text = tail
 
 
 def _unmark(markdown: str, marker: str, ids: list[str]) -> tuple[str, dict[str, int]]:

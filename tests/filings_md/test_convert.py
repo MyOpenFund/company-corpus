@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -188,11 +189,11 @@ def test_html_declared_utf8_holding_latin1_is_decoded_not_refused():
     assert "café crème" in convert_document("x.htm", data, **KW).markdown
 
 
-def test_html_with_a_literal_replacement_character_is_refused():
+def test_html_with_a_literal_replacement_character_is_the_source_s_own():
+    # Since 0.6.1 a U+FFFD the source writes (here literal, in a strict UTF-8 decode) is not a
+    # loss of ours: it is not counted (see test_a_replacement_character_written_by_the_source…).
     data = _html("Exhibit \ufffd words.".encode())
-    with pytest.raises(ConversionRefused) as e:
-        convert_document("x.htm", data, **KW)
-    assert e.value.reason == "replacement_chars"
+    assert convert_document("x.htm", data, **KW).markdown.count("\ufffd") == 1
 
 
 def test_modern_html_fixture_is_not_refused_for_replacement_chars():
@@ -236,3 +237,191 @@ def test_html_from_a_lossy_decode_is_refused_on_its_decoded_text():
         convert_document("doc1.txt", data, kind="html", text=text, **KW)
     assert e.value.reason == "replacement_chars"
     assert convert_document("doc1.txt", data, kind="html", text=text.replace("�", "e"), **KW)
+
+
+_XML_INCOMPATIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def test_xml_incompatible_control_characters_are_mapped_before_the_tree_is_edited():
+    # Real excerpts (SLB EX-10.11, TJX EX-10.55): Word's optional hyphen U+001F and
+    # non-breaking hyphen U+001E as numeric references, inside <font> wrappers the reduction
+    # unwraps (lxml refused to set such text: "All strings must be XML compatible").
+    # Adversarial tail: raw U+000B/U+000C/U+001E/U+001F, U+FFFE, and a link target whose text
+    # starts with a control character (the anchor marker is prepended to it).
+    out = convert_document("control_chars.htm", (FIX / "control_chars.htm").read_bytes(), **KW)
+    assert not _XML_INCOMPATIBLE.search(out.markdown)
+    assert "exchanged by declaration" in out.markdown  # optional hyphen: dropped
+    assert "take-or-pay contract" in out.markdown and "non-financial" in out.markdown
+    assert "e-mail or by fax." in out.markdown  # U+000C is HTML whitespace
+    assert "Section 2. Notices" in out.markdown  # U+000B: a Word line break
+    assert out.ratio == 1.0
+
+
+def test_nul_in_text_is_still_an_undecodable_character():
+    html = b"<html><body><p>alpha\x00beta gamma</p></body></html>"
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("nul.htm", html, **KW)
+    assert e.value.reason == "replacement_chars"
+
+
+def test_nul_and_controls_inside_attributes_do_not_break_the_conversion():
+    html = (b'<html><body><p><a href="#t\x00a\x1fg">see the notes</a></p>'
+            b'<p id="t\x00a\x1fg" title="x\x01y"><span>Notes</span> to the statements.</p>'
+            b'<p><a href="https://example.com/a\x1fb" title="&#1;">link text</a></p></body></html>')
+    out = convert_document("attr.htm", html, **KW)
+    assert "Notes to the statements." in out.markdown and "link text" in out.markdown
+    assert not _XML_INCOMPATIBLE.search(out.markdown)
+    assert out.ratio == 1.0
+
+
+@pytest.mark.parametrize("tag", [
+    "<a hr\x01ef='x'>", "<a data-x\x0b='1'>", "<p \x01>", "<a href=x \x1f>", "<p a\ufffeb='1'>"])
+def test_attribute_names_with_xml_incompatible_characters_are_dropped(tag):
+    # lxml refuses to edit an element whose attribute NAME holds such a character; the
+    # attribute is dropped (a name is never kept text), the element and its words are kept.
+    html = f"<html><body><p>before</p>{tag}alpha beta</{tag[1]}><p>after</p></body></html>"
+    out = convert_document("attr_name.htm", html.encode(), **KW)
+    assert "alpha beta" in out.markdown and "after" in out.markdown
+    assert not _XML_INCOMPATIBLE.search(out.markdown)
+    assert out.ratio == 1.0
+
+
+def test_c1_heavy_exhibit_converts():
+    # C1 controls are XML compatible: kept as decoded (UTF-8 U+0080-U+009F, or windows-1252
+    # punctuation for single bytes); five cp1252 holes become U+FFFD and refuse, as before.
+    c1 = "".join(f"<p><span>word{i} \u0085 \u0096 next{i}</span></p>" for i in range(200))
+    out = convert_document("c1.htm", f"<html><body>{c1}</body></html>".encode(), **KW)
+    assert out.ratio == 1.0 and "word199" in out.markdown
+    single = b"<html><body><p><span>don\x92t \x93quoted\x94 \x96 dash</span></p></body></html>"
+    assert "don’t" in convert_document("cp.htm", single, **KW).markdown
+
+
+def test_blank_separator_elements_keep_their_word_break():
+    # MarkItDown (markdownify) drops a whitespace-only <b>/<i>/<sup> and a blank <div>/<p>
+    # with its whitespace, joining the words around it ("AMENDMENTNO.3TO", "changesin"):
+    # real excerpts of three exhibits refused at 0.975-0.979 and of General Mills' 10-K (0.64).
+    out = convert_document("blank_separators.htm",
+                           (FIX / "blank_separators.htm").read_bytes(), **KW)
+    for phrase in ("**AMENDMENT** **NO.** **3** **TO**", "*State* *Antitakeover* *Statute*",
+                   "R.L. (Luxembourg) owns", "war, and changes in governmental agricultural"):
+        assert phrase in out.markdown
+    assert out.ratio == 1.0
+
+
+@pytest.mark.parametrize("html, expected", [
+    ("<p>A<i> </i>B</p>", "A B"), ("<p>A<sup>&#160;</sup>B</p>", "A B"),
+    ("<p>A<a href='#x'> </a>B</p>", "A B"), ("<div>A<p>&#160;</p>B</div>", "A B"),
+    ("<div>A<div></div>B</div>", "A B"), ("<div>A<div><b> </b></div>B</div>", "A B"),
+    ("<p>A<b></b>B</p>", "AB"),  # an empty inline element breaks no word, in a browser either
+    # markdownify keeps only a plain space at an inline element's edge (Equifax EX-21:
+    # "Ltd.<sup>&#160;(4)</sup>"); any other edge whitespace becomes one.
+    ("<p>Ltd.<sup>&#160;(4)</sup></p>", "Ltd. (4)"), ("<p>A<b>\nB\t</b>C</p>", "A **B** C"),
+    ("<p>A<i>&#160;<u>B</u>&#160;</i>C</p>", "A *<u>B</u>* C"),
+])
+def test_blank_elements_become_a_space(html, expected):
+    md = convert_document("x.htm", f"<html><body>{html}</body></html>".encode(),
+                          **KW).markdown
+    assert " ".join(md.split()) == expected
+
+
+def test_refusal_carries_the_source_words_when_counted():
+    html = b"<html><body><p>one two &#0; three</p></body></html>"
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("r.htm", html, **KW)
+    assert e.value.source_words == 3  # a lone U+FFFD is no word (no alphanumeric character)
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("r.txt", "a b �".encode(), **KW)
+    assert e.value.source_words == 3
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("e.htm", b"<html><body> </body></html>", **KW)
+    assert e.value.source_words == 0
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("big.htm", b"x" * 10, **{**KW, "max_html_bytes": 5})
+    assert e.value.source_words is None
+
+
+def test_surrogate_pair_references_are_combined_before_the_parse():
+    # Real cut (PPL EX-4): math letters written as UTF-16 surrogate pairs in numeric references,
+    # which the parser turned into two U+FFFD each (792 in the exhibit). Adversarial tail: a hex
+    # pair in mixed case, and lone or reversed surrogates, which stay U+FFFD and are counted.
+    data = (FIX / "surrogate_pairs.htm").read_bytes()
+    out = convert_document("surrogate_pairs.htm", data, **{**KW, "max_replacement_chars": 4})
+    assert "\U0001d43c" in out.markdown and "Hex pair \U0001d43c then decimal pair \U0001d43c" \
+        in out.markdown
+    assert out.markdown.count("�") == 4
+    assert out.ratio == 1.0
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("surrogate_pairs.htm", data, **KW)
+    assert e.value.replacement_chars == 4
+    assert "\U0001d43c" in convert_mod.html_to_markdown(data)  # the live path too
+
+
+@pytest.mark.parametrize("written", [b"&#65533;", b"&#xFFFD;", b"&#xfffd;", b"&#0065533;",
+                                     "�".encode()])
+def test_a_replacement_character_written_by_the_source_is_not_a_decoding_loss(written):
+    # Real case (Pulte EX-10, an OCR'd signature line): "PULTEGROUP, INC. &#65533;.-By:".
+    html = (b'<html><head><meta charset="utf-8"></head><body><p>PULTEGROUP, INC. ' + written
+            + b'.-By: Name: D. Bryce Langen</p></body></html>')
+    out = convert_document("ex10.htm", html, **KW)
+    assert out.markdown.count("�") == 1 and out.ratio == 1.0
+
+
+@pytest.mark.parametrize("lost", [b"\x00", b"&#0;", b"&#55349;"])
+def test_a_replacement_character_made_by_the_parse_is_still_counted(lost):
+    html = (b'<html><body><p>PULTEGROUP, INC. &#65533; signed ' + lost + b' here</p></body></html>')
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("ex10.htm", html, **KW)
+    assert e.value.reason == "replacement_chars" and e.value.replacement_chars == 1
+
+
+def test_a_literal_replacement_character_after_a_lossy_decode_is_still_counted():
+    # Not UTF-8 (0x81 is undefined in windows-1252 too): every U+FFFD may be a loss.
+    html = b"<html><body><p>caf\xe9 \x81 and " + "�".encode() + b" here</p></body></html>"
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("x.htm", html, **KW)
+    assert e.value.reason == "replacement_chars"
+
+
+# ---- fix wave 2: a written U+FFFD is marked, not subtracted ----
+
+_W = " ".join(f"w{i}" for i in range(300))
+
+
+@pytest.mark.parametrize("html", [
+    # a U+FFFD written where the conversion drops it must not cancel one we made in the text
+    f"<html><body><!-- &#65533; --><p>{_W} bad\x00char</p></body></html>",
+    f"<html><body><div style='display:none'>&#65533;</div><p>{_W} bad&#0;char</p></body></html>",
+    f"<html><head><script>var a='&#65533;';</script></head><body><p>{_W} bad&#55349;char</p>"
+    "</body></html>",
+    f"<html><body><p title='&#xFFFD;'>{_W} bad\x00char</p></body></html>",
+    f"<html><head><title>&#65533;</title></head><body><p>{_W} bad\x00char</p></body></html>",
+    f"<html><body><ix:header>��</ix:header><p>{_W} bad\x00char</p></body></html>",
+    f"<html><body><p>{_W} <a href='http://x/?a=&#65533;'>link</a> bad\x00char</p></body></html>",
+    f"<html><body><p>{_W} sig&#65533;line bad\x00char</p></body></html>",
+])
+def test_a_written_replacement_character_never_hides_one_we_made(html):
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("x.htm", html.encode(), **KW)
+    assert e.value.reason == "replacement_chars" and e.value.replacement_chars == 1
+
+
+@pytest.mark.parametrize("written", ["&#65533;", "&#XfffD;", "&#65533 ", "�"])
+def test_a_visible_written_replacement_character_is_kept_in_the_markdown(written):
+    out = convert_document("x.htm", f"<html><body><p>{_W} sig{written}line</p></body></html>"
+                           .encode(), **KW)
+    assert out.markdown.count("�") == 1 and out.ratio == 1.0
+
+
+def test_a_written_replacement_character_is_marked_in_any_declared_charset():
+    html = ('<html><head><meta charset="windows-1252"></head><body><p>caf\xe9 sig&#65533;line'
+            '</p></body></html>').encode("cp1252")
+    out = convert_document("x.htm", html, **KW)
+    assert "café" in out.markdown and out.markdown.count("�") == 1
+
+
+def test_the_marker_never_collides_with_the_source():
+    # The source holds the first private-use characters, as characters and as references.
+    html = ("<html><body><p>a  b &#57345; c &#xE002; d &#65533; e</p></body></html>")
+    out = convert_document("x.htm", html.encode(), **KW)
+    assert out.markdown.count("�") == 1
+    assert "" in out.markdown and "" in out.markdown and "" in out.markdown

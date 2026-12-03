@@ -14,6 +14,7 @@ from company_corpus.config import Config
 from company_corpus.filings_md import convert as convert_mod
 from company_corpus.filings_md import pipeline as pipeline_mod
 from company_corpus.filings_md.pipeline import MarkdownReport, markdown_universe
+from company_corpus.live.documents import MAX_HTML_BYTES
 from company_corpus.lock import corpus_lock
 from company_corpus.models import FilingRecord
 from company_corpus.storage import Storage
@@ -318,7 +319,10 @@ def test_config_thresholds_reach_conversion_and_sidecar(tmp_path):
 
 def test_config_validates_the_conversion_parameters():
     assert Config().conversion_min_word_ratio == 0.98
-    assert Config().max_html_bytes == 20_000_000
+    # The batch admits the 22-26 MB iXBRL 10-Ks of large issuers (AEP, AIG) with margin; the
+    # live path (filing_document, the MCP) keeps its 20 MB cap on one request's time and memory.
+    assert Config().max_html_bytes == 64_000_000
+    assert MAX_HTML_BYTES == 20_000_000
     for bad in (0.0, -0.1, 1.5):
         with pytest.raises(ValueError, match="conversion_min_word_ratio"):
             Config(conversion_min_word_ratio=bad)
@@ -768,6 +772,7 @@ def test_same_name_entries_are_told_apart_by_sequence(tmp_path):
     sgml = (FIX / "sgml_1999.txt").read_text().replace(
         "<FILENAME>ex13.txt\n", "<FILENAME>doc3.txt\n").replace(
         "Plain text exhibit.\nSecond line.", "   ")  # EX-13 empty and named like EX-27
+    # (an empty EX-13 is left out: exhibit_refuse_types applies to conversion failures only)
     routes = _routes()
     routes[f"{BASE_1999}/{ACC_1999}.txt"] = sgml.encode()
     rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
@@ -811,7 +816,10 @@ def test_txt_with_replacement_characters_is_refused(tmp_path):
     fetcher = FakeFetcher(_txt_routes(b"Exhibit caf\xe9 words"),
                           types={url: "text/plain; charset=utf-8"})  # declared, and wrong
     rep, _ = _run(cfg, storage, fetcher=fetcher)
-    assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
+    # an exhibit: left out, the filing converted without it (0.6.1; before, the filing refused)
+    assert rep.exhibits_skipped == {"replacement_chars": 1} and rep.converted == 1
+    entry = _entry(storage, "a10-kexhibit4109282024.txt")
+    assert (entry["reason"], entry["replacement_chars"]) == ("replacement_chars", 1)
 
 
 def test_wrapped_txt_with_html_body_is_converted_as_html(tmp_path):
@@ -1131,4 +1139,477 @@ def test_wrapped_txt_html_body_with_undecodable_bytes_is_refused_not_hidden(tmp_
             b"</TEXT>\n</DOCUMENT>\n")
     fetcher = FakeFetcher(_txt_routes(body), types={url: "text/plain; charset=windows-1252"})
     rep, _ = _run(cfg, storage, fetcher=fetcher)
+    assert rep.exhibits_skipped == {"replacement_chars": 1} and rep.converted == 1
+    assert _entry(storage, "a10-kexhibit4109282024.txt")["reason"] == "replacement_chars"
+
+
+# ---- 0.6.1: live-run fixes ----
+
+def test_unexpected_document_error_names_the_document(tmp_path, monkeypatch):
+    cfg, storage = _only_2024(tmp_path)
+    real = pipeline_mod.convert_document
+
+    def flaky(name, data, **kw):
+        if name == "a10-kexhibit4109282024.htm":
+            raise ValueError("All strings must be XML compatible")
+        return real(name, data, **kw)
+
+    monkeypatch.setattr(pipeline_mod, "convert_document", flaky)
+    rep, _ = _run(cfg, storage)
+    assert rep.errors == 1 and rep.converted == 0
+    item = rep.error_items[0]
+    assert item["url"] == _exhibit_url()
+    assert item["error"] == ("a10-kexhibit4109282024.htm: ValueError: "
+                             "All strings must be XML compatible")
+    trail = [json.loads(line) for line in cfg.discovery_errors_path.read_text().splitlines()]
+    assert trail[-1]["error"].startswith("a10-kexhibit4109282024.htm: ValueError")
+
+
+_EX4 = "a10-kexhibit4109282024.htm"
+
+
+def _lossy_exhibit(monkeypatch, marker: bytes = b"Exhibit number 1 "):
+    """html_to_markdown loses most words of the one document holding ``marker``."""
+    real = convert_mod.html_to_markdown
+
+    def lossy(html, *, max_html_bytes):
+        out = real(html, max_html_bytes=max_html_bytes)
+        return "Exhibit" if marker in html else out
+
+    monkeypatch.setattr(convert_mod, "html_to_markdown", lossy)
+
+
+def _entry(storage, name=_EX4) -> dict:
+    rec = next(r for r in storage.load_manifest(CIK).values() if r.accession == ACC_2024)
+    return next(s for s in rec.sources if s["name"] == name)
+
+
+def _sidecar(cfg, storage) -> dict:
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    return json.loads((cfg.data_dir / rec.sections_path).read_text())
+
+
+def test_exhibit_under_the_word_ratio_is_left_out_not_the_filing(tmp_path, monkeypatch):
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0)
+    _lossy_exhibit(monkeypatch)
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 1 and rep.refused == {} and rep.errors == 0
+    assert rep.exhibits_skipped == {"low_word_ratio": 1}
+    entry = _entry(storage)
+    assert entry["kept"] == "skipped" and entry["reason"] == "low_word_ratio"
+    assert entry["ratio"] == pytest.approx(1 / 14) and entry["sha256"] is not None
+    sidecar = _sidecar(cfg, storage)
+    assert _EX4 not in [s["name"] for s in sidecar["sources"]]
+    assert "EX-4.1" not in [s["name"] for s in sidecar["sections"]]
+    assert _EX4 not in sidecar["conversion"]["ratios"]
+    (skipped,) = sidecar["conversion"]["skipped"]
+    assert {k: v for k, v in skipped.items() if not k.startswith("share")} == {
+        "name": _EX4, "type": "EX-4.1", "reason": "low_word_ratio", "ratio": entry["ratio"],
+        "counted": False}
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    assert rep.exhibits_skipped_items == [
+        {"doc_id": rec.doc_id, "name": _EX4, "reason": "low_word_ratio"}]
+    # one warning line in the trail, found by grep like a refusal
+    trail = [json.loads(line) for line in cfg.discovery_errors_path.read_text().splitlines()]
+    assert len(trail) == 1
+    row = trail[0]
+    assert (row["source"], row["status"], row["level"], row["reason"]) == (
+        "filings_md", "exhibit_skipped", "warning", "low_word_ratio")
+    assert (row["cik"], row["accession"], row["context"], row["document"], row["url"]) == (
+        CIK, ACC_2024, rec.doc_id, _EX4, _exhibit_url())
+    assert row["error"].startswith(f"{_EX4}: word ratio")
+
+
+def test_exhibit_with_replacement_characters_is_left_out(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    routes[_exhibit_url()] = (b"<html><body><p>Signed by &#0; the parties &#0; on the "
+                              b"date first written.</p></body></html>")
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.exhibits_skipped == {"replacement_chars": 1}
+    entry = _entry(storage)
+    assert (entry["kept"], entry["reason"], entry["replacement_chars"]) == (
+        "skipped", "replacement_chars", 2)
+    (skipped,) = _sidecar(cfg, storage)["conversion"]["skipped"]
+    assert {k: v for k, v in skipped.items() if not k.startswith("share")} == {
+        "name": _EX4, "type": "EX-4.1", "reason": "replacement_chars", "replacement_chars": 2,
+        "counted": False}
+
+
+def test_exhibit_too_large_by_index_size_is_left_out_unfetched(tmp_path):
+    # 2.5 MB of 2.5 MB + a few KB fetched: the loss floor would refuse it (tested below)
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000, max_exhibit_loss_share=1.0)
+    routes = _routes()
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.exhibits_skipped == {"too_large": 1}
+    assert _exhibit_url() not in fetcher.calls
+    entry = _entry(storage)
+    assert (entry["kept"], entry["reason"], entry["sha256"], entry["bytes"]) == (
+        "skipped", "too_large", None, 2_500_000)
+
+
+def test_primary_refusal_still_refuses_the_filing_and_counts_no_exhibit(tmp_path, monkeypatch):
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0)
+    _lossy_exhibit(monkeypatch, marker=b"Acme makes")  # primary_small.htm
+    rep, _ = _run(cfg, storage)
+    assert rep.refused == {"low_word_ratio": 1} and rep.converted == 0
+    assert rep.exhibits_skipped == {}
+
+
+def test_primary_too_large_by_index_size_still_refuses(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=1_000_000)  # primary: Size 1503780
+    rep, fetcher = _run(cfg, storage)
+    assert rep.refused == {"too_large": 1}
+    assert fetcher.document_calls() == [INDEX_2024]
+
+
+def test_a_refused_filing_is_retried_by_the_next_run(tmp_path, monkeypatch):
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0)
+    _lossy_exhibit(monkeypatch, marker=b"Acme makes")
+    assert _run(cfg, storage)[0].refused == {"low_word_ratio": 1}
+    monkeypatch.undo()
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 1 and rep.skipped == 0 and rep.refused == {}
+
+
+def test_cli_reports_the_skipped_exhibits(tmp_path, monkeypatch, capsys):
+    data = tmp_path / "data"
+    Storage(Config(data_dir=data)).save_records([_record(*REC_2024)], dry_run=False)
+    routes = _routes()
+    routes[_exhibit_url()] = b"<html><body><p>bad &#0; byte</p></body></html>"
+    monkeypatch.setenv("COMPANY_DATA_DIR", str(data))
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(routes))
+    assert _cli(tmp_path, "--write") == 0
+    out = capsys.readouterr().out
+    assert "  exhibits skipped: replacement_chars=1" in out
+    report = json.loads((data / "runs.jsonl").read_text().splitlines()[-1])
+    assert report["details"]["filings_markdown"]["exhibits_skipped"] == {"replacement_chars": 1}
+    items = report["details"]["filings_markdown"]["exhibits_skipped_items"]
+    assert [(i["name"], i["reason"]) for i in items] == [(_EX4, "replacement_chars")]
+
+
+def test_only_skipped_exhibits_reconverts_just_those_filings(tmp_path, monkeypatch):
+    cfg = Config(data_dir=tmp_path / "d", conversion_missing_words_tolerance=0)
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_2024), _record(*REC_1999)], dry_run=False)
+    _lossy_exhibit(monkeypatch)
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 2 and rep.exhibits_skipped == {"low_word_ratio": 1}
+    monkeypatch.undo()  # the converter fixed
+    rep, fetcher = _run(cfg, storage, only_skipped_exhibits=True)
+    assert rep.converted == 1 and rep.skipped == 0 and rep.exhibits_skipped == {}
+    assert INDEX_1999 not in fetcher.calls  # only the filing with a left-out exhibit
+    assert _entry(storage)["kept"] == "markdown"
+    rep, fetcher = _run(cfg, storage, only_skipped_exhibits=True)  # nothing left to retry
+    assert rep.converted == 0 and fetcher.calls == []
+
+
+def test_only_skipped_exhibits_ignores_empty_exhibits(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    routes[_exhibit_url()] = b"<html><body>   </body></html>"
+    _run(cfg, storage, fetcher=FakeFetcher(routes))
+    rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes), only_skipped_exhibits=True)
+    assert rep.converted == 0 and fetcher.calls == []
+
+
+def test_cli_only_skipped_exhibits_flag(tmp_path, monkeypatch, capsys):
+    data = tmp_path / "data"
+    Storage(Config(data_dir=data)).save_records([_record(*REC_2024)], dry_run=False)
+    routes = _routes()
+    routes[_exhibit_url()] = b"<html><body><p>bad &#0; byte</p></body></html>"
+    monkeypatch.setenv("COMPANY_DATA_DIR", str(data))
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(routes))
+    assert _cli(tmp_path, "--write") == 0
+    routes[_exhibit_url()] = _exhibit_html(1)
+    assert _cli(tmp_path, "--write", "--only-skipped-exhibits") == 0
+    out = capsys.readouterr().out
+    assert "converted=1 skipped=0" in out
+    report = json.loads((data / "runs.jsonl").read_text().splitlines()[-1])
+    assert report["details"]["filings_markdown"]["exhibits_skipped"] == {}
+
+
+# ---- fix wave (task review) ----
+
+def _ex4_typed_as_the_form(routes: dict[str, bytes]) -> None:
+    """The EX-4.1 row retyped ``10-K``: a primary document split over two rows."""
+    old = b'a10-kexhibit4109282024.htm</a></td>\n            <td scope="row">EX-4.1</td>'
+    assert old in routes[INDEX_2024]
+    routes[INDEX_2024] = routes[INDEX_2024].replace(
+        old, old.replace(b">EX-4.1<", b">10-K<"))
+
+
+def test_second_row_typed_as_the_form_refuses_the_filing_on_failure(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    _ex4_typed_as_the_form(routes)
+    routes[_exhibit_url()] = b"<html><body><p>Part II &#0; of the report.</p></body></html>"
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
     assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
+    assert rep.exhibits_skipped == {}
+    assert "(typed 10-K, the filing's form)" in rep.refused_items[0]["error"]
+
+
+def test_second_row_typed_as_the_form_too_large_refuses_before_download(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000)
+    routes = _routes()
+    _ex4_typed_as_the_form(routes)
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"too_large": 1} and rep.exhibits_skipped == {}
+    assert fetcher.document_calls() == [INDEX_2024]
+
+
+def test_config_exhibit_floor_parameters_default_and_validate():
+    cfg = Config()
+    assert cfg.exhibit_refuse_types == ("EX-13",) and cfg.max_exhibit_loss_share == 0.10
+    assert Config(exhibit_refuse_types=[" ex-13 ", "EX-99"]).exhibit_refuse_types == (
+        "EX-13", "EX-99")
+    assert Config(exhibit_refuse_types=()).exhibit_refuse_types == ()
+    for bad in ("EX-13", ("",), (13,), None):
+        with pytest.raises(ValueError, match="exhibit_refuse_types"):
+            Config(exhibit_refuse_types=bad)
+    for bad in (-0.01, 1.5, True, "0.1", None):
+        with pytest.raises(ValueError, match="max_exhibit_loss_share"):
+            Config(max_exhibit_loss_share=bad)
+    assert Config(max_exhibit_loss_share=0).max_exhibit_loss_share == 0
+
+
+def _retype_ex4(routes: dict[str, bytes], new_type: bytes) -> None:
+    old = b'a10-kexhibit4109282024.htm</a></td>\n            <td scope="row">EX-4.1</td>'
+    routes[INDEX_2024] = routes[INDEX_2024].replace(
+        old, old.replace(b">EX-4.1<", b">" + new_type + b"<"))
+
+
+_BAD_EXHIBIT = b"<html><body><p>Annual report &#0; to the shareholders.</p></body></html>"
+
+
+@pytest.mark.parametrize("ex_type", [b"EX-13", b"ex-13.1", b"EX-13.01", b"EX-13 (a)"])
+def test_exhibit_of_a_refuse_type_refuses_the_filing(tmp_path, ex_type):
+    cfg, storage = _only_2024(tmp_path, max_exhibit_loss_share=1.0)
+    routes = _routes()
+    _retype_ex4(routes, ex_type)
+    routes[_exhibit_url()] = _BAD_EXHIBIT
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
+    assert rep.exhibits_skipped == {}
+    assert "Config.exhibit_refuse_types" in rep.refused_items[0]["error"]
+
+
+@pytest.mark.parametrize("ex_type", [b"EX-130", b"EX-1", b"EX-4.1"])
+def test_exhibit_of_another_type_is_still_left_out(tmp_path, ex_type):
+    cfg, storage = _only_2024(tmp_path, max_exhibit_loss_share=1.0)
+    routes = _routes()
+    _retype_ex4(routes, ex_type)
+    routes[_exhibit_url()] = _BAD_EXHIBIT
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.exhibits_skipped == {"replacement_chars": 1}
+
+
+def test_refuse_types_are_configurable(tmp_path):
+    cfg, storage = _only_2024(tmp_path, exhibit_refuse_types=("EX-4",), max_exhibit_loss_share=1.0)
+    routes = _routes()
+    routes[_exhibit_url()] = _BAD_EXHIBIT  # EX-4.1
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"replacement_chars": 1}
+    cfg, storage = _only_2024(tmp_path / "b", exhibit_refuse_types=(), max_exhibit_loss_share=1.0)
+    routes = _routes()
+    _retype_ex4(routes, b"EX-13")
+    routes[_exhibit_url()] = _BAD_EXHIBIT
+    assert _run(cfg, storage, fetcher=FakeFetcher(routes))[0].converted == 1
+
+
+def test_exhibit_of_a_refuse_type_too_large_refuses_before_download(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000, max_exhibit_loss_share=1.0)
+    routes = _routes()
+    _retype_ex4(routes, b"EX-13")
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"too_large": 1} and fetcher.document_calls() == [INDEX_2024]
+
+
+def _text_words(routes: dict[str, bytes]) -> dict[str, int]:
+    """Source words of each text document of the 2024 filing (what the pipeline converts)."""
+    from company_corpus.filings_md import parse_index_page
+
+    rows = parse_index_page(routes[INDEX_2024].decode(), base_url=BASE_2024)
+    return {r.name: convert_mod.visible_words(routes[r.url]) for r in rows
+            if r.name.endswith(".htm")}
+
+
+def test_exhibit_loss_share_by_words_refuses_the_filing(tmp_path, monkeypatch):
+    words = _text_words(_routes())
+    share = words[_EX4] / sum(words.values())
+    assert 0 < share < 0.10  # the default admits it (the left-out tests above)
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0,
+                              max_exhibit_loss_share=share - 1e-6,
+                              exhibit_loss_exempt_types=())  # the EX-4.1 counts
+    _lossy_exhibit(monkeypatch)
+    rep, _ = _run(cfg, storage)
+    assert rep.refused == {"exhibit_loss": 1} and rep.converted == 0
+    assert rep.exhibits_skipped == {}
+    message = rep.refused_items[0]["error"]
+    assert _EX4 in message and f"{share:.3f}" in message and "low_word_ratio" in message
+    trail = [json.loads(line) for line in cfg.discovery_errors_path.read_text().splitlines()]
+    assert [(r["status"], r["reason"]) for r in trail] == [("refused", "exhibit_loss")]
+
+
+def test_exhibit_loss_share_is_recorded_in_the_sidecar(tmp_path, monkeypatch):
+    words = _text_words(_routes())
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0,
+                              exhibit_loss_exempt_types=())  # the EX-4.1 counts
+    _lossy_exhibit(monkeypatch)
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 1
+    conversion = _sidecar(cfg, storage)["conversion"]
+    assert conversion["exhibit_loss_share"] == pytest.approx(words[_EX4] / sum(words.values()))
+    assert conversion["max_exhibit_loss_share"] == 0.10
+    assert conversion["exhibit_refuse_types"] == ["EX-13"]
+
+
+def test_exhibit_loss_share_counts_an_unparsed_exhibit_by_bytes(tmp_path):
+    # The EX-4.1 is too large (index Size 2.5 MB), so its words are never counted: its share is
+    # its bytes over all text documents' bytes (the others as fetched), here nearly 1.
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000,
+                              exhibit_loss_exempt_types=())  # the EX-4.1 counts
+    routes = _routes()
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"exhibit_loss": 1} and _exhibit_url() not in fetcher.calls
+    others = sum(len(routes[f"{BASE_2024}/{n}"]) for n in _text_words(routes) if n != _EX4)
+    share = 2_500_000 / (2_500_000 + others)
+    message = rep.refused_items[0]["error"]
+    assert f"{share:.3f}" in message and "too_large" in message and "bytes" in message
+
+
+def test_an_empty_exhibit_loses_no_words(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_exhibit_loss_share=0.0)
+    routes = _routes()
+    routes[_exhibit_url()] = b"<html><body>   </body></html>"
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.exhibits_skipped == {"empty": 1}
+    assert _sidecar(cfg, storage)["conversion"]["exhibit_loss_share"] == 0.0
+
+
+def test_config_exhibit_loss_exempt_types_default_and_validate():
+    assert Config().exhibit_loss_exempt_types == ("EX-10", "EX-4")
+    assert Config(exhibit_loss_exempt_types=[" ex-99 "]).exhibit_loss_exempt_types == ("EX-99",)
+    assert Config(exhibit_loss_exempt_types=()).exhibit_loss_exempt_types == ()
+    for bad in ("EX-10", ("",), (10,), None):
+        with pytest.raises(ValueError, match="exhibit_loss_exempt_types"):
+            Config(exhibit_loss_exempt_types=bad)
+
+
+@pytest.mark.parametrize("ex_type, exempt", [
+    (b"EX-10", True), (b"ex-10.11", True), (b"EX-4", True), (b"EX-4.1", True),
+    (b"EX-40", False), (b"EX-21", False)])
+def test_exhibit_of_an_exempt_type_is_left_out_without_counting_toward_the_loss(
+        tmp_path, ex_type, exempt):
+    cfg, storage = _only_2024(tmp_path, max_exhibit_loss_share=0.0)
+    routes = _routes()
+    _retype_ex4(routes, ex_type)
+    routes[_exhibit_url()] = _BAD_EXHIBIT
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    if exempt:  # still left out, visible and retryable, but loses nothing
+        assert rep.converted == 1 and rep.exhibits_skipped == {"replacement_chars": 1}
+        assert _sidecar(cfg, storage)["conversion"]["exhibit_loss_share"] == 0.0
+        assert _sidecar(cfg, storage)["conversion"]["exhibit_loss_exempt_types"] == [
+            "EX-10", "EX-4"]
+        assert _entry(storage)["reason"] == "replacement_chars"
+    else:
+        assert rep.refused == {"exhibit_loss": 1} and rep.converted == 0
+
+
+def test_exempt_types_match_like_refuse_types_never_the_xbrl_exhibits():
+    # EX-101.* rows are never text documents; the rule must not match them all the same.
+    match = pipeline_mod._type_matches
+    prefixes = Config().exhibit_loss_exempt_types
+    for t in ("EX-10", "ex-10.11", "EX-10 (a)", "EX-4", "EX-4.1"):
+        assert match(t, prefixes), t
+    for t in ("EX-101", "EX-101.INS", "EX-101.SCH", "EX-40", "EX-104", "EX-21"):
+        assert not match(t, prefixes), t
+
+
+def test_an_exempt_too_large_exhibit_does_not_count_by_bytes(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000)  # EX-4.1, 2.5 MB
+    routes = _routes()
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.exhibits_skipped == {"too_large": 1}
+
+
+def test_refuse_types_win_over_the_exemption(tmp_path):
+    cfg, storage = _only_2024(tmp_path, exhibit_refuse_types=("EX-4",),
+                              max_exhibit_loss_share=1.0)
+    routes = _routes()
+    routes[_exhibit_url()] = _BAD_EXHIBIT  # EX-4.1: both refused and exempt
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"replacement_chars": 1}
+
+
+# ---- fix wave 2 ----
+
+def test_an_empty_second_row_typed_as_the_form_is_left_out(tmp_path):
+    # Nothing is lost: it is left out and notified, as any empty exhibit.
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    _ex4_typed_as_the_form(routes)
+    routes[_exhibit_url()] = b"<html><body>   </body></html>"
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.exhibits_skipped == {"empty": 1}
+    assert _entry(storage)["reason"] == "empty"
+
+
+def test_a_type_prefix_matches_unless_a_digit_follows():
+    match = pipeline_mod._type_matches
+    for t in ("EX-10", "EX-10A", "ex-10.1", "EX-10(a)", "EX-10 (a)", "EX-10-K", "EX-10_1"):
+        assert match(t, ("EX-10",)), t
+    for t in ("EX-101", "EX-101.INS", "EX-104", "EX-1", "EX-21"):
+        assert not match(t, ("EX-10",)), t
+    assert match("EX-13A", ("EX-13",)) and not match("EX-130", ("EX-13",))
+    assert match("EX-4(ll)", ("EX-4",)) and not match("EX-40", ("EX-4",))
+
+
+@pytest.mark.parametrize("name", ["exhibit_refuse_types", "exhibit_loss_exempt_types"])
+def test_type_prefixes_must_end_alphanumeric_and_are_deduplicated(name):
+    for bad in (("EX-",), ("EX-10.",), ("EX-13", "EX-4(")):
+        with pytest.raises(ValueError, match=name):
+            Config(**{name: bad})
+    assert getattr(Config(**{name: ("EX-10", "ex-10 ", "EX-4", "EX-10")}), name) == (
+        "EX-10", "EX-4")
+
+
+def test_each_left_out_exhibit_records_its_share_counted_or_exempt(tmp_path, monkeypatch):
+    words = _text_words(_routes())
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0)
+    _lossy_exhibit(monkeypatch)  # the EX-4.1, exempt by default
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 1
+    conversion = _sidecar(cfg, storage)["conversion"]
+    (entry,) = conversion["skipped"]
+    assert entry["share"] == pytest.approx(words[_EX4] / sum(words.values()))
+    assert (entry["share_unit"], entry["counted"]) == ("words", False)
+    assert conversion["exhibit_loss_share"] == 0.0
+    assert isinstance(conversion["exhibit_loss_share"], float)
+
+
+def test_a_too_large_exhibit_records_its_share_by_bytes(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000, max_exhibit_loss_share=1.0,
+                              exhibit_loss_exempt_types=())
+    routes = _routes()
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    _run(cfg, storage, fetcher=FakeFetcher(routes))
+    conversion = _sidecar(cfg, storage)["conversion"]
+    (entry,) = conversion["skipped"]
+    assert (entry["share_unit"], entry["counted"]) == ("bytes", True)
+    assert conversion["exhibit_loss_share"] == pytest.approx(entry["share"])
+
+
+def test_exhibit_loss_share_is_a_float_with_nothing_left_out(corpus):
+    cfg, storage = corpus
+    _run(cfg, storage)
+    rec = next(r for r in storage.load_manifest(CIK).values() if r.accession == ACC_2024)
+    share = json.loads((cfg.data_dir / rec.sections_path).read_text())[
+        "conversion"]["exhibit_loss_share"]
+    assert share == 0.0 and isinstance(share, float)

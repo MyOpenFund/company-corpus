@@ -137,13 +137,21 @@ export COMPANY_CORPUS_CONTACT="you@example.com"   # required before any live cra
 ```
 
 `filings-markdown` refuses a filing (nothing written, counted under `refused=`, in the
-error trail with `status: refused`, and as a local refusal of the run) when one of its
-documents converts to fewer than `Config.conversion_min_word_ratio` (default `0.98`) of the
+error trail with `status: refused`, and as a local refusal of the run, retried by the next run)
+when its primary document converts to fewer than `Config.conversion_min_word_ratio` (default `0.98`) of the
 source's visible words with more than `Config.conversion_missing_words_tolerance` (default `20`)
 words missing, holds more than `Config.conversion_max_replacement_chars` (default `0`)
-undecodable characters (text documents), is an HTML document over `Config.max_html_bytes` (default
-`20_000_000`, checked against the index Size before downloading, never truncated), or when its
-primary document is empty; an empty exhibit is left out (`kept: skipped`, `reason: empty`).
+undecodable characters, is an HTML document over `Config.max_html_bytes` (default
+`64_000_000`, checked against the index Size before downloading, never truncated), or is empty.
+An exhibit failing one of those checks is left out instead (`kept: skipped`, `reason` = the
+check, counted as `exhibits_skipped`, one warning row in the error trail) and the filing is
+written without it; `--only-skipped-exhibits` re-converts just those filings after a fix.
+Two floors refuse the filing all the same: an exhibit of a type in `Config.exhibit_refuse_types`
+(default `("EX-13",)`, the annual report) fails like a primary, and the filing is refused
+(`exhibit_loss`) when its left-out exhibits hold more than `Config.max_exhibit_loss_share`
+(default `0.10`) of its source words (bytes for an exhibit never parsed); exhibits of
+`Config.exhibit_loss_exempt_types` (default `("EX-10", "EX-4")`) are left out without counting. A row typed as the
+form is never an exhibit.
 It stops after `Config.filings_md_max_consecutive_errors` (default `20`) consecutive network or
 unexpected errors (an EDGAR block must not burn the whole run; exit 1, the reason in the run
 report's fatal text): an issuer whose submissions JSON fails counts once, and a 404 or an

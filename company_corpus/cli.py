@@ -921,7 +921,8 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
     rep = markdown_universe(ciks, scope=scope, year_min=year_min, year_max=year_max,
                             dry_run=dry_run, limit=args.limit, config=cfg,
                             run_id=_run_id(args), progress_every=args.progress_every,
-                            overwrite=args.overwrite)
+                            overwrite=args.overwrite,
+                            only_skipped_exhibits=args.only_skipped_exhibits)
     mode = "DRY-RUN (nothing written)" if dry_run else "WROTE"
     print(f"filings-markdown [{mode}] — converted={rep.converted} skipped={rep.skipped} "
           f"would-convert={rep.would_convert} refused={rep.refused_total} "
@@ -932,6 +933,9 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
     if rep.refused:
         print("  refused: " + " ".join(f"{k}={v}" for k, v in sorted(rep.refused.items()))
               + (" (see discovery_errors.jsonl)" if not dry_run else ""))
+    if rep.exhibits_skipped:
+        print("  exhibits skipped: " + " ".join(
+            f"{k}={v}" for k, v in sorted(rep.exhibits_skipped.items())))
     if rep.error_items:
         print(f"  errors logged: {len(rep.error_items)} (see discovery_errors.jsonl)")
     if rep.trail_write_failures:
@@ -940,6 +944,12 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
     report = getattr(args, "report", None)
     if report is not None:
         report.details = {"filings_markdown": {"refused": dict(sorted(rep.refused.items())),
+                                               "exhibits_skipped": dict(sorted(
+                                                   rep.exhibits_skipped.items())),
+                                               "exhibits_skipped_total": sum(
+                                                   rep.exhibits_skipped.values()),
+                                               "exhibits_skipped_items":
+                                                   rep.exhibits_skipped_items,
                                                "requests": rep.requests,
                                                "bytes_fetched": rep.bytes_fetched,
                                                "markdown_bytes": rep.markdown_bytes,
@@ -1683,6 +1693,10 @@ def build_parser() -> argparse.ArgumentParser:
     fm.add_argument("--overwrite", action="store_true",
                     help="re-convert filings that are already up to date (still durable; the "
                          "original HTML is still never stored)")
+    fm.add_argument("--only-skipped-exhibits", action="store_true", dest="only_skipped_exhibits",
+                    help="re-convert only the filings whose inventory has an exhibit left out "
+                         "(too_large, low_word_ratio, replacement_chars), up to date or not: "
+                         "the retry after a converter fix")
     fm.add_argument("--progress-every", type=_positive_int, default=50, dest="progress_every",
                     help="print a progress line to stderr every N filings walked (default 50)")
     fm.add_argument("--write", action="store_true",
