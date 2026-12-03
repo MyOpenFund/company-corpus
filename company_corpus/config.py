@@ -216,8 +216,10 @@ class Config:
     #: the HTML parser introduced (bytes the charset rule could not decode; a NUL byte, ``&#0;``,
     #: an out-of-range or a lone surrogate numeric reference; a surrogate PAIR of references is
     #: combined first). Not counted since 0.6.1: a U+FFFD the HTML source writes itself
-    #: (``&#65533;``, ``&#xFFFD;``, or a literal one when the HTML decodes strictly; Pulte's
-    #: OCR'd signature line), see ``filings_md.convert.written_replacement_chars``.
+    #: (``&#65533;``, ``&#xFFFD;``, or a literal one when the HTML decodes strictly as UTF-8;
+    #: Pulte's OCR'd signature line): it is marked before the conversion and restored after,
+    #: so it is kept where visible and never hides one of ours
+    #: (``filings_md.convert.mark_written_replacements``).
     #: 0 fails closed on the counted ones; measure the ``replacement_chars`` refusals on a pilot run
     #: over older years before the full run. Must be an int >= 0.
     conversion_max_replacement_chars: int = 0

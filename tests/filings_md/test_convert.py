@@ -380,3 +380,48 @@ def test_a_literal_replacement_character_after_a_lossy_decode_is_still_counted()
     with pytest.raises(ConversionRefused) as e:
         convert_document("x.htm", html, **KW)
     assert e.value.reason == "replacement_chars"
+
+
+# ---- fix wave 2: a written U+FFFD is marked, not subtracted ----
+
+_W = " ".join(f"w{i}" for i in range(300))
+
+
+@pytest.mark.parametrize("html", [
+    # a U+FFFD written where the conversion drops it must not cancel one we made in the text
+    f"<html><body><!-- &#65533; --><p>{_W} bad\x00char</p></body></html>",
+    f"<html><body><div style='display:none'>&#65533;</div><p>{_W} bad&#0;char</p></body></html>",
+    f"<html><head><script>var a='&#65533;';</script></head><body><p>{_W} bad&#55349;char</p>"
+    "</body></html>",
+    f"<html><body><p title='&#xFFFD;'>{_W} bad\x00char</p></body></html>",
+    f"<html><head><title>&#65533;</title></head><body><p>{_W} bad\x00char</p></body></html>",
+    f"<html><body><ix:header>��</ix:header><p>{_W} bad\x00char</p></body></html>",
+    f"<html><body><p>{_W} <a href='http://x/?a=&#65533;'>link</a> bad\x00char</p></body></html>",
+    f"<html><body><p>{_W} sig&#65533;line bad\x00char</p></body></html>",
+])
+def test_a_written_replacement_character_never_hides_one_we_made(html):
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("x.htm", html.encode(), **KW)
+    assert e.value.reason == "replacement_chars" and e.value.replacement_chars == 1
+
+
+@pytest.mark.parametrize("written", ["&#65533;", "&#XfffD;", "&#65533 ", "�"])
+def test_a_visible_written_replacement_character_is_kept_in_the_markdown(written):
+    out = convert_document("x.htm", f"<html><body><p>{_W} sig{written}line</p></body></html>"
+                           .encode(), **KW)
+    assert out.markdown.count("�") == 1 and out.ratio == 1.0
+
+
+def test_a_written_replacement_character_is_marked_in_any_declared_charset():
+    html = ('<html><head><meta charset="windows-1252"></head><body><p>caf\xe9 sig&#65533;line'
+            '</p></body></html>').encode("cp1252")
+    out = convert_document("x.htm", html, **KW)
+    assert "café" in out.markdown and out.markdown.count("�") == 1
+
+
+def test_the_marker_never_collides_with_the_source():
+    # The source holds the first private-use characters, as characters and as references.
+    html = ("<html><body><p>a  b &#57345; c &#xE002; d &#65533; e</p></body></html>")
+    out = convert_document("x.htm", html.encode(), **KW)
+    assert out.markdown.count("�") == 1
+    assert "" in out.markdown and "" in out.markdown and "" in out.markdown

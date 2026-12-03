@@ -580,21 +580,22 @@ def _decode(html: bytes) -> str:
     return _decode_checked(html)[0]
 
 
-def _decode_checked(html: bytes) -> tuple[str, bool]:
-    """The decoded text (see the module docstring) and whether the decode was lossless (a
-    strict decode: every U+FFFD of the text is then the source's own)."""
+def _decode_checked(html: bytes) -> tuple[str, str | None]:
+    """The decoded text (see the module docstring) and the codec of a lossless (strict) decode,
+    whose every U+FFFD is the source's own; None after the lossy windows-1252 fallback."""
     m = _DECLARED.search(html[:4096])
     if m:
         try:
             info = codecs.lookup((m.group(1) or m.group(2)).decode("ascii").lower())
             if getattr(info, "_is_text_encoding", True) and info.name not in _NOT_CHARSETS:
-                return html.decode(_HTML_CHARSETS.get(info.name, info.name)), True
+                codec = codecs.lookup(_HTML_CHARSETS.get(info.name, info.name)).name
+                return html.decode(codec), codec
         except (LookupError, UnicodeError):
             pass  # unknown codec name or wrong declaration: treated as undeclared
     try:
-        return html.decode("utf-8"), True
+        return html.decode("utf-8"), "utf-8"
     except UnicodeDecodeError:
-        return html.decode("cp1252", errors="replace"), False
+        return html.decode("cp1252", errors="replace"), None
 
 
 _VOID = frozenset({"br", "hr", "img", "input", "col", "area", "meta", "link", "wbr"})

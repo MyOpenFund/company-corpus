@@ -44,7 +44,9 @@ Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FIL
   references still become a counted U+FFFD. Live path included.
 - **`replacement_chars` counts only the U+FFFD we introduce.** A U+FFFD the HTML source writes
   itself (`&#65533;`, `&#xFFFD;`, or a literal one after a strict decode; Pulte's OCR'd
-  signature line) is no longer counted (`filings_md.convert.written_replacement_chars`).
+  signature line) is no longer counted: it is marked before the conversion and restored in the
+  Markdown (`filings_md.convert.mark_written_replacements`), so one written in a comment, an
+  attribute or hidden content never hides a U+FFFD we made.
 - A conversion error that is not a refusal names the document (trail URL and message prefix).
 
 Refused and failed filings are not up to date: the next `filings-markdown --write` retries them.
