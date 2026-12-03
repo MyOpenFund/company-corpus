@@ -27,7 +27,7 @@ contract test.
 | `live.filings` | `fetch_submissions(cik, sec, *, max_age_s, now)`, `list_filings(archive, *, forms, period_from, period_to)` -> `FilingRef` | 1 + pages |
 | `live.issuer` | `issuer_tables(cik, sec, *, config, now, positions_from, positions_to, facts_max_age_s, submissions_max_age_s, positions_forms=POSITIONS_FORMS)` -> `IssuerTables` (`entity_observations`, `fundamentals`, `filings`, `filing_statements` as Arrow tables typed by the contracts, `latest_filing`, `counters`) | 2 + pages + 3 per filing |
 | `live.positions` | `filing_positions(ref, sec, *, counters=None, max_schemas=4)`: the FSDS-shaped statement rows of one filing | 3 (+ schemas) |
-| `live.documents` | `filing_document(ref, sec, *, max_html_bytes=20_000_000)` -> `FilingDocument` (Markdown + Item `sections`), `html_to_markdown`, `find_sections`, `priority_sections` | 1 or 2 |
+| `live.documents` | `filing_document(ref, sec, *, max_html_bytes=64_000_000)` -> `FilingDocument` (Markdown + Item `sections`), `html_to_markdown`, `find_sections`, `priority_sections` | 1 or 2 |
 
 `SecClient` keeps no cache: `max_age_s` is a hint for a caching wrapper the caller puts in front
 of it (any object with `get_bytes`). Filing files are immutable and always fetched with
@@ -82,8 +82,9 @@ or `..`) and `DocumentTooLarge`.
   embedded in the `.xsd` (at most `max_schemas`, default 4). A ten-year window of 10-K and 10-Q
   filings is about 120 requests, about 25 s at 5 requests per second.
 * **Documents**: the primary document only (plus its filing index when `primary_document` is
-  unknown). Documents over `max_html_bytes` (20 MB by default) are refused before parsing.
-  Measured on real 10-Ks (eight issuers, 2.0 to 12.9 MB of HTML): 0.6 to 5.5 s and at most
-  320 MB peak RSS per document; the synthetic worst case under the 20 MB cap (nested layout
-  tables) is about 45 s and over 1 GB. Run conversions off the request thread and size the
+  unknown). Documents over `max_html_bytes` (64 MB by default since 0.6.1, 20 MB before) are
+  refused before parsing. Measured on real 10-Ks (eight issuers, 2.0 to 12.9 MB of HTML): 0.6
+  to 5.5 s and at most 320 MB peak RSS per document; the 26 MB iXBRL 10-Ks of AEP and AIG: 7 to
+  9 s and about 450 MB; that AEP document doubled (52 MB): 27 s and about 730 MB. The synthetic
+  worst case under the former 20 MB cap (nested layout tables) is about 45 s and over 1 GB. Run conversions off the request thread and size the
   cap to the host's memory.

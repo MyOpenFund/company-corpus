@@ -14,6 +14,7 @@ from company_corpus.config import Config
 from company_corpus.filings_md import convert as convert_mod
 from company_corpus.filings_md import pipeline as pipeline_mod
 from company_corpus.filings_md.pipeline import MarkdownReport, markdown_universe
+from company_corpus.live.documents import MAX_HTML_BYTES
 from company_corpus.lock import corpus_lock
 from company_corpus.models import FilingRecord
 from company_corpus.storage import Storage
@@ -318,7 +319,8 @@ def test_config_thresholds_reach_conversion_and_sidecar(tmp_path):
 
 def test_config_validates_the_conversion_parameters():
     assert Config().conversion_min_word_ratio == 0.98
-    assert Config().max_html_bytes == 20_000_000
+    # 64 MB: the 22-26 MB iXBRL 10-Ks of large issuers (AEP, AIG) fit with margin.
+    assert Config().max_html_bytes == 64_000_000 == MAX_HTML_BYTES
     for bad in (0.0, -0.1, 1.5):
         with pytest.raises(ValueError, match="conversion_min_word_ratio"):
             Config(conversion_min_word_ratio=bad)

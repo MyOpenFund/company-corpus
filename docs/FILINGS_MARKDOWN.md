@@ -106,7 +106,7 @@ was public earlier than it was.
 |---|---|---|
 | A document's Markdown has fewer than this share of the source's visible words **and** more than `conversion_missing_words_tolerance` words are missing | `Config.conversion_min_word_ratio` (`0.98`; real 10-Ks measure 0.997–1.000) and `Config.conversion_missing_words_tolerance` (`20`: an absolute tolerance, so a short EX-31 at 0.989 is not refused) | the filing is refused (`low_word_ratio`) |
 | A document's Markdown holds more than this many U+FFFD (bytes the charset rule could not decode, a U+FFFD of the source itself — literal or `&#65533;` — or one the HTML parser makes from a NUL byte, `&#0;` or an out-of-range or surrogate numeric reference; the word ratio cannot see them: a text's is 1.0 by construction, an HTML's compares two texts that carry the same ones). `0` fails closed on all of them: check the `replacement_chars` refusals of a pilot run over older years before the full run | `Config.conversion_max_replacement_chars` (`0`) | the filing is refused (`replacement_chars`) |
-| An HTML document is larger than this (checked against the index Size before downloading) | `Config.max_html_bytes` (`20_000_000`) | refused, never truncated |
+| An HTML document is larger than this (checked against the index Size before downloading) | `Config.max_html_bytes` (`64_000_000`) | refused, never truncated |
 | The primary document is empty, or no primary is found | — | refused |
 | An exhibit is empty | — | left out (`kept: skipped`, `reason: empty`) |
 

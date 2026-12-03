@@ -142,7 +142,7 @@ documents converts to fewer than `Config.conversion_min_word_ratio` (default `0.
 source's visible words with more than `Config.conversion_missing_words_tolerance` (default `20`)
 words missing, holds more than `Config.conversion_max_replacement_chars` (default `0`)
 undecodable characters (text documents), is an HTML document over `Config.max_html_bytes` (default
-`20_000_000`, checked against the index Size before downloading, never truncated), or when its
+`64_000_000`, checked against the index Size before downloading, never truncated), or when its
 primary document is empty; an empty exhibit is left out (`kept: skipped`, `reason: empty`).
 It stops after `Config.filings_md_max_consecutive_errors` (default `20`) consecutive network or
 unexpected errors (an EDGAR block must not burn the whole run; exit 1, the reason in the run

@@ -7,9 +7,11 @@ declaration; a declared Latin-1 is read as windows-1252 and a declared UTF-16 as
 does, whatever the spelling of the name); with none, or when the declared one fails, UTF-8,
 falling back to cp1252 when UTF-8 fails. Empty or unparseable HTML
 gives an empty Markdown. Documents larger than ``max_html_bytes`` are refused
-(:class:`DocumentTooLarge`) before any parsing. Measured worst case under the default 20 MB cap:
+(:class:`DocumentTooLarge`) before any parsing. Measured worst case under the former 20 MB cap:
 about 45 s and over 1 GB on nested layout tables (synthetic). Real 10-Ks (A6, eight issuers,
-2.0 to 12.9 MB of HTML): 0.6 to 5.5 s and at most 320 MB peak RSS per document. The HTML is
+2.0 to 12.9 MB of HTML): 0.6 to 5.5 s and at most 320 MB peak RSS per document; the 26 MB iXBRL
+10-Ks of AEP and AIG (the reason for the 64 MB default): 7 to 9 s and about 450 MB; that AEP
+document doubled (52 MB): 27 s and about 730 MB. The HTML is
 then cleaned and reduced before MarkItDown, which bounds its cost on table-dense filings:
 
 * hidden content is dropped: the inline-XBRL ``ix:header`` block, elements with the ``hidden``
@@ -88,8 +90,9 @@ from bs4 import BeautifulSoup
 from .filings import FilingRef
 from .sec import SecGet
 
-#: Default for ``max_html_bytes``: the largest primary document converted.
-MAX_HTML_BYTES = 20_000_000
+#: Default for ``max_html_bytes``: the largest primary document converted (see the module
+#: docstring for the measured costs).
+MAX_HTML_BYTES = 64_000_000
 
 _HTML_SUFFIXES = (".htm", ".html")
 _KEPT_ATTRIBUTES = frozenset({"href", "colspan", "rowspan", "src", "alt", "start"})
