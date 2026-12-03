@@ -51,6 +51,18 @@ How each document is read:
 - Parts of a split complete submission: HTML when the body opens an HTML document (same
   openers), else text. `<TABLE> <S> <C>` (the EX-27 layout) is text, never HTML.
 - Text keeps its words verbatim; its newlines are normalised to `\n`.
+- HTML characters XML cannot hold (C0 controls but tab, newline and carriage return; U+FFFE,
+  U+FFFF), raw or as numeric references, are mapped right after the parse
+  (`live.documents.CONTROL_CHARACTER_MAP`): Word's non-breaking hyphen U+001E becomes `-`, its
+  optional hyphen U+001F nothing, U+000B/U+000C a space, the others nothing. Before 0.6.1
+  they failed the whole filing (`ValueError: All strings must be XML compatible`).
+- Blank separators keep their word break: a whitespace-only `<b>`/`<i>`/`<sup>`/`<a>`… or a
+  blank `<div>`/`<p>` becomes a space, and other whitespace at an inline element's edge
+  (`&nbsp;`) a plain space. MarkItDown dropped them and joined the words around them
+  (General Mills' 10-Ks, whose words are split by inline-block `<div>&nbsp;</div>`, measured 0.64
+  before 0.6.1).
+- A conversion error that is not a refusal names the document (its URL in the trail, its name
+  before the message), not only the filing's index page.
 
 ## What it writes
 
@@ -65,14 +77,17 @@ Under the record's raw directory (`raw/<cik>/A1/<year>/`), atomically and durabl
  "form": "10-K",
  "sections": [{"name": "Item 1A", "kind": "item", "start": 21000, "end": 107769, "source": "aapl-20240928.htm"}],
  "sources": [{"name": "...", "type": "10-K", "description": "...", "url": "...", "sha256": "...", "bytes": 1503900}],
- "conversion": {"package_version": "0.6.0", "min_word_ratio": 0.98, "ratios": {"aapl-20240928.htm": 0.9972}},
+ "conversion": {"package_version": "0.6.1", "min_word_ratio": 0.98, "ratios": {"aapl-20240928.htm": 0.9972},
+                "skipped": [{"name": "a10-kexhibit4109282024.htm", "type": "EX-4.1", "reason": "low_word_ratio", "ratio": 0.975}]},
  "accepted_at": "2024-11-01T06:01:36-04:00"}
 ```
 
 `sections` tile the Markdown with no gap and no overlap; `start`/`end` are Python code-point
 offsets, `end` exclusive. Read the files as UTF-8 with `newline=""` (no newline translation), or
 the offsets shift; the Markdown holds `\n` newlines only. `conversion` also records
-`missing_words_tolerance` and `max_replacement_chars`. `kind` is `item` (every 10-K Item, `Item 1` … `Item 16`), `exhibit`
+`missing_words_tolerance`, `max_replacement_chars` and `skipped`: the exhibits left out
+(`name`, `type`, `reason`, plus `ratio` for `low_word_ratio` and `replacement_chars` for
+`replacement_chars`; `[]` when none; absent from sidecars written before 0.6.1). `kind` is `item` (every 10-K Item, `Item 1` … `Item 16`), `exhibit`
 (named by its EDGAR type, `EX-13`, `EX-10.1`; a repeated type gets `#2`, `#3`) or `other` (text
 between Items, named `Other`).
 
@@ -81,8 +96,10 @@ The manifest row then offers the Markdown first (`local_path` = the `.md`, `mime
 `sections_path`, `sections_sha256`, `accepted_at` (written as `null` when unknown, on a Markdown
 row only), `primary_sha256` (when known) and `sources`, the inventory of **every** document of
 the filing: `{seq, type, name, url, sha256, bytes, kept, reason}`, `kept` = `markdown` or
-`skipped`; `sha256` is set for every document that was fetched (the complete submission
-included). Rows without Markdown are unchanged.
+`skipped`; `reason` is set on an exhibit left out (`empty`, `too_large`, `low_word_ratio`,
+`replacement_chars`, see below), with `ratio` or `replacement_chars` when measured, and null
+otherwise; `sha256` is set for every document that was fetched (the complete submission
+included; an exhibit left out as `too_large` by its index Size is not fetched). Rows without Markdown are unchanged.
 
 The parts of a split complete submission (before ~2001) have an **empty `url`**: they have no
 URL of their own, their source is the complete submission (the `.txt` row of the same
@@ -104,14 +121,21 @@ was public earlier than it was.
 
 | Check | Parameter (default) | Outcome |
 |---|---|---|
-| A document's Markdown has fewer than this share of the source's visible words **and** more than `conversion_missing_words_tolerance` words are missing | `Config.conversion_min_word_ratio` (`0.98`; real 10-Ks measure 0.997–1.000) and `Config.conversion_missing_words_tolerance` (`20`: an absolute tolerance, so a short EX-31 at 0.989 is not refused) | the filing is refused (`low_word_ratio`) |
-| A document's Markdown holds more than this many U+FFFD (bytes the charset rule could not decode, a U+FFFD of the source itself — literal or `&#65533;` — or one the HTML parser makes from a NUL byte, `&#0;` or an out-of-range or surrogate numeric reference; the word ratio cannot see them: a text's is 1.0 by construction, an HTML's compares two texts that carry the same ones). `0` fails closed on all of them: check the `replacement_chars` refusals of a pilot run over older years before the full run | `Config.conversion_max_replacement_chars` (`0`) | the filing is refused (`replacement_chars`) |
-| An HTML document is larger than this (checked against the index Size before downloading) | `Config.max_html_bytes` (`64_000_000`) | refused, never truncated |
+| A document's Markdown has fewer than this share of the source's visible words **and** more than `conversion_missing_words_tolerance` words are missing | `Config.conversion_min_word_ratio` (`0.98`; real 10-Ks measure 0.997–1.000) and `Config.conversion_missing_words_tolerance` (`20`: an absolute tolerance, so a short EX-31 at 0.989 is not refused) | primary: the filing is refused (`low_word_ratio`); exhibit: left out (`kept: skipped`, `reason: low_word_ratio`, `ratio`) |
+| A document's Markdown holds more than this many U+FFFD (bytes the charset rule could not decode, a U+FFFD of the source itself — literal or `&#65533;` — or one the HTML parser makes from a NUL byte, `&#0;` or an out-of-range or surrogate numeric reference; the word ratio cannot see them: a text's is 1.0 by construction, an HTML's compares two texts that carry the same ones). `0` fails closed on all of them: check the `replacement_chars` refusals of a pilot run over older years before the full run | `Config.conversion_max_replacement_chars` (`0`) | primary: the filing is refused (`replacement_chars`); exhibit: left out (`reason: replacement_chars`, `replacement_chars` = the count) |
+| An HTML document is larger than this (checked against the index Size before downloading) | `Config.max_html_bytes` (`64_000_000`, 20 MB before 0.6.1; the 22–26 MB iXBRL 10-Ks of AEP and AIG convert in 7–9 s at about 450 MB peak RSS) | never truncated. Primary: the filing is refused (`too_large`) before any download; exhibit: left out (`reason: too_large`), not downloaded when its index Size says so |
 | The primary document is empty, or no primary is found | — | refused |
 | An exhibit is empty | — | left out (`kept: skipped`, `reason: empty`) |
 
 A refused filing writes nothing, is named in the error trail (`discovery_errors.jsonl`) with its
-reason, and counts as a local refusal of the run (`docs_failed`, exit code per the README).
+reason, and counts as a local refusal of the run (`docs_failed`, exit code per the README). It
+is not up to date, so the next `filings-markdown --write` tries it again (as it does a filing
+that failed with an error).
+
+An exhibit left out is not a refusal: the filing is written without it (no section, not in the
+sidecar's `sources`), and the run counts it by reason: `exhibits skipped: <reason>=<n>` under
+the summary line and `details.filings_markdown.exhibits_skipped` in the run report. Before 0.6.1
+any `too_large`, `low_word_ratio` or `replacement_chars` exhibit refused the whole filing.
 
 A filing whose Markdown has no Item section at all (a layout the Item rules do not recognise)
 is still written, and counted: `no-items=` on the summary line, `details.filings_markdown.no_items`

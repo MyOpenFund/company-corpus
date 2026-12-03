@@ -1,0 +1,27 @@
+# Changelog
+
+## 0.6.1
+
+Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FILINGS_MARKDOWN.md).
+
+- **XML-incompatible characters** (C0 controls, U+FFFE/U+FFFF; raw or as numeric references
+  such as Word's `&#30;` non-breaking hyphen and `&#x1f;` optional hyphen) no longer fail the
+  whole filing with `ValueError: All strings must be XML compatible`: they are mapped right after
+  the HTML parse (`live.documents.CONTROL_CHARACTER_MAP`), before both word counts and the
+  Markdown. Affects `html_to_markdown` and `filing_document` too.
+- **Blank separators keep their word break.** A whitespace-only `<b>`/`<i>`/`<sup>`/`<a>`… or a
+  blank `<div>`/`<p>` becomes a space, and other whitespace at an inline element's edge a plain
+  space: MarkItDown dropped them and joined the words around them (General Mills' 10-Ks: word
+  ratio 0.64 → 1.000; exhibits at 0.975–0.979 → 1.000). The Markdown of documents without such
+  elements is unchanged.
+- **`max_html_bytes` defaults to 64 MB** (`Config.max_html_bytes`, `live.documents.MAX_HTML_BYTES`;
+  was 20 MB), admitting the 22–26 MB iXBRL 10-Ks of large issuers (AEP, AIG: 7–9 s, ~450 MB
+  peak RSS each).
+- **An exhibit that fails conversion is left out, not its filing.** `too_large`,
+  `low_word_ratio` and `replacement_chars` on a non-primary document now skip it: its `sources`
+  entry says `kept: skipped` with the `reason` (and `ratio` or `replacement_chars`), the sidecar
+  lists it under `conversion.skipped`, and the run counts `exhibits_skipped` by reason (summary
+  line and run report). The primary document still refuses the filing.
+- A conversion error that is not a refusal names the document (trail URL and message prefix).
+
+Refused and failed filings are not up to date: the next `filings-markdown --write` retries them.
