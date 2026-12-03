@@ -47,6 +47,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -175,11 +176,19 @@ class _CountingFetcher:
         return self.get(url, **kw).json()
 
 
+def _sec_bucket(url: str) -> str:
+    """The throttle bucket of ``url``: ``sec.gov`` for any SEC host, else its host."""
+    host = urlsplit(url).netloc.lower()
+    return "sec.gov" if host == "sec.gov" or host.endswith(".sec.gov") else host
+
+
 def _run_fetcher(config: Config, *, workers: int):
-    """The run's own fetcher: one for all workers (``thread_safe``: the per-host spacing of
+    """The run's own fetcher: one for all workers (``thread_safe``: the spacing of
     ``Config.requests_per_second`` holds across threads, so the run keeps one SEC budget and one
-    User-Agent), with a connection pool as large as the workers."""
-    fetcher = Fetcher(config, thread_safe=True)
+    User-Agent), with a connection pool as large as the workers. Every ``*.sec.gov`` host is one
+    bucket (:func:`_sec_bucket`): the SEC's limit is per requester, so ``www.sec.gov`` documents
+    and ``data.sec.gov`` submissions JSON share the budget instead of each having its own."""
+    fetcher = Fetcher(config, thread_safe=True, throttle_key=_sec_bucket)
     session = getattr(fetcher, "session", None)
     if workers > _POOL_DEFAULT and session is not None:  # else urllib3 drops connections
         adapter = requests.adapters.HTTPAdapter(pool_maxsize=workers)

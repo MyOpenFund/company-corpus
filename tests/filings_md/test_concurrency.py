@@ -114,6 +114,29 @@ def test_the_pipeline_fetcher_spaces_requests_across_threads(monkeypatch):
     assert min(b - a for a, b in zip(sent, sent[1:], strict=False)) >= delay / 2
 
 
+def test_the_sec_hosts_share_one_budget(monkeypatch):
+    """www.sec.gov (documents) and data.sec.gov (submissions JSON) are one requester for the
+    SEC: their requests are spaced together, not 8 per second each."""
+    delay = 0.02
+    monkeypatch.setattr(Config, "min_delay_seconds", property(lambda self: delay))
+    monkeypatch.setattr(pipeline_mod, "Fetcher",
+                        lambda config, **kw: _Stamped(config, session=_Session(), **kw))
+    f = pipeline_mod._run_fetcher(Config(), workers=4)
+    urls = iter(["https://www.sec.gov/Archives/x", "https://data.sec.gov/submissions/x.json"]
+                * 10)
+    lock = threading.Lock()
+
+    def get():
+        with lock:
+            url = next(urls)
+        f.get(url)
+
+    _hammer(4, 5, get)
+    released = sorted(f.released)
+    assert len(released) == 20
+    assert min(b - a for a, b in zip(released, released[1:], strict=False)) >= delay - 1e-6
+
+
 def test_the_connection_pool_grows_with_the_workers():
     def pool(workers):
         session = pipeline_mod._run_fetcher(Config(), workers=workers).session

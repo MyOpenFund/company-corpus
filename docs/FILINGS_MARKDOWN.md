@@ -208,9 +208,11 @@ converts N filings at once. EDGAR latency bounds a sequential run (about 1.8 req
 of the 8 allowed, Python at a quarter of one core), so 4 workers make a run about 3–4 times
 faster on the same budget. `--workers 1` is the sequential run, byte for byte.
 
-- **One SEC budget.** The workers share one fetcher (`Fetcher(thread_safe=True)`): the per-host
-  spacing of `Config.requests_per_second` (default 8, at most the SEC's 10 per second, which is
-  per user and IP) holds across threads, under one User-Agent. Retries and `Retry-After` stay
+- **One SEC budget.** The workers share one fetcher (`Fetcher(thread_safe=True)`): the spacing
+  of `Config.requests_per_second` (default 8, at most the SEC's 10 per second, which is per user
+  and IP) holds across threads, under one User-Agent, and every `*.sec.gov` host is one bucket
+  (`www.sec.gov` documents and `data.sec.gov` submissions JSON share the budget; before 0.6.2
+  each host had its own). Retries and `Retry-After` stay
   per request. Raising the workers past the point where the budget is used gains nothing.
 - **One writer.** Workers only fetch and convert. The main thread alone writes the Markdown and
   sidecars, saves the manifests, appends to the error trail and keeps the report; the corpus lock

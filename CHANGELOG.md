@@ -12,7 +12,9 @@ Concurrent downloads for `filings-markdown` (docs/FILINGS_MARKDOWN.md § Workers
   option** (`markdown_universe(workers=None)` reads the Config too); the output is the same.
 - **One SEC budget for the whole run.** All workers share one thread-safe fetcher: the per-host
   spacing of `Config.requests_per_second` (default 8, never above the SEC's 10) holds across
-  threads, with one User-Agent; retries and `Retry-After` stay per request. One submissions JSON
+  threads, with one User-Agent; retries and `Retry-After` stay per request. Every `*.sec.gov`
+  host is one throttle bucket (`www.sec.gov` and `data.sec.gov` were spaced separately, so two
+  hosts could together exceed the budget; measured: 11 requests in one second with 4 workers). One submissions JSON
   per issuer per run, even when several of its filings are in flight.
 - **One writer.** Workers only fetch and convert; the main thread alone writes the Markdown and
   sidecars, saves manifests, appends to the error trail and counts. Memory stays bounded: at most
