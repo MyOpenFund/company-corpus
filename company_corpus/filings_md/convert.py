@@ -43,12 +43,15 @@ def _count(text: str) -> int:
 class ConversionRefused(ValueError):
     """A document that must not enter the corpus. ``reason`` is ``"too_large"``,
     ``"low_word_ratio"``, ``"replacement_chars"`` or ``"empty"``; ``ratio`` is the measured word
-    ratio (None if unknown)."""
+    ratio (None if unknown); ``replacement_chars`` the U+FFFD counted (``replacement_chars``
+    only, else None)."""
 
-    def __init__(self, reason: str, message: str = "", ratio: float | None = None):
+    def __init__(self, reason: str, message: str = "", ratio: float | None = None,
+                 replacement_chars: int | None = None):
         super().__init__(message or reason)
         self.reason = reason
         self.ratio = ratio
+        self.replacement_chars = replacement_chars
 
 
 @dataclass(frozen=True)
@@ -127,7 +130,8 @@ def _check_replacements(name: str, markdown: str, max_replacement_chars: int) ->
     bad = markdown.count("\ufffd")
     if bad > max_replacement_chars:
         raise ConversionRefused("replacement_chars", f"{name}: {bad} undecodable characters "
-                                f"(U+FFFD) > max_replacement_chars={max_replacement_chars}")
+                                f"(U+FFFD) > max_replacement_chars={max_replacement_chars}",
+                                replacement_chars=bad)
 
 
 def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ratio: float,

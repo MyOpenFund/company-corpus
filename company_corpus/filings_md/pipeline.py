@@ -10,11 +10,15 @@ For every selected record of the issuers' manifests (A1 by default), in order:
    run); an accession absent from it is an error and nothing is fetched for it;
 4. fetch its ``<accession>-index.htm`` and its text documents (pre-2001 filings: the complete
    submission ``.txt``, split into its documents; a document whose body is HTML is converted
-   as HTML). An HTML document whose index Size is over ``Config.max_html_bytes`` refuses the
-   filing before any document is downloaded;
-5. convert each document. ``low_word_ratio`` or ``too_large`` on any document, or any refusal
-   of the primary, refuses the filing (``refused[reason]``): nothing is written and the run
-   goes on. An empty exhibit is left out (``kept: "skipped"``, ``reason: "empty"``);
+   as HTML). A primary HTML document whose index Size is over ``Config.max_html_bytes``
+   refuses the filing before any document is downloaded; such an exhibit is not downloaded;
+5. convert each document. Any refusal of the primary refuses the filing (``refused[reason]``):
+   nothing is written and the run goes on. An exhibit refused for one of
+   :data:`EXHIBIT_SKIP_REASONS` (``empty``, ``too_large``, ``low_word_ratio``,
+   ``replacement_chars``) is left out and the filing converted without it: its ``sources``
+   entry says ``kept: "skipped"`` with that ``reason`` (and ``ratio`` / ``replacement_chars``
+   when measured), the sidecar lists it under ``conversion.skipped``, and the run counts it
+   (``exhibits_skipped[reason]``);
 6. assemble the Markdown and the sidecar (with ``accepted_at``) and write ``<doc_id>.md`` and
    ``<doc_id>.sections.json`` atomically and durably (fsync) under the record's raw dir;
 7. set the record's pointers and both hashes (always together), ``accepted_at`` and the
@@ -70,6 +74,9 @@ TRAIL_SOURCE = "filings-markdown"
 #: (``source_codes.LOCAL_SOURCES``) counted as a local refusal of the run.
 REFUSAL_SOURCE = "filings_md"
 
+#: Refusal reasons that leave an exhibit out instead of refusing its filing.
+EXHIBIT_SKIP_REASONS = ("empty", "too_large", "low_word_ratio", "replacement_chars")
+
 _SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik}.json"
 _HTML_SUFFIXES = (".htm", ".html")
 
@@ -82,7 +89,9 @@ class MarkdownReport:
     """Aggregate outcome of a ``filings-markdown`` run.
 
     ``refused`` maps a reason (``too_large``, ``low_word_ratio``, ``replacement_chars``,
-    ``empty``, ``no_primary``) to the number of filings refused for it; ``refused_items`` names them. ``requests`` counts
+    ``empty``, ``no_primary``) to the number of filings refused for it; ``refused_items`` names them.
+    ``exhibits_skipped`` maps a reason (:data:`EXHIBIT_SKIP_REASONS`) to the number of exhibits
+    left out of the filings written. ``requests`` counts
     every HTTP request this run sent through its fetcher (index pages, documents, complete
     submissions, submissions JSON pages; a transient failure the fetcher retried counts once)
     and ``bytes_fetched`` the bytes of their bodies; ``markdown_bytes`` the Markdown written.
@@ -100,6 +109,7 @@ class MarkdownReport:
     skipped: int = 0
     would_convert: int = 0
     refused: dict[str, int] = field(default_factory=dict)
+    exhibits_skipped: dict[str, int] = field(default_factory=dict)
     errors: int = 0
     requests: int = 0
     bytes_fetched: int = 0
@@ -248,14 +258,21 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
         raise _NamedError(f"the index page lists no document: {url}")
     if not needs_complete_submission(rows):
         chosen = _ordered(rows, rec)
-        for d in chosen:  # refused before anything is downloaded
+        too_large = {}
+        for position, d in enumerate(chosen):  # decided before anything is downloaded
             if d.name.lower().endswith(_HTML_SUFFIXES) and d.size is not None \
                     and d.size > config.max_html_bytes:
-                raise _Refused("too_large", f"{d.name}: index Size {d.size} bytes > "
-                                            f"max_html_bytes={config.max_html_bytes}")
-        docs = [_fetched(d, fetcher.get(d.url)) for d in chosen]
+                message = (f"{d.name}: index Size {d.size} bytes > "
+                           f"max_html_bytes={config.max_html_bytes}")
+                if position == 0:
+                    raise _Refused("too_large", message)
+                too_large[d] = message
+        docs = [_fetched(d, fetcher.get(d.url)) for d in chosen if d not in too_large]
         data = {doc.source: doc.data for doc in docs}
         sources = [_source_row(r, kept=r in data, data=data.get(r), size=r.size) for r in rows]
+        for entry in sources:
+            if any((d.sequence, d.name) == (entry["seq"], entry["name"]) for d in too_large):
+                entry["reason"] = "too_large"
         return docs, sources
 
     complete = next((r for r in rows if r.name.lower().endswith(".txt") and not r.type), None)
@@ -324,9 +341,14 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
                 max_replacement_chars=config.conversion_max_replacement_chars,
                 kind=doc.kind, text=doc.text)
         except ConversionRefused as exc:
-            if exc.reason == "empty" and position > 0:  # an empty exhibit is left out
+            if position > 0 and exc.reason in EXHIBIT_SKIP_REASONS:  # the exhibit is left out
                 entry = by_key[(doc.source.sequence, doc.source.name)]
-                entry["kept"], entry["reason"] = "skipped", "empty"
+                entry["kept"], entry["reason"] = "skipped", exc.reason
+                if exc.ratio is not None:
+                    entry["ratio"] = exc.ratio
+                if exc.replacement_chars is not None:
+                    entry["replacement_chars"] = exc.replacement_chars
+                log.info("filings-markdown %s: exhibit left out: %s", rec.doc_id, exc)
                 continue
             raise _Refused(exc.reason, str(exc)) from None
         except Exception as exc:  # noqa: BLE001 - re-raised with the document's name
@@ -337,7 +359,16 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
                                         min_word_ratio=config.conversion_min_word_ratio)
     sidecar["conversion"]["missing_words_tolerance"] = config.conversion_missing_words_tolerance
     sidecar["conversion"]["max_replacement_chars"] = config.conversion_max_replacement_chars
+    sidecar["conversion"]["skipped"] = [
+        {"name": s["name"], "type": s["type"], "reason": s["reason"],
+         **{k: s[k] for k in ("ratio", "replacement_chars") if k in s}}
+        for s in _skipped_exhibits(sources)]
     return markdown, sidecar
+
+
+def _skipped_exhibits(sources: list[dict]) -> list[dict]:
+    """The ``sources`` entries of the documents left out for a refusal reason."""
+    return [s for s in sources if s["kept"] == "skipped" and s["reason"] in EXHIBIT_SKIP_REASONS]
 
 
 def markdown_universe(
@@ -535,6 +566,8 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
     if not any(s["kind"] == "item" for s in sidecar["sections"]):
         report.no_items += 1
         report.no_items_items.append(rec.doc_id)
+    for entry in _skipped_exhibits(sources):
+        report.exhibits_skipped[entry["reason"]] = report.exhibits_skipped.get(entry["reason"], 0) + 1
     report.converted += 1
     report.markdown_bytes += len(markdown.encode("utf-8"))
     return "converted"

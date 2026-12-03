@@ -932,6 +932,9 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
     if rep.refused:
         print("  refused: " + " ".join(f"{k}={v}" for k, v in sorted(rep.refused.items()))
               + (" (see discovery_errors.jsonl)" if not dry_run else ""))
+    if rep.exhibits_skipped:
+        print("  exhibits skipped: " + " ".join(
+            f"{k}={v}" for k, v in sorted(rep.exhibits_skipped.items())))
     if rep.error_items:
         print(f"  errors logged: {len(rep.error_items)} (see discovery_errors.jsonl)")
     if rep.trail_write_failures:
@@ -940,6 +943,8 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
     report = getattr(args, "report", None)
     if report is not None:
         report.details = {"filings_markdown": {"refused": dict(sorted(rep.refused.items())),
+                                               "exhibits_skipped": dict(sorted(
+                                                   rep.exhibits_skipped.items())),
                                                "requests": rep.requests,
                                                "bytes_fetched": rep.bytes_fetched,
                                                "markdown_bytes": rep.markdown_bytes,
