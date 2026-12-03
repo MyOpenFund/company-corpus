@@ -612,8 +612,8 @@ def _mark_anchor(el, marker: str) -> None:
 #: never gets here: the parser turns it into U+FFFD, which the conversion check counts.
 CONTROL_CHARACTER_MAP: Mapping[str, str] = {
     **{chr(c): "" for c in (*range(0x00, 0x09), *range(0x0E, 0x20))},
-    "\x0b": " ", "\x0c": " ", "\x1e": "-", "\x1f": "", "￾": "", "￿": ""}
-_XML_INCOMPATIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
+    "\x0b": " ", "\x0c": " ", "\x1e": "-", "\x1f": "", "\ufffe": "", "\uffff": ""}
+_XML_INCOMPATIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
 def _xml_safe(value: str) -> str:

@@ -239,7 +239,7 @@ def test_html_from_a_lossy_decode_is_refused_on_its_decoded_text():
     assert convert_document("doc1.txt", data, kind="html", text=text.replace("�", "e"), **KW)
 
 
-_XML_INCOMPATIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
+_XML_INCOMPATIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
 def test_xml_incompatible_control_characters_are_mapped_before_the_tree_is_edited():
@@ -275,7 +275,7 @@ def test_nul_and_controls_inside_attributes_do_not_break_the_conversion():
 
 
 @pytest.mark.parametrize("tag", [
-    "<a hr\x01ef='x'>", "<a data-x\x0b='1'>", "<p \x01>", "<a href=x \x1f>", "<p a￾b='1'>"])
+    "<a hr\x01ef='x'>", "<a data-x\x0b='1'>", "<p \x01>", "<a href=x \x1f>", "<p a\ufffeb='1'>"])
 def test_attribute_names_with_xml_incompatible_characters_are_dropped(tag):
     # lxml refuses to edit an element whose attribute NAME holds such a character; the
     # attribute is dropped (a name is never kept text), the element and its words are kept.
