@@ -1544,3 +1544,16 @@ def test_refuse_types_win_over_the_exemption(tmp_path):
     routes[_exhibit_url()] = _BAD_EXHIBIT  # EX-4.1: both refused and exempt
     rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
     assert rep.refused == {"replacement_chars": 1}
+
+
+# ---- fix wave 2 ----
+
+def test_an_empty_second_row_typed_as_the_form_is_left_out(tmp_path):
+    # Nothing is lost: it is left out and notified, as any empty exhibit.
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    _ex4_typed_as_the_form(routes)
+    routes[_exhibit_url()] = b"<html><body>   </body></html>"
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.converted == 1 and rep.exhibits_skipped == {"empty": 1}
+    assert _entry(storage)["reason"] == "empty"

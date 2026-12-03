@@ -134,7 +134,8 @@ was public earlier than it was.
 
 The **primary** is the first row typed as the filing's form (else the lowest-sequence text
 document). Any other row typed as the form (a primary split over several rows typed `10-K`) is
-treated as the primary too: its failure refuses the filing, never leaves it out. Every other text
+treated as the primary too: its failure refuses the filing, never leaves it out, except when it
+is empty (nothing is lost: it is left out, `reason: empty`, and notified like any exhibit). Every other text
 document is an **exhibit**.
 
 A refused filing writes nothing, is named in the error trail (`discovery_errors.jsonl`) with its

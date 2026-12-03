@@ -273,8 +273,11 @@ def _of_refuse_type(doc: SourceDoc, config: Config) -> bool:
 def _left_out_on_failure(position: int, doc: SourceDoc, rec: FilingRecord, config: Config,
                          reason: str) -> bool:
     """An exhibit (:func:`_is_exhibit`) refused for one of :data:`EXHIBIT_SKIP_REASONS` is left
-    out, unless it is of a refuse type and the reason is one of :data:`CONVERSION_FAILURES`;
-    any other refusal refuses the filing."""
+    out, unless it is of a refuse type and the reason is one of :data:`CONVERSION_FAILURES`.
+    An empty document after the first is left out whatever its type (nothing is lost, even
+    from a row typed as the form). Any other refusal refuses the filing."""
+    if position > 0 and reason == "empty":
+        return True
     if not _is_exhibit(position, doc, rec) or reason not in EXHIBIT_SKIP_REASONS:
         return False
     return reason not in CONVERSION_FAILURES or not _of_refuse_type(doc, config)
