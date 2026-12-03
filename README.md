@@ -159,7 +159,7 @@ accession missing from that JSON is a named error that does not count. It prints
 to stderr every `--progress-every` filings (default `50`); `--overwrite` re-converts filings
 already up to date. `--workers N` (default `Config.filings_md_workers`, `4`; 1–16) fetches and
 converts N filings at once on one shared SEC budget (`requests_per_second` holds across them);
-the main thread alone writes, and `--workers 1` is the sequential run, byte for byte. Its
+the main thread alone writes, and `--workers 1` is the sequential run, byte for byte (same version). Its
 manifest saves are durable (fsync); an existing manifest that is empty
 skips its issuer (`empty-manifests=`), one that does not parse is an error of that issuer
 (never read as "no record"), and the run goes on. The parameters are validated when

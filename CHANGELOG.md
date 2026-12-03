@@ -9,25 +9,33 @@ Concurrent downloads for `filings-markdown` (docs/FILINGS_MARKDOWN.md § Workers
   sequential run (about 1.8 of the 8 allowed requests per second over the 2016–2026 10-Ks);
   workers overlap that wait on the same request budget. Measured on 25 large recent 10-Ks
   (118 MB fetched): 80.5 s → 49.6 s with 4 workers (×1.6), the conversions (CPU, one Python
-  interpreter) then bounding the run. `--workers 1` is the sequential run of 0.6.1,
-  byte for byte. **The default changes the throughput of every run that does not pass the
-  option** (`markdown_universe(workers=None)` reads the Config too); the output is the same.
-- **One SEC budget for the whole run.** All workers share one thread-safe fetcher: the per-host
-  spacing of `Config.requests_per_second` (default 8, never above the SEC's 10) holds across
-  threads, with one User-Agent; retries and `Retry-After` stay per request. Every `*.sec.gov`
-  host is one throttle bucket (`www.sec.gov` and `data.sec.gov` were spaced separately, so two
-  hosts could together exceed the budget; measured: 11 requests in one second with 4 workers). One submissions JSON
-  per issuer per run, even when several of its filings are in flight.
+  interpreter) then bounding the run. `--workers 1` is the sequential run, byte for byte at the
+  same version (the sidecar records `conversion.package_version`, so 0.6.1 and 0.6.2 sidecars
+  differ there). **The default changes the throughput of every run that does not pass the
+  option** (`markdown_universe(workers=None)` reads the Config too); the output is the same. A
+  fetcher passed to `markdown_universe` with several workers must be thread-safe
+  (`Fetcher(config, thread_safe=True)`, better the new `sec_run_fetcher(config, workers=N)`),
+  else `ValueError`.
+- **One SEC budget for the whole run.** All workers share one thread-safe fetcher: the spacing
+  of `Config.requests_per_second` (default 8, never above the SEC's 10) holds across threads,
+  with one User-Agent; retries and `Retry-After` stay per request (a retry waits its turn in the
+  same throttle). Every `*.sec.gov` host is one throttle bucket (`www.sec.gov` and
+  `data.sec.gov` were spaced separately, so the two hosts could together exceed the budget;
+  measured: 11 requests in one second with 4 workers). One submissions JSON per issuer per run,
+  even when several of its filings are in flight.
 - **One writer.** Workers only fetch and convert; the main thread alone writes the Markdown and
   sidecars, saves manifests, appends to the error trail and counts. Memory stays bounded: at most
-  N filings in flight (their documents, each up to `max_html_bytes`) plus N finished results
-  waiting for the writer.
+  N filings in flight (their documents, each up to `max_html_bytes`) plus up to 2N finished
+  results (Markdown and sidecar) waiting for the writer.
 - **Same semantics, in completion order.** Skip, `--limit` (counts the filings handed to a worker)
   and dry run (never starts a worker) are decided before a filing is submitted. The stop after
   `filings_md_max_consecutive_errors` counts errors in completion order, then stops submitting,
   cancels the queued filings and writes those in flight; a failed write or Ctrl-C does the same
-  before the run stops. Trail rows and manifest saves follow completion order; manifests end
-  identical (a manifest is rewritten in its own order).
+  before the run stops, and a second Ctrl-C gives up the in-flight results (each worker stops at
+  its next request). Finished results are written at every filing walked, so an abort is noticed
+  during a stretch of up-to-date filings too. An issuer listed twice is written before its second
+  pass. Trail rows and manifest saves follow completion order; manifests end identical (a
+  manifest is rewritten in its own order).
 - **Run report:** the summary line and `details.filings_markdown` add `workers` and wall time
   (`wall_seconds`); `requests` is counted under a lock. The progress line is unchanged (its
   counters are the filings written so far).
