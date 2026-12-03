@@ -1322,3 +1322,33 @@ def test_cli_only_skipped_exhibits_flag(tmp_path, monkeypatch, capsys):
     assert "converted=1 skipped=0" in out
     report = json.loads((data / "runs.jsonl").read_text().splitlines()[-1])
     assert report["details"]["filings_markdown"]["exhibits_skipped"] == {}
+
+
+# ---- fix wave (task review) ----
+
+def _ex4_typed_as_the_form(routes: dict[str, bytes]) -> None:
+    """The EX-4.1 row retyped ``10-K``: a primary document split over two rows."""
+    old = b'a10-kexhibit4109282024.htm</a></td>\n            <td scope="row">EX-4.1</td>'
+    assert old in routes[INDEX_2024]
+    routes[INDEX_2024] = routes[INDEX_2024].replace(
+        old, old.replace(b">EX-4.1<", b">10-K<"))
+
+
+def test_second_row_typed_as_the_form_refuses_the_filing_on_failure(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    _ex4_typed_as_the_form(routes)
+    routes[_exhibit_url()] = b"<html><body><p>Part II &#65533; of the report.</p></body></html>"
+    rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
+    assert rep.exhibits_skipped == {}
+
+
+def test_second_row_typed_as_the_form_too_large_refuses_before_download(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000)
+    routes = _routes()
+    _ex4_typed_as_the_form(routes)
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes))
+    assert rep.refused == {"too_large": 1} and rep.exhibits_skipped == {}
+    assert fetcher.document_calls() == [INDEX_2024]

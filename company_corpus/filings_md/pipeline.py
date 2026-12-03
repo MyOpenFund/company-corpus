@@ -10,9 +10,10 @@ For every selected record of the issuers' manifests (A1 by default), in order:
    run); an accession absent from it is an error and nothing is fetched for it;
 4. fetch its ``<accession>-index.htm`` and its text documents (pre-2001 filings: the complete
    submission ``.txt``, split into its documents; a document whose body is HTML is converted
-   as HTML). A primary HTML document whose index Size is over ``Config.max_html_bytes``
-   refuses the filing before any document is downloaded; such an exhibit is not downloaded;
-5. convert each document. Any refusal of the primary refuses the filing (``refused[reason]``):
+   as HTML). A primary HTML document (or a row typed as the form) whose index Size is over
+   ``Config.max_html_bytes`` refuses the filing before any document is downloaded; such an exhibit is not downloaded;
+5. convert each document. Any refusal of the primary, or of another row typed as the
+   filing's form (a primary split over several rows), refuses the filing (``refused[reason]``):
    nothing is written and the run goes on. An exhibit refused for one of
    :data:`EXHIBIT_SKIP_REASONS` (``empty``, ``too_large``, ``low_word_ratio``,
    ``replacement_chars``) is left out and the filing converted without it: its ``sources``
@@ -242,6 +243,14 @@ def _ordered(docs: list[SourceDoc], rec: FilingRecord) -> list[SourceDoc]:
     return out
 
 
+def _is_exhibit(position: int, doc: SourceDoc, rec: FilingRecord) -> bool:
+    """A document is an exhibit when it is not the primary (``position > 0`` in
+    :func:`_ordered`) and its row is not typed as the record's own form: a primary document
+    split over several rows typed ``10-K`` refuses the filing on failure, as its first row does.
+    Types and forms compare as EDGAR writes them (``10-K405``, ``10-K/A``), trimmed, any case."""
+    return position > 0 and doc.type.strip().upper() != rec.sec_form.strip().upper()
+
+
 def _source_row(doc: SourceDoc, *, kept: bool, data: bytes | None, size: int | None) -> dict:
     """One ``sources`` entry. ``data`` are the fetched bytes (None when not fetched): they give
     ``sha256`` and ``bytes``; otherwise ``bytes`` is ``size`` (the index Size column)."""
@@ -270,7 +279,7 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config,
                     and d.size > config.max_html_bytes:
                 message = (f"{d.name}: index Size {d.size} bytes > "
                            f"max_html_bytes={config.max_html_bytes}")
-                if position == 0:
+                if not _is_exhibit(position, d, rec):
                     raise _Refused("too_large", message)
                 too_large[d] = message
         docs = [_fetched(d, fetcher.get(d.url)) for d in chosen if d not in too_large]
@@ -350,7 +359,7 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
                 max_replacement_chars=config.conversion_max_replacement_chars,
                 kind=doc.kind, text=doc.text)
         except ConversionRefused as exc:
-            if position > 0 and exc.reason in EXHIBIT_SKIP_REASONS:  # the exhibit is left out
+            if _is_exhibit(position, doc.source, rec) and exc.reason in EXHIBIT_SKIP_REASONS:  # the exhibit is left out
                 entry = by_key[(doc.source.sequence, doc.source.name)]
                 entry["kept"], entry["reason"] = "skipped", exc.reason
                 if exc.ratio is not None:
