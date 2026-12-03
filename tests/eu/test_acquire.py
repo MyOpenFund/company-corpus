@@ -437,3 +437,82 @@ def test_a_doc_id_collision_degrades_the_entity_instead_of_deduping_it(monkeypat
     rows = [json.loads(line) for line in
             (cfg.data_dir / "reports" / "eu_coverage.jsonl").read_text().splitlines()]
     assert [r["gap"] for r in rows] == ["source-error"]
+
+
+# ---------------------------------------------------------------------------
+# Byte dedup: never discard the kept document itself; a shared attachment alone
+# does not make two documents the same disclosure.
+# ---------------------------------------------------------------------------
+
+def _disk_download(doc, *, fetcher, config):
+    """Fake ``download_document``: writes each file and the manifest to disk; a
+    file's sha256 is taken from its ``sha`` key (identical bytes = identical sha)."""
+    files = []
+    for f in doc.files:
+        rel = f"raw/{doc.lei}/{doc.doc_id}/{f['name']}"
+        (config.data_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        (config.data_dir / rel).write_text(f["sha"])
+        files.append({"name": f["name"], "sha256": f["sha"], "path": rel})
+    man = {"doc_id": doc.doc_id, "lei": doc.lei, "files": files}
+    mpath = config.data_dir / "manifest" / doc.lei / f"{doc.doc_id}.json"
+    mpath.parent.mkdir(parents=True, exist_ok=True)
+    mpath.write_text(json.dumps(man))
+    return man
+
+
+def _docs_backend(docs):
+    class _B:
+        name = "oam-de"
+        def __init__(self, *a, **k): self.errors = []
+        def discover(self, e): return list(docs)
+    return _B
+
+
+def _doc(native_id, *files):
+    return Document(native_id, "L1", "DE", "other", None, "2026-04-23", "x", "en", "oam-de",
+                    [{"name": n, "url": f"u/{native_id}/{n}", "kind": "document", "sha": s}
+                     for n, s in files], {})
+
+
+def test_two_specs_resolving_to_one_lei_keep_the_document_on_disk(monkeypatch, tmp_path):
+    """Two share-class ISINs of one issuer resolve to the same LEI. The same doc_id
+    was processed twice and the second pass, finding its own bytes, deleted the
+    kept document's files and manifest while the summary still said documents=1."""
+    cfg = Config(data_dir=tmp_path / "data", contact="t@e.com")
+    monkeypatch.setattr(acq, "resolve_entities", lambda specs, *, fetcher: [
+        Entity("L1", "X", "DE", resolution="isin"), Entity("L1", "X", "DE", resolution="isin")])
+    doc = _doc("de-1", ("report.pdf", "S1"))
+    monkeypatch.setattr(acq, "COUNTRY_BACKENDS", {"DE": _docs_backend([doc])})
+    monkeypatch.setattr(acq, "FilingsXbrlOrg", _NoDocs)
+    monkeypatch.setattr(acq, "download_document", _disk_download)
+
+    summary = acq.acquire([{"isin": "DE0000000001"}, {"isin": "DE0000000002"}],
+                          fetcher=object(), config=cfg, download=True)
+    assert summary["entities"] == 1
+    assert summary["documents"] == 1 and summary["manifests"] == 1
+    assert summary["deduped_by_bytes"] == 0
+    assert (cfg.data_dir / "manifest" / "L1" / f"{doc.doc_id}.json").exists()
+    assert (cfg.data_dir / f"raw/L1/{doc.doc_id}/report.pdf").exists()
+
+
+def test_a_shared_attachment_alone_does_not_discard_a_document(monkeypatch, tmp_path):
+    """Two disclosures sharing one attachment are two documents; only a document
+    whose every file is already in a kept document is a byte duplicate."""
+    cfg = Config(data_dir=tmp_path / "data", contact="t@e.com")
+    monkeypatch.setattr(acq, "resolve_entities",
+                        lambda specs, *, fetcher: [Entity("L1", "X", "DE", resolution="lei")])
+    a = _doc("de-a", ("a.pdf", "A"), ("terms.pdf", "SHARED"))
+    b = _doc("de-b", ("b.pdf", "B"), ("terms.pdf", "SHARED"))
+    c = _doc("de-c", ("copy-of-terms.pdf", "SHARED"))     # subset of a kept doc
+    monkeypatch.setattr(acq, "COUNTRY_BACKENDS", {"DE": _docs_backend([a, b, c])})
+    monkeypatch.setattr(acq, "FilingsXbrlOrg", _NoDocs)
+    monkeypatch.setattr(acq, "download_document", _disk_download)
+
+    summary = acq.acquire([{"lei": "L1"}], fetcher=object(), config=cfg, download=True)
+    assert summary["documents"] == 2 and summary["manifests"] == 2
+    assert summary["deduped_by_bytes"] == 1
+    for d in (a, b):
+        assert (cfg.data_dir / "manifest" / "L1" / f"{d.doc_id}.json").exists()
+        assert (cfg.data_dir / f"raw/L1/{d.doc_id}/terms.pdf").exists()
+    assert (cfg.data_dir / f"raw/L1/{b.doc_id}/b.pdf").exists()
+    assert not (cfg.data_dir / "manifest" / "L1" / f"{c.doc_id}.json").exists()

@@ -113,7 +113,18 @@ def acquire(specs, *, fetcher, config: Config, download: bool = True,
     """
     if download and not write:
         raise ValueError("download=True requires write=True (downloads are writes)")
-    entities = resolve_entities(specs, fetcher=fetcher)
+    # One issuer is acquired once: two specs resolving to the same LEI (e.g. two
+    # share-class ISINs) would otherwise process every doc_id twice. Unresolved
+    # entities are kept as they are (each is its own gap); ``entity_specs`` keeps
+    # the input spec of every kept entity, for the unresolved listing.
+    entities, entity_specs, seen_leis = [], [], set()
+    for i, e in enumerate(resolve_entities(specs, fetcher=fetcher)):
+        if e.lei:
+            if e.lei in seen_leis:
+                continue
+            seen_leis.add(e.lei)
+        entities.append(e)
+        entity_specs.append(specs[i] if i < len(specs) else None)
     if write:
         _write_entity_index(entities, config)
 
@@ -191,7 +202,7 @@ def acquire(specs, *, fetcher, config: Config, download: bool = True,
             unresolved += 1
             # resolve_entities yields one Entity per spec, in order; the fallback
             # only guards a resolver stub that returns a different shape.
-            unresolved_specs.append(specs[i] if i < len(specs)
+            unresolved_specs.append(entity_specs[i] if entity_specs[i] is not None
                                     else {"name": e.name, "country": e.country})
             continue
         backends = []
@@ -235,19 +246,29 @@ def acquire(specs, *, fetcher, config: Config, download: bool = True,
         # backends routinely classify the same file differently (Euronext "other"
         # vs a national "annual_report"), and identical bytes already prove
         # identity. First occurrence wins (national backend listed first).
+        # A document is a duplicate only when EVERY one of its files is already in
+        # one kept document: two disclosures sharing one attachment (e.g. common
+        # terms) are still two documents.
         kept_docs = []
-        seen_bytes: dict[tuple, str] = {}  # (lei, day, sha256) -> doc_id
+        kept_bytes: dict[tuple, list] = {}  # (lei, day) -> [(doc_id, {sha256})]
+        processed: set[str] = set()
         for d in all_docs:
+            if d.doc_id in processed:
+                # The same document twice: its directory and manifest are the
+                # kept ones, so it is neither re-downloaded nor discarded.
+                continue
+            processed.add(d.doc_id)
             man = download_document(d, fetcher=fetcher, config=config)
             day = (d.published_ts or "")[:10]
-            shas = [f["sha256"] for f in man.get("files", []) if f.get("sha256")]
+            shas = {f["sha256"] for f in man.get("files", []) if f.get("sha256")}
             sig = (d.lei, day)
-            if day and shas and any((*sig, s) in seen_bytes for s in shas):
+            if day and shas and any(doc_id != d.doc_id and shas <= kept
+                                    for doc_id, kept in kept_bytes.get(sig, ())):
                 _discard_download(man, config)
                 deduped_by_bytes += 1
                 continue
-            for s in shas:
-                seen_bytes[(*sig, s)] = d.doc_id
+            if shas:
+                kept_bytes.setdefault(sig, []).append((d.doc_id, shas))
             files = man.get("files", [])
             bad = [f for f in files if "error" in f]
             for f in bad:
