@@ -42,14 +42,14 @@ import logging
 import sys
 import threading
 from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import Future
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
 import requests
 
-from ..config import Config
+from ..config import MAX_FILINGS_MD_WORKERS, Config
 from ..http import Fetcher
 from ..models import FilingRecord, index_url
 from ..storage import ManifestUnreadable, Storage, _atomic_write_text, text_sha256
@@ -524,6 +524,7 @@ def markdown_universe(
     progress_every: int | None = None,
     overwrite: bool = False,
     only_skipped_exhibits: bool = False,
+    workers: int | None = None,
 ) -> MarkdownReport:
     """Build the Markdown and sections sidecar of every selected filing (see the module).
 
@@ -538,15 +539,25 @@ def markdown_universe(
     to date (the retry after a converter fix; the other filings are not walked).
     Manifests are read strictly: an empty one skips its issuer (``empty_manifests``), one
     that does not parse is an error of its issuer; neither stops the run.
+
+    ``workers`` (default ``Config.filings_md_workers``; an int within 1-16) filings are fetched
+    and converted at once (:class:`_Workers`); ``1`` is the sequential run. Skip, limit and dry
+    run are decided in this thread before a filing is handed to a worker (a dry run starts
+    none), and this thread alone writes, saves manifests, appends to the trail and counts.
     """
     if limit is not None and limit < 0:
         raise ValueError(f"limit must be >= 0, got {limit}")
     if progress_every is not None and progress_every < 1:
         raise ValueError(f"progress_every must be >= 1, got {progress_every}")
     config = config or Config()
+    workers = config.filings_md_workers if workers is None else workers
+    if isinstance(workers, bool) or not isinstance(workers, int) \
+            or not 1 <= workers <= MAX_FILINGS_MD_WORKERS:
+        raise ValueError(f"workers must be an int within 1-{MAX_FILINGS_MD_WORKERS}, "
+                         f"got {workers!r}")
     storage = storage or Storage(config)
     report = MarkdownReport()
-    http = _CountingFetcher(fetcher or _run_fetcher(config, workers=1), report)
+    http = _CountingFetcher(fetcher or _run_fetcher(config, workers=workers), report)
     scope_set = set(scope)
     accepted = _acceptance_cache(http, config)
 
@@ -590,39 +601,155 @@ def markdown_universe(
                 + report.errors - report.manifest_errors)
 
     consecutive = 0
+
+    def commit(result: _Result) -> None:
+        nonlocal consecutive
+        outcome = _commit(result, config=config, storage=storage, report=report, run_id=run_id)
+        if outcome == "error":
+            consecutive += 1
+        elif outcome != "error_not_counted":
+            consecutive = 0
+        if consecutive >= config.filings_md_max_consecutive_errors and report.aborted is None:
+            report.aborted = (
+                f"aborted after {consecutive} consecutive errors "
+                f"(Config.filings_md_max_consecutive_errors); last: "
+                f"{report.error_items[-1]['error']}")
+            log.error("filings-markdown %s", report.aborted)
+
+    def work(rec: FilingRecord) -> _Result:
+        return _guarded_work(rec, http=http, config=config, accepted=accepted)
+
+    pool = (_Workers(workers, work, commit, aborted=lambda: report.aborted is not None)
+            if workers > 1 and not dry_run else None)
+
+    def in_flight() -> int:  # submitted to a worker, not yet committed
+        return len(pool) if pool is not None else 0
+
     walked = 0
-    for cik in ciks:
-        if report.aborted:
-            break
-        for rec in selected(cik, record=True):
-            walked += 1
-            if not (overwrite or only_skipped_exhibits) and _up_to_date(config, rec):
-                report.skipped += 1
-            elif limit is not None and attempted() >= limit:
-                report.left_by_limit += 1
-            elif dry_run:
-                report.would_convert += 1
-            else:
-                outcome = _commit(_work(rec, http=http, config=config, accepted=accepted),
-                                  config=config, storage=storage, report=report, run_id=run_id)
-                if outcome == "error":
-                    consecutive += 1
-                elif outcome != "error_not_counted":
-                    consecutive = 0
-                if consecutive >= config.filings_md_max_consecutive_errors:
-                    report.aborted = (
-                        f"aborted after {consecutive} consecutive errors "
-                        f"(Config.filings_md_max_consecutive_errors); last: "
-                        f"{report.error_items[-1]['error']}")
-                    log.error("filings-markdown %s", report.aborted)
-                    break
-            if progress_every and walked % progress_every == 0:
-                print(f"filings-markdown progress {walked}/{total} — "
-                      f"converted={report.converted} skipped={report.skipped} "
-                      f"would-convert={report.would_convert} refused={report.refused_total} "
-                      f"errors={report.errors} requests={report.requests}",
-                      file=sys.stderr, flush=True)
+    try:
+        for cik in ciks:
+            if report.aborted:
+                break
+            for rec in selected(cik, record=True):
+                walked += 1
+                if not (overwrite or only_skipped_exhibits) and _up_to_date(config, rec):
+                    report.skipped += 1
+                elif limit is not None and attempted() + in_flight() >= limit:
+                    report.left_by_limit += 1
+                elif dry_run:
+                    report.would_convert += 1
+                else:
+                    if pool is None:
+                        commit(work(rec))
+                    else:
+                        pool.submit(rec)
+                    if report.aborted:
+                        break
+                if progress_every and walked % progress_every == 0:
+                    print(f"filings-markdown progress {walked}/{total} — "
+                          f"converted={report.converted} skipped={report.skipped} "
+                          f"would-convert={report.would_convert} "
+                          f"refused={report.refused_total} "
+                          f"errors={report.errors} requests={report.requests}",
+                          file=sys.stderr, flush=True)
+        if pool is not None:
+            pool.drain()
+    except BaseException:
+        if pool is not None:
+            pool.stop()
+        raise
+    finally:
+        if pool is not None:
+            pool.shutdown()
     return report
+
+
+class _Workers:
+    """``n`` threads fetching and converting filings (:func:`_guarded_work`); the caller's
+    thread commits each result as it completes (``commit``: the only writer).
+
+    At most ``2 * n`` filings are submitted and not yet committed (``n`` in flight, the others
+    queued or done and waiting for the writer): :meth:`submit` blocks, committing, until the
+    window has room. A filing in flight holds its documents (up to ``Config.max_html_bytes``
+    each), so the memory bound is ``n`` filings' documents plus ``2 * n`` results (Markdown,
+    sidecar). Results are committed in completion order (submission order among those done at
+    once). Once ``aborted()`` holds, the queued filings are cancelled (never fetched) and only
+    those in flight are waited for and committed."""
+
+    def __init__(self, n: int, work: Callable[[FilingRecord], _Result],
+                 commit: Callable[[_Result], None], *, aborted: Callable[[], bool]):
+        self._executor = ThreadPoolExecutor(max_workers=n, thread_name_prefix="filings-md")
+        self._window = 2 * n
+        self._work = work
+        self._commit = commit
+        self._aborted = aborted
+        self._pending: dict[Future, int] = {}  # submitted, not yet committed -> submission rank
+        self._submitted = 0
+
+    def __len__(self) -> int:
+        return len(self._pending)
+
+    def submit(self, rec: FilingRecord) -> None:
+        self._pending[self._executor.submit(self._work, rec)] = self._submitted
+        self._submitted += 1
+        self._collect(block=False)
+        while len(self._pending) >= self._window:
+            self._collect(block=True)
+
+    def _collect(self, *, block: bool) -> None:
+        """Commit the results done (waiting for one at least when ``block``)."""
+        if block:
+            done, _ = wait(self._pending, return_when=FIRST_COMPLETED)
+        else:
+            done = [f for f in self._pending if f.done()]
+        for future in sorted(done, key=self._pending.__getitem__):
+            result = future.result()  # _guarded_work returns every Exception as a result
+            del self._pending[future]
+            self._commit(result)
+
+    def _cancel_queued(self) -> None:
+        for future in list(self._pending):
+            if future.cancel():  # never started: nothing fetched, nothing to write
+                del self._pending[future]
+
+    def drain(self) -> None:
+        """Commit every result still pending; once the run is aborted, cancel the queued."""
+        while self._pending:
+            if self._aborted():
+                self._cancel_queued()
+                if not self._pending:
+                    break
+            self._collect(block=True)
+
+    def stop(self) -> None:
+        """The run is stopping on an exception (a failed write, Ctrl-C): cancel the queued
+        filings, wait for those in flight and commit them. A commit failing now is logged
+        and the next one tried: the exception that stopped the run is the one raised."""
+        self._cancel_queued()
+        while self._pending:
+            done, _ = wait(self._pending, return_when=FIRST_COMPLETED)
+            for future in sorted(done, key=self._pending.__getitem__):
+                del self._pending[future]
+                try:
+                    self._commit(future.result())
+                except Exception as exc:  # noqa: BLE001 - the first failure is re-raised
+                    log.error("filings-markdown: could not write an in-flight filing while "
+                              "stopping: %s: %s", type(exc).__name__, exc)
+
+    def shutdown(self) -> None:
+        self._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def _guarded_work(rec: FilingRecord, **kw) -> _Result:
+    """:func:`_work`, any exception escaping it an error of this filing (counted toward the
+    abort): a worker's bug never stops the run nor loses the other filings."""
+    try:
+        return _work(rec, **kw)
+    except Exception as exc:  # noqa: BLE001 - one bad filing must not stop the run
+        url = index_url(rec.cik, rec.accession) or rec.accession
+        return _Result(rec, "error", url, item={"source": TRAIL_SOURCE, "context": rec.doc_id,
+                                                "url": url,
+                                                "error": f"{type(exc).__name__}: {exc}"})
 
 
 def _trail(storage: Storage, item: dict, *, run_id: str | None, report: MarkdownReport) -> None:

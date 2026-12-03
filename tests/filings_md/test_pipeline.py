@@ -118,6 +118,9 @@ def corpus(tmp_path):
 def _run(cfg, storage, fetcher=None, **kw) -> tuple[MarkdownReport, FakeFetcher]:
     fetcher = fetcher or FakeFetcher(_routes())
     kw.setdefault("dry_run", False)
+    # The sequential run, request by request (its order is asserted here); several workers:
+    # test_concurrency.py.
+    kw.setdefault("workers", 1)
     rep = markdown_universe([CIK], config=cfg, fetcher=fetcher, storage=storage,
                             run_id="r1", **kw)
     return rep, fetcher
