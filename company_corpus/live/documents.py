@@ -11,8 +11,9 @@ gives an empty Markdown. Documents larger than ``max_html_bytes`` are refused
 the live path and the MCP), 64 MB in the batch (``Config.max_html_bytes``). Measured worst case
 under 20 MB: about 45 s and over 1 GB on nested layout tables (synthetic). Real 10-Ks (A6, eight issuers,
 2.0 to 12.9 MB of HTML): 0.6 to 5.5 s and at most 320 MB peak RSS per document; the 26 MB iXBRL
-10-Ks of AEP and AIG (the reason for the batch's 64 MB default): 7 to 9 s and about 450 MB; that AEP
-document doubled (52 MB): 27 s and about 730 MB. The HTML is
+10-Ks of AEP and AIG (the reason for the batch's 64 MB default): 6 to 9 s and 420 to 450 MB; a
+synthetic 27 MB of General Mills' blank-separator layout: 6 s and 470 MB; that AEP document
+doubled (52 MB): 23 s and about 730 MB (measured at 0.6.1, one process per document). The HTML is
 then cleaned and reduced before MarkItDown, which bounds its cost on table-dense filings:
 
 * hidden content is dropped: the inline-XBRL ``ix:header`` block, elements with the ``hidden``

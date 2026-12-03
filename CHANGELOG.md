@@ -12,10 +12,14 @@ Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FIL
 - **Blank separators keep their word break.** A whitespace-only `<b>`/`<i>`/`<sup>`/`<a>`… or a
   blank `<div>`/`<p>` becomes a space, and other whitespace at an inline element's edge a plain
   space: MarkItDown dropped them and joined the words around them (General Mills' 10-Ks: word
-  ratio 0.64 → 1.000; exhibits at 0.975–0.979 → 1.000). The Markdown of documents without such
-  elements is unchanged.
+  ratio 0.64 → 1.000; exhibits at 0.975–0.979 → 1.000). This changes the output of
+  `html_to_markdown` and `filing_document` too (the live path, the MCP): any document with
+  such an element converts differently, which is most real filings to some degree (4 of the 7
+  primary 10-Ks measured: a few lines for AEP and AIG, thousands for General Mills). Section
+  offsets and chunks of a re-fetched filing shift; Markdown converted before 0.6.1 keeps its
+  joined words until re-converted (`filings-markdown --overwrite`). See docs/LIVE.md.
 - **The batch's `max_html_bytes` defaults to 64 MB** (`Config.max_html_bytes`, used by
-  `filings-markdown`; was 20 MB), admitting the 22–26 MB iXBRL 10-Ks of large issuers (AEP, AIG: 7–9 s, ~450 MB
+  `filings-markdown`; was 20 MB), admitting the 22–26 MB iXBRL 10-Ks of large issuers (AEP, AIG: 6–9 s, 420–450 MB
   peak RSS each). The live path keeps 20 MB (`live.documents.MAX_HTML_BYTES`, the default of
   `filing_document` and `html_to_markdown`, used by the MCP).
 - **An exhibit that fails conversion is left out, not its filing.** `too_large`,

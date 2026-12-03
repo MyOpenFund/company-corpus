@@ -202,8 +202,9 @@ class Config:
     #: An HTML document larger than this many bytes is refused (``too_large``), never
     #: truncated. The batch's own default: the live path (``live.documents.MAX_HTML_BYTES``,
     #: ``filing_document``, the MCP) keeps 20 MB. 64 MB admits the 22-26 MB
-    #: iXBRL 10-Ks of large issuers (AEP, AIG: 7-9 s, ~450 MB peak RSS each; a 52 MB document
-    #: 27 s, ~730 MB). Must be > 0.
+    #: iXBRL 10-Ks of large issuers (measured at 0.6.1, one process per document: AEP and AIG
+    #: 26 MB, 6-9 s and 420-450 MB peak RSS; a synthetic 27 MB of General Mills' blank-separator
+    #: layout 6 s, 470 MB; AEP doubled, 52 MB, 23 s, 730 MB). Must be > 0.
     max_html_bytes: int = 64_000_000
     #: A document under ``conversion_min_word_ratio`` is refused only when more than this many
     #: words are missing: an absolute tolerance for short documents, where one dropped
