@@ -258,11 +258,11 @@ def _is_exhibit(position: int, doc: SourceDoc, rec: FilingRecord) -> bool:
 
 
 def _type_matches(doc_type: str, prefixes: Sequence[str]) -> bool:
-    """``doc_type`` matches one of ``prefixes`` (upper case): equal to it, or starting with it
-    followed by a non-alphanumeric character (``EX-13`` matches ``EX-13.1``, ``EX-13 (a)``, not
-    ``EX-130``; ``EX-10`` never matches the XBRL ``EX-101.*``), any case."""
+    """``doc_type`` matches one of ``prefixes`` (upper case, ending alphanumeric): equal to it,
+    or starting with it followed by anything but a digit (``EX-10`` matches ``EX-10.1``,
+    ``EX-10A``, ``EX-10(a)``, never ``EX-101.*``; ``EX-13`` not ``EX-130``), any case."""
     t = doc_type.strip().upper()
-    return any(t == p or (t.startswith(p) and not t[len(p)].isalnum()) for p in prefixes)
+    return any(t == p or (t.startswith(p) and not t[len(p)].isdigit()) for p in prefixes)
 
 
 def _of_refuse_type(doc: SourceDoc, config: Config) -> bool:

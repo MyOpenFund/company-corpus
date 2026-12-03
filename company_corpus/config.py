@@ -226,9 +226,10 @@ class Config:
     #: Exhibit types whose failure refuses the filing as a primary's does (``filings-markdown``),
     #: instead of leaving the exhibit out: an EX-13 is the annual report itself, incorporated
     #: by reference into many 10-Ks. Matched on the index row's type, case-insensitive, as a
-    #: prefix followed by the end or a non-alphanumeric character: ``EX-13`` matches ``EX-13``,
-    #: ``EX-13.1``, ``ex-13 (a)``, not ``EX-130``. A tuple of non-empty strings (stored trimmed,
-    #: upper case); ``()`` leaves out any failing exhibit.
+    #: prefix followed by the end or anything but a digit: ``EX-13`` matches ``EX-13``,
+    #: ``EX-13.1``, ``EX-13A``, ``ex-13 (a)``, not ``EX-130``. A tuple of strings ending with a
+    #: letter or digit (``EX-`` is refused; stored trimmed, upper case, deduplicated in order);
+    #: ``()`` leaves out any failing exhibit.
     exhibit_refuse_types: tuple[str, ...] = ("EX-13",)
     #: The largest share of a filing that its left-out exhibits may hold (``filings-markdown``):
     #: above it the filing is refused (``exhibit_loss``). Each left-out exhibit counts by its
@@ -242,8 +243,8 @@ class Config:
     #: (EX-10) and instruments (EX-4) are often long next to a short 10-K wrapper (Pulte
     #: 0000822416-26-000007: one U+FFFD in an EX-10 holding 0.556 of the words; PPL
     #: 0000922224-21-000006: an EX-4 at 0.246). Matched like ``exhibit_refuse_types`` (``EX-10``
-    #: matches ``EX-10`` and ``EX-10.11``, never ``EX-101.*``); ``exhibit_refuse_types`` wins.
-    #: A tuple of non-empty strings (stored trimmed, upper case); ``()`` exempts none.
+    #: matches ``EX-10``, ``EX-10.11``, ``EX-10A``, never ``EX-101.*``); ``exhibit_refuse_types``
+    #: wins. Validated like it; ``()`` exempts none.
     exhibit_loss_exempt_types: tuple[str, ...] = ("EX-10", "EX-4")
     #: ``filings-markdown`` stops after this many consecutive network or unexpected errors
     #: (counted after the fetcher's own retries; an issuer whose submissions JSON fails counts
@@ -327,9 +328,11 @@ class Config:
         for name in ("exhibit_refuse_types", "exhibit_loss_exempt_types"):
             types = getattr(self, name)
             if not (isinstance(types, (tuple, list))
-                    and all(isinstance(t, str) and t.strip() for t in types)):
-                raise ValueError(f"{name} must be a tuple of non-empty strings, got {types!r}")
-            setattr(self, name, tuple(t.strip().upper() for t in types))
+                    and all(isinstance(t, str) and t.strip() and t.strip()[-1].isalnum()
+                            for t in types)):
+                raise ValueError(f"{name} must be a tuple of non-empty strings ending with a "
+                                 f"letter or digit (a type prefix: 'EX-13'), got {types!r}")
+            setattr(self, name, tuple(dict.fromkeys(t.strip().upper() for t in types)))
         share = self.max_exhibit_loss_share
         if isinstance(share, bool) or not isinstance(share, (int, float)) \
                 or not 0.0 <= share <= 1.0:

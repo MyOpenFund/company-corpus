@@ -1557,3 +1557,22 @@ def test_an_empty_second_row_typed_as_the_form_is_left_out(tmp_path):
     rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
     assert rep.converted == 1 and rep.exhibits_skipped == {"empty": 1}
     assert _entry(storage)["reason"] == "empty"
+
+
+def test_a_type_prefix_matches_unless_a_digit_follows():
+    match = pipeline_mod._type_matches
+    for t in ("EX-10", "EX-10A", "ex-10.1", "EX-10(a)", "EX-10 (a)", "EX-10-K", "EX-10_1"):
+        assert match(t, ("EX-10",)), t
+    for t in ("EX-101", "EX-101.INS", "EX-104", "EX-1", "EX-21"):
+        assert not match(t, ("EX-10",)), t
+    assert match("EX-13A", ("EX-13",)) and not match("EX-130", ("EX-13",))
+    assert match("EX-4(ll)", ("EX-4",)) and not match("EX-40", ("EX-4",))
+
+
+@pytest.mark.parametrize("name", ["exhibit_refuse_types", "exhibit_loss_exempt_types"])
+def test_type_prefixes_must_end_alphanumeric_and_are_deduplicated(name):
+    for bad in (("EX-",), ("EX-10.",), ("EX-13", "EX-4(")):
+        with pytest.raises(ValueError, match=name):
+            Config(**{name: bad})
+    assert getattr(Config(**{name: ("EX-10", "ex-10 ", "EX-4", "EX-10")}), name) == (
+        "EX-10", "EX-4")
