@@ -62,6 +62,8 @@ def _routes() -> dict[str, bytes]:
 class FakeFetcher:
     """Serves bytes by exact URL as real ``requests.Response`` objects; 404 otherwise."""
 
+    thread_safe = True  # its calls list is appended under the GIL: fine for several workers
+
     def __init__(self, routes: dict[str, bytes], status: dict[str, int] | None = None,
                  types: dict[str, str] | None = None):
         self.routes = routes

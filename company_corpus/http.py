@@ -70,6 +70,11 @@ class Fetcher:
         # Last-request timestamp per host, for spacing.
         self._last_request: dict[str, float] = {}
 
+    @property
+    def thread_safe(self) -> bool:
+        """The request spacing holds across threads (built with ``thread_safe=True``)."""
+        return self._throttle_lock is not None
+
     def _throttle(self, url: str) -> None:
         if self._throttle_lock is None:
             self._throttle_unlocked(url)

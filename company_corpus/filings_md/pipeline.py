@@ -182,12 +182,16 @@ def _sec_bucket(url: str) -> str:
     return "sec.gov" if host == "sec.gov" or host.endswith(".sec.gov") else host
 
 
-def _run_fetcher(config: Config, *, workers: int):
-    """The run's own fetcher: one for all workers (``thread_safe``: the spacing of
-    ``Config.requests_per_second`` holds across threads, so the run keeps one SEC budget and one
-    User-Agent), with a connection pool as large as the workers. Every ``*.sec.gov`` host is one
-    bucket (:func:`_sec_bucket`): the SEC's limit is per requester, so ``www.sec.gov`` documents
-    and ``data.sec.gov`` submissions JSON share the budget instead of each having its own."""
+def sec_run_fetcher(config: Config, *, workers: int = 1) -> Fetcher:
+    """The fetcher a ``filings-markdown`` run builds when given none: one for all workers
+    (``thread_safe``: the spacing of ``Config.requests_per_second`` holds across threads, so the
+    run keeps one SEC budget and one User-Agent), with a connection pool as large as the
+    workers. Every ``*.sec.gov`` host is one bucket (:func:`_sec_bucket`): the SEC's limit is per
+    requester, so ``www.sec.gov`` documents and ``data.sec.gov`` submissions JSON share the
+    budget instead of each having its own. The workers share its one ``requests.Session``
+    (urllib3's connection pool is thread-safe; ``requests`` does not promise more, and the run
+    only sends GETs on it). A caller passing its own fetcher to :func:`markdown_universe` with
+    several workers should build it so (``thread_safe=True``, the ``*.sec.gov`` bucket)."""
     fetcher = Fetcher(config, thread_safe=True, throttle_key=_sec_bucket)
     session = getattr(fetcher, "session", None)
     if workers > _POOL_DEFAULT and session is not None:  # else urllib3 drops connections
@@ -554,7 +558,9 @@ def markdown_universe(
     that does not parse is an error of its issuer; neither stops the run.
 
     ``workers`` (default ``Config.filings_md_workers``; an int within 1-16) filings are fetched
-    and converted at once (:class:`_Workers`); ``1`` is the sequential run. Skip, limit and dry
+    and converted at once (:class:`_Workers`); ``1`` is the sequential run. A ``fetcher`` given
+    with several workers must say ``thread_safe`` (a ``Fetcher(thread_safe=True)``; better,
+    :func:`sec_run_fetcher`), else ``ValueError``. Skip, limit and dry
     run are decided in this thread before a filing is handed to a worker (a dry run starts
     none), and this thread alone writes, saves manifests, appends to the trail and counts.
     """
@@ -571,7 +577,13 @@ def markdown_universe(
     started = time.monotonic()
     storage = storage or Storage(config)
     report = MarkdownReport(workers=workers)
-    http = _CountingFetcher(fetcher or _run_fetcher(config, workers=workers), report)
+    if fetcher is not None and workers > 1 and getattr(fetcher, "thread_safe", None) is not True:
+        raise ValueError(
+            f"workers={workers} needs a thread-safe fetcher (its request spacing must hold "
+            "across threads: one SEC budget): build it with Fetcher(config, thread_safe=True) "
+            "(sec_run_fetcher(config, workers=N) also buckets every *.sec.gov host together), "
+            "or pass workers=1")
+    http = _CountingFetcher(fetcher or sec_run_fetcher(config, workers=workers), report)
     scope_set = set(scope)
     accepted = _acceptance_cache(http, config)
 

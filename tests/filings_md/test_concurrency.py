@@ -103,7 +103,7 @@ def test_the_pipeline_fetcher_spaces_requests_across_threads(monkeypatch):
         return f
 
     monkeypatch.setattr(pipeline_mod, "Fetcher", fetcher)
-    f = pipeline_mod._run_fetcher(Config(), workers=4)
+    f = pipeline_mod.sec_run_fetcher(Config(), workers=4)
     assert built["thread_safe"] is True
     _hammer(4, 5, lambda: f.get("https://www.sec.gov/Archives/x"))
     released = sorted(f.released)
@@ -121,7 +121,7 @@ def test_the_sec_hosts_share_one_budget(monkeypatch):
     monkeypatch.setattr(Config, "min_delay_seconds", property(lambda self: delay))
     monkeypatch.setattr(pipeline_mod, "Fetcher",
                         lambda config, **kw: _Stamped(config, session=_Session(), **kw))
-    f = pipeline_mod._run_fetcher(Config(), workers=4)
+    f = pipeline_mod.sec_run_fetcher(Config(), workers=4)
     urls = iter(["https://www.sec.gov/Archives/x", "https://data.sec.gov/submissions/x.json"]
                 * 10)
     lock = threading.Lock()
@@ -139,7 +139,7 @@ def test_the_sec_hosts_share_one_budget(monkeypatch):
 
 def test_the_connection_pool_grows_with_the_workers():
     def pool(workers):
-        session = pipeline_mod._run_fetcher(Config(), workers=workers).session
+        session = pipeline_mod.sec_run_fetcher(Config(), workers=workers).session
         return session.get_adapter("https://www.sec.gov/")._pool_maxsize
 
     assert pool(1) == pool(4) == 10  # requests' default, untouched
@@ -365,6 +365,8 @@ def test_limit_counts_the_filings_submitted(tmp_path):
 class _Gate:
     """Fake EDGAR whose index pages of the filings in ``held`` wait for ``release``; those of
     the filings in ``late`` wait until ``busy`` filings are held (so work is in flight)."""
+
+    thread_safe = True
 
     def __init__(self, routes, *, status=None, held=(), late=(), busy=0):
         from .test_pipeline import FakeFetcher
@@ -597,3 +599,32 @@ def test_cli_refuses_workers_out_of_range(tmp_path, bad, capsys):
         cli.main(["--data-dir", str(tmp_path), "filings-markdown", "--ciks", "320193",
                   "--workers", bad])
     assert "--workers" in capsys.readouterr().err
+
+
+# ---- a caller's fetcher must be thread-safe with several workers ----
+
+def test_a_caller_fetcher_without_a_throttle_lock_is_refused_with_workers(tmp_path):
+    from .test_pipeline import FakeFetcher
+
+    cfg, storage, recs, routes = _filings(tmp_path, "d", 2)
+    plain = Fetcher(cfg)  # thread_safe=False: its spacing would not hold across threads
+    with pytest.raises(ValueError, match="thread_safe=True.*workers=1"):
+        _universe(cfg, storage, plain, workers=4)
+    with pytest.raises(ValueError, match="thread_safe=True"):
+        _universe(cfg, storage, plain)  # the Config default: 4 workers
+
+    class Undeclared(FakeFetcher):
+        thread_safe = None  # an object that does not say it is thread-safe
+
+    with pytest.raises(ValueError, match="thread_safe"):
+        _universe(cfg, storage, Undeclared(routes), workers=2)
+    assert plain.thread_safe is False and Fetcher(cfg, thread_safe=True).thread_safe is True
+    rep = _universe(cfg, storage, Undeclared(routes), workers=1)  # sequential: any fetcher
+    assert rep.converted == 3
+
+
+def test_sec_run_fetcher_is_thread_safe_with_one_sec_bucket():
+    f = pipeline_mod.sec_run_fetcher(Config(), workers=4)
+    assert f.thread_safe is True
+    assert f._throttle_key("https://www.sec.gov/a") == f._throttle_key(
+        "https://data.sec.gov/b") != f._throttle_key("https://api.openfigi.com/c")
