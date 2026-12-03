@@ -114,3 +114,73 @@ def test_the_connection_pool_grows_with_the_workers():
 
     assert pool(1) == pool(4) == 10  # requests' default, untouched
     assert pool(16) == 16
+
+
+# ---- one submissions JSON per issuer per run, shared by the workers ----
+
+def _gated_fetcher(routes, status=None):
+    """A FakeFetcher whose submissions request waits for ``release``; ``entered`` is set when
+    the first one arrives."""
+    from .test_pipeline import SUBMISSIONS, FakeFetcher
+
+    entered, release = threading.Event(), threading.Event()
+    fake = FakeFetcher(routes, status=status)
+    real_get = fake.get
+
+    def get(url, **kw):
+        if url == SUBMISSIONS:
+            fake.calls.append("submissions-entered")
+            entered.set()
+            assert release.wait(5)
+        return real_get(url, **kw)
+
+    fake.get = get
+    return fake, entered, release
+
+
+def _two_of_one_issuer(fake, entered, release, cfg):
+    """Two filings of one issuer worked at once, the second started while the first is inside
+    the submissions request; returns their results."""
+    from .test_pipeline import ACC_1999, ACC_2024, REC_1999, REC_2024, _record
+
+    http = _CountingFetcher(fake, MarkdownReport())
+    cache = pipeline_mod._acceptance_cache(http, cfg)
+    results = {}
+
+    def work(rec):
+        results[rec.accession] = pipeline_mod._work(rec, http=http, config=cfg, accepted=cache)
+
+    t1 = threading.Thread(target=work, args=(_record(*REC_2024),))
+    t1.start()
+    assert entered.wait(5)
+    t2 = threading.Thread(target=work, args=(_record(*REC_1999),))
+    t2.start()
+    # A second submissions request would show at once; the shared cache makes t2 wait instead.
+    deadline = time.monotonic() + 0.05
+    while fake.calls.count("submissions-entered") < 2 and time.monotonic() < deadline:
+        time.sleep(0.001)
+    release.set()
+    t1.join(5)
+    t2.join(5)
+    return results[ACC_2024], results[ACC_1999]
+
+
+def test_two_filings_of_one_issuer_in_flight_fetch_its_submissions_once(tmp_path):
+    from .test_pipeline import SUBMISSIONS, _routes
+
+    fake, entered, release = _gated_fetcher(_routes())
+    first, second = _two_of_one_issuer(fake, entered, release, Config(data_dir=tmp_path))
+    assert fake.calls.count(SUBMISSIONS) == 1
+    assert first.outcome == second.outcome == "converted"
+    assert first.accepted_at == "2024-11-01T16:01:36-04:00" and second.accepted_at is None
+
+
+def test_a_failed_submissions_json_counts_toward_the_abort_once(tmp_path):
+    from .test_pipeline import SUBMISSIONS, _routes
+
+    fake, entered, release = _gated_fetcher(_routes(), status={SUBMISSIONS: 503})
+    first, second = _two_of_one_issuer(fake, entered, release, Config(data_dir=tmp_path))
+    assert fake.calls.count(SUBMISSIONS) == 1
+    assert sorted([first.outcome, second.outcome]) == ["error", "error_not_counted"]
+    assert first.item["url"] == second.item["url"] == SUBMISSIONS
+    assert "503" in first.item["error"] and "503" in second.item["error"]

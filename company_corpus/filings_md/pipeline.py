@@ -41,7 +41,8 @@ import json
 import logging
 import sys
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -547,7 +548,7 @@ def markdown_universe(
     report = MarkdownReport()
     http = _CountingFetcher(fetcher or _run_fetcher(config, workers=1), report)
     scope_set = set(scope)
-    accepted: dict[str, dict[str, str | None] | Exception] = {}
+    accepted = _acceptance_cache(http, config)
 
     def selected(cik: str, *, record: bool) -> list[FilingRecord]:
         """The issuer's selected records, newest first. An empty manifest file is skipped
@@ -654,8 +655,44 @@ class _Result:
     accepted_at: str | None = None
 
 
+class _AcceptanceCache:
+    """Each issuer's acceptance times (or the exception its submissions JSON raised), fetched
+    once per run and shared by the workers: the first filing of an issuer fetches them, any
+    other filing of that issuer waits for that one fetch (never a second request)."""
+
+    def __init__(self, fetch: Callable[[str], dict[str, str | None]]):
+        self._fetch = fetch
+        self._lock = threading.Lock()
+        self._issuers: dict[str, Future] = {}
+
+    def get(self, cik: str) -> tuple[dict[str, str | None] | Exception, bool]:
+        """The issuer's acceptance times or its exception, and whether this call fetched them
+        (the issuer's first filing of the run)."""
+        with self._lock:
+            future = self._issuers.get(cik)
+            first = future is None
+            if first:
+                future = self._issuers[cik] = Future()
+        if first:
+            try:
+                value = self._fetch(cik)
+            except Exception as exc:  # noqa: BLE001 - cached: one attempt per issuer per run
+                value = exc
+            except BaseException as exc:  # never leave the issuer's other filings waiting
+                future.set_exception(exc)
+                raise
+            future.set_result(value)
+        return future.result(), first
+
+
+def _acceptance_cache(http: _CountingFetcher, config: Config) -> _AcceptanceCache:
+    return _AcceptanceCache(lambda cik: acceptance_datetimes(
+        cik, http, clock_zone=config.accepted_at_zone,
+        midnight_is_placeholder=config.accepted_at_midnight_is_placeholder))
+
+
 def _work(rec: FilingRecord, *, http: _CountingFetcher, config: Config,
-          accepted: dict) -> _Result:
+          accepted: _AcceptanceCache) -> _Result:
     """Fetch and convert one filing; writes nothing and records nothing (a worker's part: safe
     off the main thread, the requests counted by ``http``). Fetch and conversion failures come
     back as an ``error`` result: ``"error_not_counted"`` for a 404, a named per-filing
@@ -663,16 +700,8 @@ def _work(rec: FilingRecord, *, http: _CountingFetcher, config: Config,
     counts once, for its first filing)."""
     url = index_url(rec.cik, rec.accession) or rec.accession
     submissions = _SUBMISSIONS.format(cik=rec.cik)
-    first_of_issuer = rec.cik not in accepted
+    stamps, first_of_issuer = accepted.get(rec.cik)
     try:
-        if first_of_issuer:
-            try:
-                accepted[rec.cik] = acceptance_datetimes(
-                    rec.cik, http, clock_zone=config.accepted_at_zone,
-                    midnight_is_placeholder=config.accepted_at_midnight_is_placeholder)
-            except Exception as exc:  # noqa: BLE001 - cached: one attempt per issuer per run
-                accepted[rec.cik] = exc
-        stamps = accepted[rec.cik]
         # Fail closed: a filing written without its acceptance time would be skipped by every
         # later run and never get one. None is written only for an accession EDGAR lists.
         if isinstance(stamps, Exception):
@@ -698,8 +727,8 @@ def _work(rec: FilingRecord, *, http: _CountingFetcher, config: Config,
         item = {"source": TRAIL_SOURCE, "context": rec.doc_id,
                 "url": getattr(getattr(exc, "response", None), "url", None) or url,
                 "error": f"{type(exc).__name__}: {exc}"}
-        issuer_failed = isinstance(accepted.get(rec.cik), Exception)
-        counted = (first_of_issuer if issuer_failed else _counts_toward_abort(exc))
+        counted = (first_of_issuer if isinstance(stamps, Exception)
+                   else _counts_toward_abort(exc))
         return _Result(rec, "error" if counted else "error_not_counted", url, item=item)
     return _Result(rec, "converted", url, markdown=markdown, sidecar=sidecar, sources=sources,
                    notes=notes, accepted_at=stamps[rec.accession])
