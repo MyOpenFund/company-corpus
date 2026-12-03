@@ -25,7 +25,14 @@ Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FIL
   line and run report, with the list of `{doc_id, name, reason}`), one warning row per exhibit
   goes to the error trail (`status: exhibit_skipped`), and `filings-markdown
   --only-skipped-exhibits` re-converts only the filings holding such an exhibit (the retry after
-  a converter fix). The primary document still refuses the filing.
+  a converter fix). The primary document still refuses the filing, and so does any other row
+  typed as the filing's form (a primary split over several rows).
+- **Two floors on exhibit loss** (Config parameters): an exhibit whose type matches
+  `exhibit_refuse_types` (default `("EX-13",)`, prefix match: `EX-13`, `EX-13.1`) refuses the
+  filing on `too_large`/`low_word_ratio`/`replacement_chars` as a primary does; and a filing
+  whose left-out exhibits hold more than `max_exhibit_loss_share` (default `0.10`) of its source
+  words (bytes for an exhibit never parsed) is refused with reason `exhibit_loss`. The sidecar
+  records `exhibit_loss_share` and both parameters.
 - A conversion error that is not a refusal names the document (trail URL and message prefix).
 
 Refused and failed filings are not up to date: the next `filings-markdown --write` retries them.

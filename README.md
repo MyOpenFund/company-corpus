@@ -146,6 +146,11 @@ undecodable characters, is an HTML document over `Config.max_html_bytes` (defaul
 An exhibit failing one of those checks is left out instead (`kept: skipped`, `reason` = the
 check, counted as `exhibits_skipped`, one warning row in the error trail) and the filing is
 written without it; `--only-skipped-exhibits` re-converts just those filings after a fix.
+Two floors refuse the filing all the same: an exhibit of a type in `Config.exhibit_refuse_types`
+(default `("EX-13",)`, the annual report) fails like a primary, and the filing is refused
+(`exhibit_loss`) when its left-out exhibits hold more than `Config.max_exhibit_loss_share`
+(default `0.10`) of its source words (bytes for an exhibit never parsed). A row typed as the
+form is never an exhibit.
 It stops after `Config.filings_md_max_consecutive_errors` (default `20`) consecutive network or
 unexpected errors (an EDGAR block must not burn the whole run; exit 1, the reason in the run
 report's fatal text): an issuer whose submissions JSON fails counts once, and a 404 or an

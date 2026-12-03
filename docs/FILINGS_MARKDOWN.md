@@ -78,6 +78,7 @@ Under the record's raw directory (`raw/<cik>/A1/<year>/`), atomically and durabl
  "sections": [{"name": "Item 1A", "kind": "item", "start": 21000, "end": 107769, "source": "aapl-20240928.htm"}],
  "sources": [{"name": "...", "type": "10-K", "description": "...", "url": "...", "sha256": "...", "bytes": 1503900}],
  "conversion": {"package_version": "0.6.1", "min_word_ratio": 0.98, "ratios": {"aapl-20240928.htm": 0.9972},
+                "exhibit_loss_share": 0.012, "max_exhibit_loss_share": 0.1, "exhibit_refuse_types": ["EX-13"],
                 "skipped": [{"name": "a10-kexhibit4109282024.htm", "type": "EX-4.1", "reason": "low_word_ratio", "ratio": 0.975}]},
  "accepted_at": "2024-11-01T06:01:36-04:00"}
 ```
@@ -85,9 +86,11 @@ Under the record's raw directory (`raw/<cik>/A1/<year>/`), atomically and durabl
 `sections` tile the Markdown with no gap and no overlap; `start`/`end` are Python code-point
 offsets, `end` exclusive. Read the files as UTF-8 with `newline=""` (no newline translation), or
 the offsets shift; the Markdown holds `\n` newlines only. `conversion` also records
-`missing_words_tolerance`, `max_replacement_chars` and `skipped`: the exhibits left out
+`missing_words_tolerance`, `max_replacement_chars`, `exhibit_loss_share` (the share of the
+filing its left-out exhibits hold, see the exhibit loss check below), `max_exhibit_loss_share`,
+`exhibit_refuse_types`, and `skipped`: the exhibits left out
 (`name`, `type`, `reason`, plus `ratio` for `low_word_ratio` and `replacement_chars` for
-`replacement_chars`; `[]` when none; absent from sidecars written before 0.6.1). `kind` is `item` (every 10-K Item, `Item 1` … `Item 16`), `exhibit`
+`replacement_chars`; `[]` when none; all absent from sidecars written before 0.6.1). `kind` is `item` (every 10-K Item, `Item 1` … `Item 16`), `exhibit`
 (named by its EDGAR type, `EX-13`, `EX-10.1`; a repeated type gets `#2`, `#3`) or `other` (text
 between Items, named `Other`).
 
@@ -124,8 +127,15 @@ was public earlier than it was.
 | A document's Markdown has fewer than this share of the source's visible words **and** more than `conversion_missing_words_tolerance` words are missing | `Config.conversion_min_word_ratio` (`0.98`; real 10-Ks measure 0.997–1.000) and `Config.conversion_missing_words_tolerance` (`20`: an absolute tolerance, so a short EX-31 at 0.989 is not refused) | primary: the filing is refused (`low_word_ratio`); exhibit: left out (`kept: skipped`, `reason: low_word_ratio`, `ratio`) |
 | A document's Markdown holds more than this many U+FFFD (bytes the charset rule could not decode, a U+FFFD of the source itself — literal or `&#65533;` — or one the HTML parser makes from a NUL byte, `&#0;` or an out-of-range or surrogate numeric reference; the word ratio cannot see them: a text's is 1.0 by construction, an HTML's compares two texts that carry the same ones). `0` fails closed on all of them: check the `replacement_chars` refusals of a pilot run over older years before the full run | `Config.conversion_max_replacement_chars` (`0`) | primary: the filing is refused (`replacement_chars`); exhibit: left out (`reason: replacement_chars`, `replacement_chars` = the count) |
 | An HTML document is larger than this (checked against the index Size before downloading) | `Config.max_html_bytes` (`64_000_000`, 20 MB before 0.6.1; the batch only: the live path and the MCP keep `live.documents.MAX_HTML_BYTES` = 20 MB; the 22–26 MB iXBRL 10-Ks of AEP and AIG convert in 7–9 s at about 450 MB peak RSS) | never truncated. Primary: the filing is refused (`too_large`) before any download; exhibit: left out (`reason: too_large`), not downloaded when its index Size says so |
+| An exhibit of one of these types fails `too_large`, `low_word_ratio` or `replacement_chars` | `Config.exhibit_refuse_types` (`("EX-13",)`: the annual report incorporated by reference; matched on the index row's type, any case, as a prefix followed by the end or a non-alphanumeric character: `EX-13`, `EX-13.1`, `EX-13 (a)`, not `EX-130`; `()` for none) | the filing is refused with that reason, as for a primary (the message ends `(EX-13.1: Config.exhibit_refuse_types)`); such an exhibit too large by its index Size refuses before any download. An empty one is still left out |
+| The exhibits left out hold more than this share of the filing. Each counts by its source words over all text documents' source words; one whose words were never counted (`too_large`: not parsed, maybe not downloaded) counts by its bytes over all text documents' bytes (as fetched; the index Size for one not downloaded); the shares add up. An empty exhibit counts 0 | `Config.max_exhibit_loss_share` (`0.10`; within [0, 1]) | the filing is refused (`exhibit_loss`); the message names each document with its reason and share (`exhibits left out hold 0.142 of the filing > max_exhibit_loss_share=0.1: ex10.htm (low_word_ratio, 0.142 by words)`). Recorded in the sidecar as `conversion.exhibit_loss_share` when written |
 | The primary document is empty, or no primary is found | — | refused |
 | An exhibit is empty | — | left out (`kept: skipped`, `reason: empty`) |
+
+The **primary** is the first row typed as the filing's form (else the lowest-sequence text
+document). Any other row typed as the form (a primary split over several rows typed `10-K`) is
+treated as the primary too: its failure refuses the filing, never leaves it out. Every other text
+document is an **exhibit**.
 
 A refused filing writes nothing, is named in the error trail (`discovery_errors.jsonl`) with its
 reason, and counts as a local refusal of the run (`docs_failed`, exit code per the README). It
@@ -146,6 +156,9 @@ exhibit refused the whole filing. It is visible in three places:
    `{"source": "filings_md", "status": "exhibit_skipped", "level": "warning", "reason", "cik",
    "accession", "context": <doc_id>, "document": <exhibit name>, "url", "error": <message>}`
    (`grep exhibit_skipped discovery_errors.jsonl`). It is not counted as a failure of the run.
+   The trail is append-only: an exhibit that still fails is appended again on each
+   `--only-skipped-exhibits` or `--overwrite` pass, so consumers dedupe on
+   `(accession, document)` (the latest row wins).
 
 **Retrying left-out exhibits** after a converter fix:
 `filings-markdown --write --only-skipped-exhibits` (plus the usual `--ciks`/`--forms`/`--years`)
