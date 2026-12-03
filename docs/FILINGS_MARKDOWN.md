@@ -133,9 +133,27 @@ is not up to date, so the next `filings-markdown --write` tries it again (as it 
 that failed with an error).
 
 An exhibit left out is not a refusal: the filing is written without it (no section, not in the
-sidecar's `sources`), and the run counts it by reason: `exhibits skipped: <reason>=<n>` under
-the summary line and `details.filings_markdown.exhibits_skipped` in the run report. Before 0.6.1
-any `too_large`, `low_word_ratio` or `replacement_chars` exhibit refused the whole filing.
+sidecar's `sources`). Before 0.6.1 any `too_large`, `low_word_ratio` or `replacement_chars`
+exhibit refused the whole filing. It is visible in three places:
+
+1. the inventory: its manifest `sources` entry (`kept: skipped`, `reason`, `bytes`, and `ratio`
+   or `replacement_chars`) and the sidecar's `conversion.skipped`;
+2. the run: `exhibits skipped: <reason>=<n>` under the summary line; in the run report,
+   `details.filings_markdown.exhibits_skipped` (by reason), `exhibits_skipped_total` and
+   `exhibits_skipped_items` (`{doc_id, name, reason}` for each, one list per run like
+   `no_items_doc_ids`);
+3. the error trail: one warning row per exhibit, written once its filing is saved,
+   `{"source": "filings_md", "status": "exhibit_skipped", "level": "warning", "reason", "cik",
+   "accession", "context": <doc_id>, "document": <exhibit name>, "url", "error": <message>}`
+   (`grep exhibit_skipped discovery_errors.jsonl`). It is not counted as a failure of the run.
+
+**Retrying left-out exhibits** after a converter fix:
+`filings-markdown --write --only-skipped-exhibits` (plus the usual `--ciks`/`--forms`/`--years`)
+selects only the filings whose inventory has an exhibit left out for `too_large`,
+`low_word_ratio` or `replacement_chars` (an empty exhibit is not retried), re-fetches and
+re-converts them even though they are up to date, and walks no other filing. An exhibit that now
+converts goes back into the Markdown (`kept: markdown`); one that still fails stays left out and
+is reported again. A refused filing needs no flag: every run retries it.
 
 A filing whose Markdown has no Item section at all (a layout the Item rules do not recognise)
 is still written, and counted: `no-items=` on the summary line, `details.filings_markdown.no_items`
@@ -158,7 +176,8 @@ and `no_items_doc_ids` in the run report.
     then rerun.
 - `--limit N` caps the filings fetched; the ones it leaves are counted (`left-by-limit=`).
 - `--overwrite` re-converts filings that are already up to date (same durable writes; the
-  original HTML is still never stored).
+  original HTML is still never stored). `--only-skipped-exhibits` re-converts only the filings
+  with an exhibit left out (see above).
 - The run stops after `Config.filings_md_max_consecutive_errors` (`20`) consecutive network or
   unexpected errors (an EDGAR block must not burn the whole run). An issuer whose submissions JSON
   fails counts once; a 404 or an accession missing from the JSON is a named error that does not

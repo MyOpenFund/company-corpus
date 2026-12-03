@@ -144,7 +144,8 @@ words missing, holds more than `Config.conversion_max_replacement_chars` (defaul
 undecodable characters, is an HTML document over `Config.max_html_bytes` (default
 `64_000_000`, checked against the index Size before downloading, never truncated), or is empty.
 An exhibit failing one of those checks is left out instead (`kept: skipped`, `reason` = the
-check, counted as `exhibits_skipped`) and the filing is written without it.
+check, counted as `exhibits_skipped`, one warning row in the error trail) and the filing is
+written without it; `--only-skipped-exhibits` re-converts just those filings after a fix.
 It stops after `Config.filings_md_max_consecutive_errors` (default `20`) consecutive network or
 unexpected errors (an EDGAR block must not burn the whole run; exit 1, the reason in the run
 report's fatal text): an issuer whose submissions JSON fails counts once, and a 404 or an

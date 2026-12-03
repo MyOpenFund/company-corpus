@@ -76,6 +76,8 @@ REFUSAL_SOURCE = "filings_md"
 
 #: Refusal reasons that leave an exhibit out instead of refusing its filing.
 EXHIBIT_SKIP_REASONS = ("empty", "too_large", "low_word_ratio", "replacement_chars")
+#: The reasons ``only_skipped_exhibits`` retries (an empty exhibit stays empty).
+RETRIED_SKIP_REASONS = ("too_large", "low_word_ratio", "replacement_chars")
 
 _SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik}.json"
 _HTML_SUFFIXES = (".htm", ".html")
@@ -91,7 +93,9 @@ class MarkdownReport:
     ``refused`` maps a reason (``too_large``, ``low_word_ratio``, ``replacement_chars``,
     ``empty``, ``no_primary``) to the number of filings refused for it; ``refused_items`` names them.
     ``exhibits_skipped`` maps a reason (:data:`EXHIBIT_SKIP_REASONS`) to the number of exhibits
-    left out of the filings written. ``requests`` counts
+    left out of the filings written; ``exhibits_skipped_items`` names each (``doc_id``,
+    ``name``, ``reason``), and each gets a warning row in the error trail
+    (``status: "exhibit_skipped"``). ``requests`` counts
     every HTTP request this run sent through its fetcher (index pages, documents, complete
     submissions, submissions JSON pages; a transient failure the fetcher retried counts once)
     and ``bytes_fetched`` the bytes of their bodies; ``markdown_bytes`` the Markdown written.
@@ -110,6 +114,7 @@ class MarkdownReport:
     would_convert: int = 0
     refused: dict[str, int] = field(default_factory=dict)
     exhibits_skipped: dict[str, int] = field(default_factory=dict)
+    exhibits_skipped_items: list[dict] = field(default_factory=list)
     errors: int = 0
     requests: int = 0
     bytes_fetched: int = 0
@@ -246,9 +251,10 @@ def _source_row(doc: SourceDoc, *, kept: bool, data: bytes | None, size: int | N
             "kept": "markdown" if kept else "skipped", "reason": None}
 
 
-def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
-           ) -> tuple[list[_Doc], list[dict]]:
-    """The filing's text documents with their bytes (primary first), and the inventory."""
+def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config,
+           notes: dict | None = None) -> tuple[list[_Doc], list[dict]]:
+    """The filing's text documents with their bytes (primary first), and the inventory.
+    ``notes`` gets the message of each exhibit left out, by ``(seq, name)``."""
     url = index_url(rec.cik, rec.accession)
     if url is None:
         raise _NamedError(f"not an EDGAR accession: {rec.accession!r}")
@@ -271,8 +277,11 @@ def _fetch(rec: FilingRecord, fetcher: _CountingFetcher, config: Config
         data = {doc.source: doc.data for doc in docs}
         sources = [_source_row(r, kept=r in data, data=data.get(r), size=r.size) for r in rows]
         for entry in sources:
-            if any((d.sequence, d.name) == (entry["seq"], entry["name"]) for d in too_large):
-                entry["reason"] = "too_large"
+            for d, message in too_large.items():
+                if (d.sequence, d.name) == (entry["seq"], entry["name"]):
+                    entry["reason"] = "too_large"
+                    if notes is not None:
+                        notes[(d.sequence, d.name)] = message
         return docs, sources
 
     complete = next((r for r in rows if r.name.lower().endswith(".txt") and not r.type), None)
@@ -325,7 +334,7 @@ def _fetched(doc: SourceDoc, resp) -> _Doc:
 
 
 def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dict],
-                          config: Config) -> tuple[str, dict]:
+                          config: Config, notes: dict | None = None) -> tuple[str, dict]:
     by_key = {(s["seq"], s["name"]): s for s in sources}
     converted = []
     for position, doc in enumerate(docs):
@@ -348,6 +357,8 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
                     entry["ratio"] = exc.ratio
                 if exc.replacement_chars is not None:
                     entry["replacement_chars"] = exc.replacement_chars
+                if notes is not None:
+                    notes[(doc.source.sequence, doc.source.name)] = str(exc)
                 log.info("filings-markdown %s: exhibit left out: %s", rec.doc_id, exc)
                 continue
             raise _Refused(exc.reason, str(exc)) from None
@@ -364,6 +375,11 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
          **{k: s[k] for k in ("ratio", "replacement_chars") if k in s}}
         for s in _skipped_exhibits(sources)]
     return markdown, sidecar
+
+
+def _has_retried_skip(rec: FilingRecord) -> bool:
+    return any(s.get("kept") == "skipped" and s.get("reason") in RETRIED_SKIP_REASONS
+               for s in rec.sources or [])
 
 
 def _skipped_exhibits(sources: list[dict]) -> list[dict]:
@@ -385,6 +401,7 @@ def markdown_universe(
     run_id: str | None = None,
     progress_every: int | None = None,
     overwrite: bool = False,
+    only_skipped_exhibits: bool = False,
 ) -> MarkdownReport:
     """Build the Markdown and sections sidecar of every selected filing (see the module).
 
@@ -394,6 +411,9 @@ def markdown_universe(
     skipped whatever the limit, at no cost. Records are walked newest first, issuer by issuer.
     ``progress_every`` (>= 1) prints a progress line to stderr every that many filings walked.
     ``overwrite`` re-converts up-to-date filings too (same writes: durable, no original kept).
+    ``only_skipped_exhibits`` selects only the filings whose ``sources`` inventory has an
+    exhibit left out for one of :data:`RETRIED_SKIP_REASONS`, and re-converts them even when up
+    to date (the retry after a converter fix; the other filings are not walked).
     Manifests are read strictly: an empty one skips its issuer (``empty_manifests``), one
     that does not parse is an error of its issuer; neither stops the run.
     """
@@ -433,7 +453,8 @@ def markdown_universe(
                     _trail(storage, item, run_id=run_id, report=report)
             return []
         records = [r for r in manifest.values()
-                   if r.form_type in scope_set and _in_years(r, year_min, year_max)]
+                   if r.form_type in scope_set and _in_years(r, year_min, year_max)
+                   and (not only_skipped_exhibits or _has_retried_skip(r))]
         records.sort(key=lambda r: (r.filing_date or date.min, r.accession), reverse=True)
         return records
 
@@ -453,7 +474,7 @@ def markdown_universe(
             break
         for rec in selected(cik, record=True):
             walked += 1
-            if not overwrite and _up_to_date(config, rec):
+            if not (overwrite or only_skipped_exhibits) and _up_to_date(config, rec):
                 report.skipped += 1
             elif limit is not None and attempted() >= limit:
                 report.left_by_limit += 1
@@ -521,8 +542,9 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
             url = submissions
             raise _NamedError(f"accession {rec.accession} is absent from the submissions JSON "
                               f"of CIK {rec.cik}")
-        docs, sources = _fetch(rec, http, config)
-        markdown, sidecar = _convert_and_assemble(rec, docs, sources, config)
+        notes: dict = {}
+        docs, sources = _fetch(rec, http, config, notes)
+        markdown, sidecar = _convert_and_assemble(rec, docs, sources, config, notes)
     except _Refused as exc:
         report.refused[exc.reason] = report.refused.get(exc.reason, 0) + 1
         item = {"source": REFUSAL_SOURCE, "context": rec.doc_id, "url": url,
@@ -567,7 +589,16 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
         report.no_items += 1
         report.no_items_items.append(rec.doc_id)
     for entry in _skipped_exhibits(sources):
-        report.exhibits_skipped[entry["reason"]] = report.exhibits_skipped.get(entry["reason"], 0) + 1
+        reason = entry["reason"]
+        report.exhibits_skipped[reason] = report.exhibits_skipped.get(reason, 0) + 1
+        report.exhibits_skipped_items.append(
+            {"doc_id": rec.doc_id, "name": entry["name"], "reason": reason})
+        _trail(storage, {"source": REFUSAL_SOURCE, "status": "exhibit_skipped",
+                         "level": "warning", "reason": reason, "cik": rec.cik,
+                         "accession": rec.accession, "context": rec.doc_id,
+                         "document": entry["name"], "url": entry["url"] or url,
+                         "error": notes.get((entry["seq"], entry["name"]))
+                         or f"{entry['name']}: {reason}"}, run_id=run_id, report=report)
     report.converted += 1
     report.markdown_bytes += len(markdown.encode("utf-8"))
     return "converted"

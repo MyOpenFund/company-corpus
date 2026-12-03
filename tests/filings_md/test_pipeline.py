@@ -1177,7 +1177,7 @@ def _lossy_exhibit(monkeypatch, marker: bytes = b"Exhibit number 1 "):
 
 
 def _entry(storage, name=_EX4) -> dict:
-    rec = next(iter(storage.load_manifest(CIK).values()))
+    rec = next(r for r in storage.load_manifest(CIK).values() if r.accession == ACC_2024)
     return next(s for s in rec.sources if s["name"] == name)
 
 
@@ -1202,6 +1202,18 @@ def test_exhibit_under_the_word_ratio_is_left_out_not_the_filing(tmp_path, monke
     assert sidecar["conversion"]["skipped"] == [
         {"name": _EX4, "type": "EX-4.1", "reason": "low_word_ratio",
          "ratio": entry["ratio"]}]
+    rec = next(iter(storage.load_manifest(CIK).values()))
+    assert rep.exhibits_skipped_items == [
+        {"doc_id": rec.doc_id, "name": _EX4, "reason": "low_word_ratio"}]
+    # one warning line in the trail, found by grep like a refusal
+    trail = [json.loads(line) for line in cfg.discovery_errors_path.read_text().splitlines()]
+    assert len(trail) == 1
+    row = trail[0]
+    assert (row["source"], row["status"], row["level"], row["reason"]) == (
+        "filings_md", "exhibit_skipped", "warning", "low_word_ratio")
+    assert (row["cik"], row["accession"], row["context"], row["document"], row["url"]) == (
+        CIK, ACC_2024, rec.doc_id, _EX4, _exhibit_url())
+    assert row["error"].startswith(f"{_EX4}: word ratio")
 
 
 def test_exhibit_with_replacement_characters_is_left_out(tmp_path):
@@ -1267,3 +1279,46 @@ def test_cli_reports_the_skipped_exhibits(tmp_path, monkeypatch, capsys):
     assert "  exhibits skipped: replacement_chars=1" in out
     report = json.loads((data / "runs.jsonl").read_text().splitlines()[-1])
     assert report["details"]["filings_markdown"]["exhibits_skipped"] == {"replacement_chars": 1}
+    items = report["details"]["filings_markdown"]["exhibits_skipped_items"]
+    assert [(i["name"], i["reason"]) for i in items] == [(_EX4, "replacement_chars")]
+
+
+def test_only_skipped_exhibits_reconverts_just_those_filings(tmp_path, monkeypatch):
+    cfg = Config(data_dir=tmp_path / "d", conversion_missing_words_tolerance=0)
+    storage = Storage(cfg)
+    storage.save_records([_record(*REC_2024), _record(*REC_1999)], dry_run=False)
+    _lossy_exhibit(monkeypatch)
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 2 and rep.exhibits_skipped == {"low_word_ratio": 1}
+    monkeypatch.undo()  # the converter fixed
+    rep, fetcher = _run(cfg, storage, only_skipped_exhibits=True)
+    assert rep.converted == 1 and rep.skipped == 0 and rep.exhibits_skipped == {}
+    assert INDEX_1999 not in fetcher.calls  # only the filing with a left-out exhibit
+    assert _entry(storage)["kept"] == "markdown"
+    rep, fetcher = _run(cfg, storage, only_skipped_exhibits=True)  # nothing left to retry
+    assert rep.converted == 0 and fetcher.calls == []
+
+
+def test_only_skipped_exhibits_ignores_empty_exhibits(tmp_path):
+    cfg, storage = _only_2024(tmp_path)
+    routes = _routes()
+    routes[_exhibit_url()] = b"<html><body>   </body></html>"
+    _run(cfg, storage, fetcher=FakeFetcher(routes))
+    rep, fetcher = _run(cfg, storage, fetcher=FakeFetcher(routes), only_skipped_exhibits=True)
+    assert rep.converted == 0 and fetcher.calls == []
+
+
+def test_cli_only_skipped_exhibits_flag(tmp_path, monkeypatch, capsys):
+    data = tmp_path / "data"
+    Storage(Config(data_dir=data)).save_records([_record(*REC_2024)], dry_run=False)
+    routes = _routes()
+    routes[_exhibit_url()] = b"<html><body><p>bad &#65533; byte</p></body></html>"
+    monkeypatch.setenv("COMPANY_DATA_DIR", str(data))
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(routes))
+    assert _cli(tmp_path, "--write") == 0
+    routes[_exhibit_url()] = _exhibit_html(1)
+    assert _cli(tmp_path, "--write", "--only-skipped-exhibits") == 0
+    out = capsys.readouterr().out
+    assert "converted=1 skipped=0" in out
+    report = json.loads((data / "runs.jsonl").read_text().splitlines()[-1])
+    assert report["details"]["filings_markdown"]["exhibits_skipped"] == {}

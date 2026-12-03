@@ -21,7 +21,10 @@ Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FIL
   `low_word_ratio` and `replacement_chars` on a non-primary document now skip it: its `sources`
   entry says `kept: skipped` with the `reason` (and `ratio` or `replacement_chars`), the sidecar
   lists it under `conversion.skipped`, and the run counts `exhibits_skipped` by reason (summary
-  line and run report). The primary document still refuses the filing.
+  line and run report, with the list of `{doc_id, name, reason}`), one warning row per exhibit
+  goes to the error trail (`status: exhibit_skipped`), and `filings-markdown
+  --only-skipped-exhibits` re-converts only the filings holding such an exhibit (the retry after
+  a converter fix). The primary document still refuses the filing.
 - A conversion error that is not a refusal names the document (trail URL and message prefix).
 
 Refused and failed filings are not up to date: the next `filings-markdown --write` retries them.
