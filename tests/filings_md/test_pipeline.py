@@ -1202,9 +1202,10 @@ def test_exhibit_under_the_word_ratio_is_left_out_not_the_filing(tmp_path, monke
     assert _EX4 not in [s["name"] for s in sidecar["sources"]]
     assert "EX-4.1" not in [s["name"] for s in sidecar["sections"]]
     assert _EX4 not in sidecar["conversion"]["ratios"]
-    assert sidecar["conversion"]["skipped"] == [
-        {"name": _EX4, "type": "EX-4.1", "reason": "low_word_ratio",
-         "ratio": entry["ratio"]}]
+    (skipped,) = sidecar["conversion"]["skipped"]
+    assert {k: v for k, v in skipped.items() if not k.startswith("share")} == {
+        "name": _EX4, "type": "EX-4.1", "reason": "low_word_ratio", "ratio": entry["ratio"],
+        "counted": False}
     rec = next(iter(storage.load_manifest(CIK).values()))
     assert rep.exhibits_skipped_items == [
         {"doc_id": rec.doc_id, "name": _EX4, "reason": "low_word_ratio"}]
@@ -1229,9 +1230,10 @@ def test_exhibit_with_replacement_characters_is_left_out(tmp_path):
     entry = _entry(storage)
     assert (entry["kept"], entry["reason"], entry["replacement_chars"]) == (
         "skipped", "replacement_chars", 2)
-    assert _sidecar(cfg, storage)["conversion"]["skipped"] == [
-        {"name": _EX4, "type": "EX-4.1", "reason": "replacement_chars",
-         "replacement_chars": 2}]
+    (skipped,) = _sidecar(cfg, storage)["conversion"]["skipped"]
+    assert {k: v for k, v in skipped.items() if not k.startswith("share")} == {
+        "name": _EX4, "type": "EX-4.1", "reason": "replacement_chars", "replacement_chars": 2,
+        "counted": False}
 
 
 def test_exhibit_too_large_by_index_size_is_left_out_unfetched(tmp_path):
@@ -1576,3 +1578,38 @@ def test_type_prefixes_must_end_alphanumeric_and_are_deduplicated(name):
             Config(**{name: bad})
     assert getattr(Config(**{name: ("EX-10", "ex-10 ", "EX-4", "EX-10")}), name) == (
         "EX-10", "EX-4")
+
+
+def test_each_left_out_exhibit_records_its_share_counted_or_exempt(tmp_path, monkeypatch):
+    words = _text_words(_routes())
+    cfg, storage = _only_2024(tmp_path, conversion_missing_words_tolerance=0)
+    _lossy_exhibit(monkeypatch)  # the EX-4.1, exempt by default
+    rep, _ = _run(cfg, storage)
+    assert rep.converted == 1
+    conversion = _sidecar(cfg, storage)["conversion"]
+    (entry,) = conversion["skipped"]
+    assert entry["share"] == pytest.approx(words[_EX4] / sum(words.values()))
+    assert (entry["share_unit"], entry["counted"]) == ("words", False)
+    assert conversion["exhibit_loss_share"] == 0.0
+    assert isinstance(conversion["exhibit_loss_share"], float)
+
+
+def test_a_too_large_exhibit_records_its_share_by_bytes(tmp_path):
+    cfg, storage = _only_2024(tmp_path, max_html_bytes=2_000_000, max_exhibit_loss_share=1.0,
+                              exhibit_loss_exempt_types=())
+    routes = _routes()
+    routes[INDEX_2024] = routes[INDEX_2024].replace(b">120785<", b">2500000<")
+    _run(cfg, storage, fetcher=FakeFetcher(routes))
+    conversion = _sidecar(cfg, storage)["conversion"]
+    (entry,) = conversion["skipped"]
+    assert (entry["share_unit"], entry["counted"]) == ("bytes", True)
+    assert conversion["exhibit_loss_share"] == pytest.approx(entry["share"])
+
+
+def test_exhibit_loss_share_is_a_float_with_nothing_left_out(corpus):
+    cfg, storage = corpus
+    _run(cfg, storage)
+    rec = next(r for r in storage.load_manifest(CIK).values() if r.accession == ACC_2024)
+    share = json.loads((cfg.data_dir / rec.sections_path).read_text())[
+        "conversion"]["exhibit_loss_share"]
+    assert share == 0.0 and isinstance(share, float)

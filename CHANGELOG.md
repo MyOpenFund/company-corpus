@@ -38,7 +38,8 @@ Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FIL
   words (bytes for an exhibit never parsed) is refused with reason `exhibit_loss`, except that
   exhibits of `exhibit_loss_exempt_types` (default `("EX-10", "EX-4")`, never `EX-101.*`) do not
   count toward it (still left out, visible and retried; `exhibit_refuse_types` wins). The sidecar
-  records `exhibit_loss_share` and the three parameters.
+  records the counted `exhibit_loss_share`, the three parameters, and each left-out exhibit's
+  own `share` (`share_unit`, `counted`) in `conversion.skipped`.
 - **Surrogate-pair references are combined** before the HTML parse (`&#55349;&#56380;` →
   U+1D43C): the parser made two U+FFFD of each (PPL's EX-4 formulas: 792). Lone surrogate
   references still become a counted U+FFFD. Live path included.

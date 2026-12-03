@@ -420,7 +420,7 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
             raise _DocumentFailed(doc.source, exc) from exc
         words[key] = conv.source_words
         converted.append((doc.source, conv, doc.data))
-    share = _exhibit_loss_share(docs, sources, words, config)
+    share, shares = _exhibit_loss_share(docs, sources, words, config)
     title = filing_title(rec.company, rec.sec_form, rec.period_of_report, rec.filing_date or "")
     markdown, sidecar = assemble_filing(converted, form=rec.sec_form, title=title,
                                         min_word_ratio=config.conversion_min_word_ratio)
@@ -432,42 +432,49 @@ def _convert_and_assemble(rec: FilingRecord, docs: list[_Doc], sources: list[dic
     sidecar["conversion"]["exhibit_loss_exempt_types"] = list(config.exhibit_loss_exempt_types)
     sidecar["conversion"]["skipped"] = [
         {"name": s["name"], "type": s["type"], "reason": s["reason"],
-         **{k: s[k] for k in ("ratio", "replacement_chars") if k in s}}
+         **{k: s[k] for k in ("ratio", "replacement_chars") if k in s},
+         **shares[(s["seq"], s["name"])]}
         for s in _skipped_exhibits(sources)]
     return markdown, sidecar
 
 
 def _exhibit_loss_share(docs: list[_Doc], sources: list[dict],
-                        words: dict[tuple[int, str], int | None], config: Config) -> float:
-    """The share of the filing its left-out exhibits hold (``Config.max_exhibit_loss_share``):
-    each by its source words over all text documents' source words, or, when its words were
-    never counted (``too_large``: never parsed, maybe never downloaded), by its bytes over all
-    text documents' bytes (as fetched; the index Size for one not downloaded). An exhibit of
-    ``Config.exhibit_loss_exempt_types`` counts 0 (still left out, visible and retried). Raises
-    :class:`_Refused` ``exhibit_loss`` above the maximum, naming the documents."""
+                        words: dict[tuple[int, str], int | None],
+                        config: Config) -> tuple[float, dict[tuple[int, str], dict]]:
+    """The counted share of the filing its left-out exhibits hold
+    (``Config.max_exhibit_loss_share``), and each left-out exhibit's own share by
+    ``(seq, name)`` (``{share, share_unit, counted}``): by its source words over all text
+    documents' source words, or, when its words were never counted (``too_large``: never
+    parsed, maybe never downloaded), by its bytes over all text documents' bytes (as fetched;
+    the index Size for one not downloaded). An exhibit of ``Config.exhibit_loss_exempt_types``
+    has its share recorded but not counted (``counted: false``; still left out, visible and
+    retried). Raises :class:`_Refused` ``exhibit_loss`` above the maximum, naming the counted
+    documents."""
     fetched = {(d.source.sequence, d.source.name): len(d.data) for d in docs}
     left_out = _skipped_exhibits(sources)
     unfetched = [s for s in left_out if (s["seq"], s["name"]) not in fetched]
     total_words = sum(w for w in words.values() if w is not None)
     total_bytes = sum(fetched.values()) + sum(s["bytes"] or 0 for s in unfetched)
-    parts = []
+    parts, shares = [], {}
     for s in left_out:
-        if _type_matches(s["type"] or "", config.exhibit_loss_exempt_types):
-            continue
         key = (s["seq"], s["name"])
-        counted = words.get(key)
-        if counted is not None:
-            parts.append((s, counted / total_words if total_words else 0.0, "words"))
+        n = words.get(key)
+        if n is not None:
+            part, unit = (n / total_words if total_words else 0.0), "words"
         else:
             size = fetched.get(key, s["bytes"] or 0)
-            parts.append((s, size / total_bytes if total_bytes else 0.0, "bytes"))
-    share = sum(p for _, p, _ in parts)
+            part, unit = (size / total_bytes if total_bytes else 0.0), "bytes"
+        counted = not _type_matches(s["type"] or "", config.exhibit_loss_exempt_types)
+        shares[key] = {"share": float(part), "share_unit": unit, "counted": counted}
+        if counted:
+            parts.append((s, part, unit))
+    share = float(sum(p for _, p, _ in parts))
     if share > config.max_exhibit_loss_share:
         named = ", ".join(f"{s['name']} ({s['reason']}, {p:.3f} by {unit})"
                           for s, p, unit in parts)
         raise _Refused("exhibit_loss", f"exhibits left out hold {share:.3f} of the filing > "
                        f"max_exhibit_loss_share={config.max_exhibit_loss_share}: {named}")
-    return share
+    return share, shares
 
 
 def _has_retried_skip(rec: FilingRecord) -> bool:

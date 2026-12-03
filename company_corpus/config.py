@@ -235,7 +235,8 @@ class Config:
     #: above it the filing is refused (``exhibit_loss``). Each left-out exhibit counts by its
     #: source words over all text documents' source words, or, when its words were never
     #: counted (``too_large``), by its bytes over all text documents' bytes; the two shares
-    #: add up. Within [0, 1]; recorded in the sidecar's ``conversion.exhibit_loss_share``.
+    #: add up. Within [0, 1]; the counted share is recorded in the sidecar's
+    #: ``conversion.exhibit_loss_share``, each exhibit's own in ``conversion.skipped``.
     max_exhibit_loss_share: float = 0.10
     #: Exhibit types that never count toward ``max_exhibit_loss_share``: such an exhibit that
     #: fails conversion is still left out (``kept: skipped``, in the run report and the trail,
