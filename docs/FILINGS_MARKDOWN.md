@@ -201,6 +201,39 @@ and `no_items_doc_ids` in the run report.
 - `--progress-every N` (`50`) prints progress to stderr.
 - `--write` takes the corpus lock: a second writer fails at once.
 
+## Workers
+
+`--workers N` (default `Config.filings_md_workers`, `4`; an int within 1–16) fetches and
+converts N filings at once. EDGAR latency bounds a sequential run (about 1.8 requests per second
+of the 8 allowed, Python at a quarter of one core), so 4 workers make a run about 3–4 times
+faster on the same budget. `--workers 1` is the sequential run, byte for byte.
+
+- **One SEC budget.** The workers share one fetcher (`Fetcher(thread_safe=True)`): the per-host
+  spacing of `Config.requests_per_second` (default 8, at most the SEC's 10 per second, which is
+  per user and IP) holds across threads, under one User-Agent. Retries and `Retry-After` stay
+  per request. Raising the workers past the point where the budget is used gains nothing.
+- **One writer.** Workers only fetch and convert. The main thread alone writes the Markdown and
+  sidecars, saves the manifests, appends to the error trail and keeps the report; the corpus lock
+  is unchanged and every write stays atomic and durable.
+- **Bounded memory.** At most N filings are in flight, each holding its documents (up to
+  `max_html_bytes` each, as a sequential run holds one filing's), plus at most N finished results
+  (Markdown and sidecar) waiting for the writer.
+- **Order.** Filings are submitted in the sequential order (issuer by issuer, newest first) and
+  written as they complete. Skips, `--limit` (it counts the filings handed to a worker) and dry
+  runs (no worker starts) are decided before submitting. The trail rows and manifest saves follow
+  completion order; the files written, the manifests and the counters are those of a sequential
+  run. An issuer's submissions JSON is fetched once per run, even with several of its filings in
+  flight (its failure counts once toward the stop).
+- **Stopping.** The consecutive-error stop counts in completion order; it stops submitting,
+  cancels the queued filings (never fetched) and writes those in flight before the run ends. A
+  failed write or Ctrl-C does the same, then stops the run with that error (a second Ctrl-C
+  skips writing the in-flight results; the run still waits for the requests already sent, each
+  bounded by its timeout and retries). A filing whose results were not written is redone by the
+  next run, as after any interruption.
+- **Report.** The summary line ends with `workers=N wall=Ts`; `details.filings_markdown` gives
+  `workers` and `wall_seconds`. The progress line is unchanged: its counters are the filings
+  written so far, a few behind the filings walked.
+
 ## `refetch`
 
 `refetch --doc-id ID [--cik CIK] --out DIR [--name FILE ...]` downloads the documents a filing's

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.2
+
+Concurrent downloads for `filings-markdown` (docs/FILINGS_MARKDOWN.md § Workers).
+
+- **`filings-markdown --workers N`** fetches and converts N filings at once (threads;
+  `Config.filings_md_workers`, **default 4**, an int within 1–16). EDGAR latency, not CPU, bounded
+  the sequential run (about 1.8 of the 8 allowed requests per second); with 4 workers a run goes
+  about 3–4 times faster on the same request budget. `--workers 1` is the sequential run of 0.6.1,
+  byte for byte. **The default changes the throughput of every run that does not pass the
+  option** (`markdown_universe(workers=None)` reads the Config too); the output is the same.
+- **One SEC budget for the whole run.** All workers share one thread-safe fetcher: the per-host
+  spacing of `Config.requests_per_second` (default 8, never above the SEC's 10) holds across
+  threads, with one User-Agent; retries and `Retry-After` stay per request. One submissions JSON
+  per issuer per run, even when several of its filings are in flight.
+- **One writer.** Workers only fetch and convert; the main thread alone writes the Markdown and
+  sidecars, saves manifests, appends to the error trail and counts. Memory stays bounded: at most
+  N filings in flight (their documents, each up to `max_html_bytes`) plus N finished results
+  waiting for the writer.
+- **Same semantics, in completion order.** Skip, `--limit` (counts the filings handed to a worker)
+  and dry run (never starts a worker) are decided before a filing is submitted. The stop after
+  `filings_md_max_consecutive_errors` counts errors in completion order, then stops submitting,
+  cancels the queued filings and writes those in flight; a failed write or Ctrl-C does the same
+  before the run stops. Trail rows and manifest saves follow completion order; manifests end
+  identical (a manifest is rewritten in its own order).
+- **Run report:** the summary line and `details.filings_markdown` add `workers` and wall time
+  (`wall_seconds`); `requests` is counted under a lock. The progress line is unchanged (its
+  counters are the filings written so far).
+
 ## 0.6.1
 
 Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FILINGS_MARKDOWN.md).
