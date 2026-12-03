@@ -112,7 +112,7 @@ words until converted again.
   (`filings-markdown`) has its own default, `Config.max_html_bytes` = 64 MB since 0.6.1. Measured on real 10-Ks (eight issuers, 2.0 to 12.9 MB of HTML): 0.6
   to 5.5 s and at most 320 MB peak RSS per document; the 26 MB iXBRL 10-Ks of AEP and AIG: 6 to
   9 s and 420 to 450 MB (over the live cap: pass a larger `max_html_bytes` to convert them);
-  a synthetic 27 MB of General Mills' blank-separator layout: 6 s and 470 MB; that AEP document
-  doubled (52 MB): 23 s and about 730 MB (measured at 0.6.1). The synthetic
+  a synthetic 27 MB of General Mills' blank-separator layout: 6 to 7 s and 470 MB; that AEP document
+  doubled (52 MB): 22 to 23 s and about 730 MB (measured at 0.6.1). The synthetic
   worst case under the former 20 MB cap (nested layout tables) is about 45 s and over 1 GB. Run conversions off the request thread and size the
   cap to the host's memory.
