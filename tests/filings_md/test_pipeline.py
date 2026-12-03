@@ -1222,7 +1222,7 @@ def test_exhibit_under_the_word_ratio_is_left_out_not_the_filing(tmp_path, monke
 def test_exhibit_with_replacement_characters_is_left_out(tmp_path):
     cfg, storage = _only_2024(tmp_path)
     routes = _routes()
-    routes[_exhibit_url()] = (b"<html><body><p>Signed by &#65533; the parties &#65533; on the "
+    routes[_exhibit_url()] = (b"<html><body><p>Signed by &#0; the parties &#0; on the "
                               b"date first written.</p></body></html>")
     rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
     assert rep.converted == 1 and rep.exhibits_skipped == {"replacement_chars": 1}
@@ -1275,7 +1275,7 @@ def test_cli_reports_the_skipped_exhibits(tmp_path, monkeypatch, capsys):
     data = tmp_path / "data"
     Storage(Config(data_dir=data)).save_records([_record(*REC_2024)], dry_run=False)
     routes = _routes()
-    routes[_exhibit_url()] = b"<html><body><p>bad &#65533; byte</p></body></html>"
+    routes[_exhibit_url()] = b"<html><body><p>bad &#0; byte</p></body></html>"
     monkeypatch.setenv("COMPANY_DATA_DIR", str(data))
     monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(routes))
     assert _cli(tmp_path, "--write") == 0
@@ -1316,7 +1316,7 @@ def test_cli_only_skipped_exhibits_flag(tmp_path, monkeypatch, capsys):
     data = tmp_path / "data"
     Storage(Config(data_dir=data)).save_records([_record(*REC_2024)], dry_run=False)
     routes = _routes()
-    routes[_exhibit_url()] = b"<html><body><p>bad &#65533; byte</p></body></html>"
+    routes[_exhibit_url()] = b"<html><body><p>bad &#0; byte</p></body></html>"
     monkeypatch.setenv("COMPANY_DATA_DIR", str(data))
     monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config: FakeFetcher(routes))
     assert _cli(tmp_path, "--write") == 0
@@ -1342,7 +1342,7 @@ def test_second_row_typed_as_the_form_refuses_the_filing_on_failure(tmp_path):
     cfg, storage = _only_2024(tmp_path)
     routes = _routes()
     _ex4_typed_as_the_form(routes)
-    routes[_exhibit_url()] = b"<html><body><p>Part II &#65533; of the report.</p></body></html>"
+    routes[_exhibit_url()] = b"<html><body><p>Part II &#0; of the report.</p></body></html>"
     rep, _ = _run(cfg, storage, fetcher=FakeFetcher(routes))
     assert rep.refused == {"replacement_chars": 1} and rep.converted == 0
     assert rep.exhibits_skipped == {}
@@ -1380,7 +1380,7 @@ def _retype_ex4(routes: dict[str, bytes], new_type: bytes) -> None:
         old, old.replace(b">EX-4.1<", b">" + new_type + b"<"))
 
 
-_BAD_EXHIBIT = b"<html><body><p>Annual report &#65533; to the shareholders.</p></body></html>"
+_BAD_EXHIBIT = b"<html><body><p>Annual report &#0; to the shareholders.</p></body></html>"
 
 
 @pytest.mark.parametrize("ex_type", [b"EX-13", b"ex-13.1", b"EX-13.01", b"EX-13 (a)"])

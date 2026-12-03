@@ -22,7 +22,13 @@ from dataclasses import dataclass
 import lxml.etree
 import lxml.html
 
-from ..live.documents import _decode, _reduced_html, html_to_markdown, unwrap_edgar_html
+from ..live.documents import (
+    _decode,
+    _decode_checked,
+    _reduced_html,
+    html_to_markdown,
+    unwrap_edgar_html,
+)
 
 _HTML_SUFFIXES = (".htm", ".html")
 _INLINE = frozenset({"a", "abbr", "b", "big", "cite", "code", "del", "em", "font", "i", "ins", "label",
@@ -128,12 +134,34 @@ def unwrap_edgar_document(text: str) -> str:
     return m.group(1) if m else text
 
 
+#: A U+FFFD the HTML source writes itself, as a numeric reference (``&#65533;``, ``&#xFFFD;``,
+#: any case, leading zeros, ``;`` optional as HTML allows).
+_WRITTEN_FFFD = re.compile(r"&#(?:0*65533(?![0-9])|[xX]0*[fF][fF][fF][dD](?![0-9a-fA-F]))")
+
+
+def written_replacement_chars(html: bytes, *, literal: bool = True) -> int:
+    """U+FFFD the HTML source writes explicitly, which are not a loss of ours: numeric references
+    to U+FFFD, plus, when ``literal`` and the bytes decode losslessly (a declared charset or
+    UTF-8, strictly), the literal U+FFFD characters (UTF-8 ``EF BF BD``). After a lossy decode
+    (the windows-1252 fallback) a literal U+FFFD may be a loss, so none is subtracted. Known
+    limit: a reference inside content the conversion drops (hidden, ``<script>``) is subtracted
+    too."""
+    text, lossless = _decode_checked(html)
+    written = len(_WRITTEN_FFFD.findall(text))
+    if literal and lossless:
+        written += text.count("\ufffd")
+    return written
+
+
 def _check_replacements(name: str, markdown: str, max_replacement_chars: int,
-                        source_words: int) -> None:
-    bad = markdown.count("\ufffd")
+                        source_words: int, written: int = 0) -> None:
+    """Refuses when the U+FFFD of ``markdown``, less the ``written`` ones the source holds
+    explicitly (:func:`written_replacement_chars`), exceed ``max_replacement_chars``."""
+    bad = markdown.count("\ufffd") - written
     if bad > max_replacement_chars:
+        note = f"; {written} written by the source not counted" if written else ""
         raise ConversionRefused("replacement_chars", f"{name}: {bad} undecodable characters "
-                                f"(U+FFFD) > max_replacement_chars={max_replacement_chars}",
+                                f"(U+FFFD) > max_replacement_chars={max_replacement_chars}{note}",
                                 replacement_chars=bad, source_words=source_words)
 
 
@@ -154,9 +182,11 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
     absolute tolerance, so a 200-word exhibit is not refused for three words),
     ``replacement_chars`` (a Markdown, from text or HTML, with more than
     ``max_replacement_chars`` U+FFFD, which the word ratio cannot see: bytes that did not
-    decode (for HTML, bytes neither the declared charset, UTF-8 nor windows-1252 decodes), a
-    U+FFFD of the source itself (literal or ``&#65533;``), or one the HTML parser makes (a NUL
-    byte, ``&#0;``, an out-of-range or surrogate numeric reference))."""
+    decode (for HTML, bytes neither the declared charset, UTF-8 nor windows-1252 decodes), or
+    one the HTML parser makes (a NUL byte, ``&#0;``, an out-of-range or lone surrogate numeric
+    reference)). For HTML, the U+FFFD the source writes itself are not counted
+    (:func:`written_replacement_chars`: references always, literal ones only after a strict
+    decode of ``data``, never when the caller passed ``text``)."""
     lower = name.lower()
     if kind is None:
         if not lower.endswith(_HTML_SUFFIXES + (".txt",)):
@@ -173,7 +203,10 @@ def convert_document(name: str, data: bytes, *, max_html_bytes: int, min_word_ra
         if text is not None:  # a lossy decode the bytes no longer show (U+FFFD encoded as "?")
             _check_replacements(name, text, max_replacement_chars, source)
         markdown = html_to_markdown(data, max_html_bytes=max_html_bytes)
-        _check_replacements(name, markdown, max_replacement_chars, source)
+        # A body decoded by the caller (``text``): its literal U+FFFD may be a loss, only the
+        # references are the source's own.
+        written = written_replacement_chars(data, literal=text is None)
+        _check_replacements(name, markdown, max_replacement_chars, source, written)
         words = markdown_words(markdown)
         ratio = words / source
         if ratio < min_word_ratio and source - words > missing_words_tolerance:

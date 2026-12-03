@@ -85,6 +85,9 @@ Markdown since 0.6.1, for most real filings to some degree:
   U+FFFE/U+FFFF; raw or as numeric references such as Word's `&#30;`) are mapped right after
   the parse (`CONTROL_CHARACTER_MAP`) instead of failing the conversion with `ValueError`, and an
   attribute whose name holds one is dropped.
+* **Surrogate-pair references** (`&#55349;&#56380;`, decimal or hex) are combined into the code
+  point they encode (U+1D43C) before the parse, where each half used to become U+FFFD; a lone
+  surrogate reference still becomes U+FFFD.
 
 For a caller this means: Item `sections` offsets and anything derived from the Markdown (chunks,
 embeddings, cached answers) shift for a filing re-fetched after the upgrade; do not mix offsets

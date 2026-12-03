@@ -39,6 +39,12 @@ Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FIL
   exhibits of `exhibit_loss_exempt_types` (default `("EX-10", "EX-4")`, never `EX-101.*`) do not
   count toward it (still left out, visible and retried; `exhibit_refuse_types` wins). The sidecar
   records `exhibit_loss_share` and the three parameters.
+- **Surrogate-pair references are combined** before the HTML parse (`&#55349;&#56380;` →
+  U+1D43C): the parser made two U+FFFD of each (PPL's EX-4 formulas: 792). Lone surrogate
+  references still become a counted U+FFFD. Live path included.
+- **`replacement_chars` counts only the U+FFFD we introduce.** A U+FFFD the HTML source writes
+  itself (`&#65533;`, `&#xFFFD;`, or a literal one after a strict decode; Pulte's OCR'd
+  signature line) is no longer counted (`filings_md.convert.written_replacement_chars`).
 - A conversion error that is not a refusal names the document (trail URL and message prefix).
 
 Refused and failed filings are not up to date: the next `filings-markdown --write` retries them.

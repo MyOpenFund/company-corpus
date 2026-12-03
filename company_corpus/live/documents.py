@@ -577,18 +577,24 @@ def unwrap_edgar_html(data: bytes) -> bytes:
 
 
 def _decode(html: bytes) -> str:
+    return _decode_checked(html)[0]
+
+
+def _decode_checked(html: bytes) -> tuple[str, bool]:
+    """The decoded text (see the module docstring) and whether the decode was lossless (a
+    strict decode: every U+FFFD of the text is then the source's own)."""
     m = _DECLARED.search(html[:4096])
     if m:
         try:
             info = codecs.lookup((m.group(1) or m.group(2)).decode("ascii").lower())
             if getattr(info, "_is_text_encoding", True) and info.name not in _NOT_CHARSETS:
-                return html.decode(_HTML_CHARSETS.get(info.name, info.name))
+                return html.decode(_HTML_CHARSETS.get(info.name, info.name)), True
         except (LookupError, UnicodeError):
             pass  # unknown codec name or wrong declaration: treated as undeclared
     try:
-        return html.decode("utf-8")
+        return html.decode("utf-8"), True
     except UnicodeDecodeError:
-        return html.decode("cp1252", errors="replace")
+        return html.decode("cp1252", errors="replace"), False
 
 
 _VOID = frozenset({"br", "hr", "img", "input", "col", "area", "meta", "link", "wbr"})
@@ -618,6 +624,39 @@ CONTROL_CHARACTER_MAP: Mapping[str, str] = {
     **{chr(c): "" for c in (*range(0x00, 0x09), *range(0x0E, 0x20))},
     "\x0b": " ", "\x0c": " ", "\x1e": "-", "\x1f": "", "\ufffe": "", "\uffff": ""}
 _XML_INCOMPATIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+_CHAR_REFERENCE = re.compile(r"&#(?:([0-9]+)|[xX]([0-9a-fA-F]+));")
+
+
+def _reference_value(m: re.Match) -> int:
+    return int(m.group(1)) if m.group(1) is not None else int(m.group(2), 16)
+
+
+def combine_surrogate_references(text: str) -> str:
+    """A numeric reference to a high surrogate (U+D800-U+DBFF, decimal or hex, ``;``-terminated)
+    immediately followed by one to a low surrogate (U+DC00-U+DFFF) becomes the reference to the
+    code point the UTF-16 pair encodes: ``&#55349;&#56380;`` -> ``&#119868;`` (U+1D43C). The HTML
+    parser turns each surrogate reference into U+FFFD, as browsers do; some filers write math
+    this way (PPL 0000922224-21-000006, EX-4: 792 U+FFFD). A lone or reversed surrogate
+    reference is left as is, so it still becomes a counted U+FFFD."""
+    if "&#" not in text:
+        return text
+    out: list[str] = []
+    last = 0
+    pending: re.Match | None = None  # a high-surrogate reference awaiting its low half
+    for m in _CHAR_REFERENCE.finditer(text):
+        value = _reference_value(m)
+        if pending is not None and m.start() == pending.end() and 0xDC00 <= value <= 0xDFFF:
+            high = _reference_value(pending)
+            out.append(text[last:pending.start()])
+            out.append(f"&#{0x10000 + ((high - 0xD800) << 10) + (value - 0xDC00)};")
+            last = m.end()
+            pending = None
+            continue
+        pending = m if 0xD800 <= value <= 0xDBFF else None
+    out.append(text[last:])
+    return "".join(out)
 
 
 def _xml_safe(value: str) -> str:
@@ -654,6 +693,7 @@ def _reduced_html(text: str) -> tuple[str, str, list[str]]:
     multi-MB filings), XML-incompatible characters mapped first (:data:`CONTROL_CHARACTER_MAP`).
     Returns ``(html, marker, anchor ids)``: anchor ``n`` is marked by
     ``f"{marker}{n}{marker}"``."""
+    text = combine_surrogate_references(text)
     parser = lxml.html.HTMLParser(encoding="utf-8", huge_tree=True, remove_comments=True)
     root = lxml.html.document_fromstring(text.encode("utf-8"), parser=parser)
     _map_control_characters(root)

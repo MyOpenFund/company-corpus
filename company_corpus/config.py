@@ -212,10 +212,13 @@ class Config:
     conversion_missing_words_tolerance: int = 20
     #: A document whose Markdown holds more than this many U+FFFD characters is refused: text
     #: (``.txt``, SGML part), whose word ratio is 1.0 by construction, and HTML, whose word
-    #: ratio compares two texts that carry the same ones. A U+FFFD comes from bytes the charset
-    #: rule could not decode, from the source itself (a literal U+FFFD, ``&#65533;``), or from
-    #: the HTML parser (a NUL byte, ``&#0;``, an out-of-range or surrogate numeric reference).
-    #: 0 fails closed on all of them; measure the ``replacement_chars`` refusals on a pilot run
+    #: ratio compares two texts that carry the same ones. Counted: the U+FFFD our decoding or
+    #: the HTML parser introduced (bytes the charset rule could not decode; a NUL byte, ``&#0;``,
+    #: an out-of-range or a lone surrogate numeric reference; a surrogate PAIR of references is
+    #: combined first). Not counted since 0.6.1: a U+FFFD the HTML source writes itself
+    #: (``&#65533;``, ``&#xFFFD;``, or a literal one when the HTML decodes strictly; Pulte's
+    #: OCR'd signature line), see ``filings_md.convert.written_replacement_chars``.
+    #: 0 fails closed on the counted ones; measure the ``replacement_chars`` refusals on a pilot run
     #: over older years before the full run. Must be an int >= 0.
     conversion_max_replacement_chars: int = 0
     #: Exhibit types whose failure refuses the filing as a primary's does (``filings-markdown``),

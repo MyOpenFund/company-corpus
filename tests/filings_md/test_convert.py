@@ -189,11 +189,11 @@ def test_html_declared_utf8_holding_latin1_is_decoded_not_refused():
     assert "café crème" in convert_document("x.htm", data, **KW).markdown
 
 
-def test_html_with_a_literal_replacement_character_is_refused():
+def test_html_with_a_literal_replacement_character_is_the_source_s_own():
+    # Since 0.6.1 a U+FFFD the source writes (here literal, in a strict UTF-8 decode) is not a
+    # loss of ours: it is not counted (see test_a_replacement_character_written_by_the_source…).
     data = _html("Exhibit \ufffd words.".encode())
-    with pytest.raises(ConversionRefused) as e:
-        convert_document("x.htm", data, **KW)
-    assert e.value.reason == "replacement_chars"
+    assert convert_document("x.htm", data, **KW).markdown.count("\ufffd") == 1
 
 
 def test_modern_html_fixture_is_not_refused_for_replacement_chars():
@@ -325,7 +325,7 @@ def test_blank_elements_become_a_space(html, expected):
 
 
 def test_refusal_carries_the_source_words_when_counted():
-    html = b"<html><body><p>one two &#65533; three</p></body></html>"
+    html = b"<html><body><p>one two &#0; three</p></body></html>"
     with pytest.raises(ConversionRefused) as e:
         convert_document("r.htm", html, **KW)
     assert e.value.source_words == 3  # a lone U+FFFD is no word (no alphanumeric character)
@@ -338,3 +338,45 @@ def test_refusal_carries_the_source_words_when_counted():
     with pytest.raises(ConversionRefused) as e:
         convert_document("big.htm", b"x" * 10, **{**KW, "max_html_bytes": 5})
     assert e.value.source_words is None
+
+
+def test_surrogate_pair_references_are_combined_before_the_parse():
+    # Real cut (PPL EX-4): math letters written as UTF-16 surrogate pairs in numeric references,
+    # which the parser turned into two U+FFFD each (792 in the exhibit). Adversarial tail: a hex
+    # pair in mixed case, and lone or reversed surrogates, which stay U+FFFD and are counted.
+    data = (FIX / "surrogate_pairs.htm").read_bytes()
+    out = convert_document("surrogate_pairs.htm", data, **{**KW, "max_replacement_chars": 4})
+    assert "\U0001d43c" in out.markdown and "Hex pair \U0001d43c then decimal pair \U0001d43c" \
+        in out.markdown
+    assert out.markdown.count("�") == 4
+    assert out.ratio == 1.0
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("surrogate_pairs.htm", data, **KW)
+    assert e.value.replacement_chars == 4
+    assert "\U0001d43c" in convert_mod.html_to_markdown(data)  # the live path too
+
+
+@pytest.mark.parametrize("written", [b"&#65533;", b"&#xFFFD;", b"&#xfffd;", b"&#0065533;",
+                                     "�".encode()])
+def test_a_replacement_character_written_by_the_source_is_not_a_decoding_loss(written):
+    # Real case (Pulte EX-10, an OCR'd signature line): "PULTEGROUP, INC. &#65533;.-By:".
+    html = (b'<html><head><meta charset="utf-8"></head><body><p>PULTEGROUP, INC. ' + written
+            + b'.-By: Name: D. Bryce Langen</p></body></html>')
+    out = convert_document("ex10.htm", html, **KW)
+    assert out.markdown.count("�") == 1 and out.ratio == 1.0
+
+
+@pytest.mark.parametrize("lost", [b"\x00", b"&#0;", b"&#55349;"])
+def test_a_replacement_character_made_by_the_parse_is_still_counted(lost):
+    html = (b'<html><body><p>PULTEGROUP, INC. &#65533; signed ' + lost + b' here</p></body></html>')
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("ex10.htm", html, **KW)
+    assert e.value.reason == "replacement_chars" and e.value.replacement_chars == 1
+
+
+def test_a_literal_replacement_character_after_a_lossy_decode_is_still_counted():
+    # Not UTF-8 (0x81 is undefined in windows-1252 too): every U+FFFD may be a loss.
+    html = b"<html><body><p>caf\xe9 \x81 and " + "�".encode() + b" here</p></body></html>"
+    with pytest.raises(ConversionRefused) as e:
+        convert_document("x.htm", html, **KW)
+    assert e.value.reason == "replacement_chars"
