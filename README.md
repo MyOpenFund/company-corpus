@@ -18,12 +18,17 @@ file. No proprietary datasets, no machine translation, no model-generated text.
 
 | Pillar | Region | Source of record | Identity | Status |
 |---|---|---|---|---|
-| **🇺🇸 SEC** | United States | EDGAR | CIK | complete (reports, ownership, XBRL financials) |
-| **🇪🇺 EU** | 14 jurisdictions | national OAMs + Euronext + FCA NSM | LEI / ISIN | 13 backend keys / 12 classes (`IE` reuses `GB`) + Euronext for `PT` |
-| **Register** | 8 countries | national business registers | local entity ID | 8 registers merged — [`REGISTER_FINANCIALS.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/REGISTER_FINANCIALS.md) |
+| **🇺🇸 SEC** | United States | EDGAR | CIK | production: reports, ownership, XBRL financials |
+| **🇪🇺 EU** | 14 jurisdictions | national OAMs + Euronext + FCA NSM | LEI / ISIN | experimental: 13 backend keys / 12 classes (`IE` reuses `GB`) + Euronext for `PT` |
+| **Register** | 8 countries | national business registers | local entity ID | experimental: 8 registers implemented — [`REGISTER_FINANCIALS.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/REGISTER_FINANCIALS.md) |
 
-All three pillars share the same discipline (official sources only, stable ids,
-exhaustive discovery, never silently partial) and feed the same RAG contract. The
+Only the SEC/EDGAR pillar is in production. The EU pillar (ESEF and the national
+OAM registers) and the business-register pillar are **experimental**: they are
+not exported to the store or the vault, they have known open issues (tracked for
+a later release), and they will keep evolving after the first public release. All three are built to the same rules
+(official sources, stable ids, exhaustive discovery, gaps recorded rather than
+silently dropped), but only the SEC pillar has been run and checked at production
+scale; the other two may still have gaps that nothing records. The
 SEC and EU pillars cover listed issuers (CIK / GLEIF LEI); the register pillar
 targets the credit and private-company universe of non-listed entities.
 
@@ -34,9 +39,9 @@ a unified per-period row schema (see [`docs/FINANCIALS.md`](https://github.com/M
 
 | Layer | Universe | Source | Status |
 |---|---|---|---|
-| **SEC XBRL** | US listed issuers | EDGAR `companyfacts` | ✅ done |
-| **EU ESEF / IFRS** (Pillar B) | EU listed issuers | `filings.xbrl.org` json_url + Arelle (Tier B) | ✅ done — [`EU_FINANCIALS.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/EU_FINANCIALS.md) |
-| **Register financials** | Private / credit universe (non-listed) | 8 national registers: 🇳🇴 NO · 🇬🇧 UK · 🇧🇪 BE · 🇱🇺 LU · 🇫🇮 FI · 🇩🇰 DK · 🇪🇪 EE · 🇸🇰 SK | ✅ all eight registers merged — [`REGISTER_FINANCIALS.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/REGISTER_FINANCIALS.md) |
+| **SEC XBRL** | US listed issuers | EDGAR `companyfacts` | production |
+| **EU ESEF / IFRS** (Pillar B) | EU listed issuers | `filings.xbrl.org` json_url + Arelle (Tier B) | experimental, not exported — [`EU_FINANCIALS.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/EU_FINANCIALS.md) |
+| **Register financials** | Private / credit universe (non-listed) | 8 national registers: 🇳🇴 NO · 🇬🇧 UK · 🇧🇪 BE · 🇱🇺 LU · 🇫🇮 FI · 🇩🇰 DK · 🇪🇪 EE · 🇸🇰 SK | experimental, not exported — [`REGISTER_FINANCIALS.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/REGISTER_FINANCIALS.md) |
 
 **Derived quarters (0.3.0).** On the SEC path and for store readers, issuers that file their
 cash flows year to date (3, 6, 9 months, then the year) get standalone quarters computed from
@@ -681,6 +686,14 @@ possible lie.
 - **No-false-data** — in the register-financials pillar, any value that cannot be
   confirmed from structural anchors is suppressed and the reason recorded; a missing
   number beats a wrong one.
+
+Two exceptions to these principles exist in the code:
+
+- **S&P 500 membership** (`company_corpus/indices.py`) is read from Wikipedia's
+  constituent tables, not from a regulator or index provider.
+- **Belgium (FSMA STORI)**, an optional backend, uses a browser-impersonating
+  client (`curl_cffi`) to get past the site's firewall. It runs only when the `be`
+  extra is installed (see "Fair access" below).
 
 ## Fair access
 
