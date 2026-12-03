@@ -628,3 +628,18 @@ def test_sec_run_fetcher_is_thread_safe_with_one_sec_bucket():
     assert f.thread_safe is True
     assert f._throttle_key("https://www.sec.gov/a") == f._throttle_key(
         "https://data.sec.gov/b") != f._throttle_key("https://api.openfigi.com/c")
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_an_issuer_listed_twice_counts_as_in_a_sequential_run(tmp_path, overwrite):
+    from .test_pipeline import CIK, FakeFetcher
+
+    reports = {}
+    for workers in (1, 4):
+        cfg, storage, recs, routes = _filings(tmp_path, f"w{workers}-{overwrite}", 12)
+        reports[workers] = markdown_universe([CIK, CIK], config=cfg, storage=storage,
+                                             fetcher=FakeFetcher(routes), dry_run=False,
+                                             run_id="r1", workers=workers, overwrite=overwrite)
+    assert _counters(reports[4]) == _counters(reports[1])
+    assert reports[1].converted == (26 if overwrite else 13)
+    assert reports[1].skipped == (0 if overwrite else 13)

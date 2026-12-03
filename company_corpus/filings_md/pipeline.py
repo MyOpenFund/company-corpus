@@ -652,10 +652,18 @@ def markdown_universe(
         return len(pool) if pool is not None else 0
 
     walked = 0
+    walked_ciks: set[str] = set()
     try:
         for cik in ciks:
             if report.aborted:
                 break
+            if pool is not None and cik in walked_ciks:
+                # An issuer listed twice: its first pass is written before its manifest is read
+                # again, so the second pass skips (or redoes) exactly what a sequential run would.
+                pool.drain()
+                if report.aborted:
+                    break
+            walked_ciks.add(cik)
             for rec in selected(cik, record=True):
                 walked += 1
                 if not (overwrite or only_skipped_exhibits) and _up_to_date(config, rec):
