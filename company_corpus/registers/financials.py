@@ -206,7 +206,7 @@ def build_ch_financials(
                 try:
                     os.close(tmp_fd)
                     Path(tmp_name).write_bytes(html_bytes)
-                    oim = oim_from_ch_html(tmp_name, cntlr=cntlr)
+                    oim = oim_from_ch_html(tmp_name, cntlr=cntlr, config=config)
                 finally:
                     Path(tmp_name).unlink(missing_ok=True)
 

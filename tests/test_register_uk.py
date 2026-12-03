@@ -340,7 +340,7 @@ def test_build_ch_financials_unit(monkeypatch, tmp_path):
 
     zip_path, micro_bytes, pl_bytes = _make_bulk_zip(tmp_path)
 
-    def fake_oim(html_path, *, cntlr=None):
+    def fake_oim(html_path, *, cntlr=None, config=None):
         content = open(html_path, "rb").read()
         if content == micro_bytes:
             return _OIM_MICRO
@@ -408,7 +408,7 @@ def test_build_ch_financials_dry_run_writes_nothing(monkeypatch, tmp_path):
 
     zip_path, micro_bytes, pl_bytes = _make_bulk_zip(tmp_path)
 
-    def fake_oim(html_path, *, cntlr=None):
+    def fake_oim(html_path, *, cntlr=None, config=None):
         content = open(html_path, "rb").read()
         return _OIM_MICRO if content == micro_bytes else _OIM_PL
 
@@ -431,7 +431,7 @@ def test_build_ch_financials_error_isolation(monkeypatch, tmp_path):
     zip_path, micro_bytes, pl_bytes = _make_bulk_zip(tmp_path)
     call_count = {"n": 0}
 
-    def fake_oim(html_path, *, cntlr=None):
+    def fake_oim(html_path, *, cntlr=None, config=None):
         call_count["n"] += 1
         content = open(html_path, "rb").read()
         if content == micro_bytes:
@@ -467,7 +467,7 @@ def test_build_ch_financials_unbalanced(monkeypatch, tmp_path):
     with zipfile.ZipFile(zip_path, "w") as zf:
         zf.writestr("Prod223_4212_UNBAL001_20260331.html", unbalanced_bytes)
 
-    def fake_oim(html_path, *, cntlr=None):
+    def fake_oim(html_path, *, cntlr=None, config=None):
         return _OIM_UNBALANCED
 
     monkeypatch.setattr("company_corpus.registers.financials.oim_from_ch_html", fake_oim)
@@ -511,7 +511,7 @@ def test_uk_tangible_book_value_suppressed(monkeypatch, tmp_path):
     with zipfile.ZipFile(zip_path, "w") as zf:
         zf.writestr("Prod223_4212_EQ000001_20251231.html", equity_bytes)
 
-    def fake_oim(html_path, *, cntlr=None):
+    def fake_oim(html_path, *, cntlr=None, config=None):
         return _OIM_EQUITY_ONLY
 
     monkeypatch.setattr("company_corpus.registers.financials.oim_from_ch_html", fake_oim)
@@ -646,3 +646,71 @@ def test_cli_no_register_still_works(monkeypatch, tmp_path):
     assert rc == 0
     assert captured["specs"] == [{"orgnr": "923609016"}]
     assert captured["write"] is False   # dry-run default
+
+
+# ---------------------------------------------------------------------------
+# oim_from_ch_html — TLS verification honours config.verify_tls (no Arelle)
+# ---------------------------------------------------------------------------
+
+class _TlsWebCache:
+    noCertificateCheck = False
+
+
+class _TlsModelManager:
+    def load(self, path):
+        return None   # -> ValueError("parsed no facts"), after the TLS flag is set
+
+
+class _TlsCntlr:
+    def __init__(self):
+        self.webCache = _TlsWebCache()
+        self.modelManager = _TlsModelManager()
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def _fake_arelle(monkeypatch):
+    import sys
+    import types
+    mod = types.ModuleType("arelle")
+    mod.Cntlr = types.SimpleNamespace(Cntlr=lambda **kw: _TlsCntlr())
+    monkeypatch.setitem(sys.modules, "arelle", mod)
+
+
+@pytest.mark.parametrize("config", [None, "verify_on"])
+def test_oim_from_ch_html_keeps_tls_verification_on(_fake_arelle, tmp_path, config):
+    from company_corpus.config import Config
+    from company_corpus.registers.ch_ixbrl import oim_from_ch_html
+    cfg = Config(data_dir=tmp_path) if config else None
+    cntlr = _TlsCntlr()
+    with pytest.raises(ValueError):
+        oim_from_ch_html("x.html", cntlr=cntlr, config=cfg)
+    assert cntlr.webCache.noCertificateCheck is False
+
+
+def test_oim_from_ch_html_tls_opt_out(_fake_arelle, tmp_path):
+    from company_corpus.config import Config
+    from company_corpus.registers.ch_ixbrl import oim_from_ch_html
+    cntlr = _TlsCntlr()
+    with pytest.raises(ValueError):
+        oim_from_ch_html("x.html", cntlr=cntlr, config=Config(data_dir=tmp_path, verify_tls=False))
+    assert cntlr.webCache.noCertificateCheck is True
+
+
+def test_build_ch_financials_passes_config_to_loader(monkeypatch, tmp_path):
+    from company_corpus.config import Config
+    from company_corpus.registers.financials import build_ch_financials
+
+    zip_path, _, _ = _make_bulk_zip(tmp_path)
+    seen = []
+
+    def fake_oim(html_path, *, cntlr=None, config=None):
+        seen.append(config)
+        return _OIM_MICRO
+
+    monkeypatch.setattr("company_corpus.registers.financials.oim_from_ch_html", fake_oim)
+    cfg = Config(data_dir=tmp_path, verify_tls=False)
+    build_ch_financials(str(zip_path), config=cfg, write=False, cntlr=_FakeCntlr())
+    assert seen and all(c is cfg for c in seen)

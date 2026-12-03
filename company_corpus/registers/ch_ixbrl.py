@@ -15,7 +15,7 @@ from __future__ import annotations
 _OIM_DOCTYPE = "https://xbrl.org/2021/xbrl-json"
 
 
-def oim_from_ch_html(html_path: str, *, cntlr=None) -> dict:
+def oim_from_ch_html(html_path: str, *, cntlr=None, config=None) -> dict:
     """A UK Companies House iXBRL ``.html`` file -> an OIM xBRL-JSON dict.
 
     Pass a shared Arelle ``cntlr`` to amortise the one-time taxonomy-load cost
@@ -33,10 +33,13 @@ def oim_from_ch_html(html_path: str, *, cntlr=None) -> dict:
     own = cntlr is None
     if own:
         cntlr = Cntlr.Cntlr(logFileName="logToBuffer")
-    try:
-        cntlr.webCache.noCertificateCheck = True   # tolerate SSL-inspection proxies
-    except Exception:  # noqa: BLE001
-        pass
+    # Only disable TLS verification when the caller explicitly opts out (e.g. behind
+    # a trusted SSL-inspection proxy).  Default is always to verify — mirrors arelle_esef.
+    if not getattr(config, "verify_tls", True):
+        try:
+            cntlr.webCache.noCertificateCheck = True
+        except Exception:  # noqa: BLE001
+            pass
 
     model = None
     try:
