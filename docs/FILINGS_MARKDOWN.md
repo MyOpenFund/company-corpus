@@ -222,7 +222,9 @@ sequential run, byte for byte at the same package version (sidecars record
   A program calling `markdown_universe(..., fetcher=..., workers=N > 1)` must pass a fetcher
   that says `thread_safe` (`Fetcher(config, thread_safe=True)`; better
   `sec_run_fetcher(config, workers=N)`, which also buckets every `*.sec.gov` host together),
-  else `ValueError`.
+  else `ValueError`. Because the default is 4 workers, an existing call with a plain
+  `Fetcher(config)` and no `workers` now raises: add `thread_safe=True` or `workers=1`.
+  `sec_run_fetcher` is `company_corpus.filings_md.pipeline.sec_run_fetcher`.
 - **One writer.** Workers only fetch and convert. The main thread alone writes the Markdown and
   sidecars, saves the manifests, appends to the error trail and keeps the report; the corpus lock
   is unchanged and every write stays atomic and durable.
@@ -243,7 +245,7 @@ sequential run, byte for byte at the same package version (sidecars record
   failed write or Ctrl-C does the same, then stops the run with that error. A second Ctrl-C
   while the in-flight filings are being written gives them up: each worker stops at its next
   request (that filing ends as an error, not written), and the run ends once the requests
-  already sent return (each bounded by its timeout and retries). A filing whose results were not
+  already sent, or the conversion under way, return (each bounded by its timeout and retries). A filing whose results were not
   written is redone by the next run, as after any interruption.
 - **Report.** The summary line ends with `workers=N wall=Ts`; `details.filings_markdown` gives
   `workers` and `wall_seconds`. The progress line is unchanged: its counters are the filings

@@ -51,7 +51,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from ..config import MAX_FILINGS_MD_WORKERS, Config
+from ..config import MAX_FILINGS_MD_WORKERS, Config, normalize_cik
 from ..http import Fetcher
 from ..models import FilingRecord, index_url
 from ..storage import ManifestUnreadable, Storage, _atomic_write_text, text_sha256
@@ -670,13 +670,14 @@ def markdown_universe(
         for cik in ciks:
             if report.aborted:
                 break
-            if pool is not None and cik in walked_ciks:
+            key = normalize_cik(cik)  # one issuer, however its CIK is spelled
+            if pool is not None and key in walked_ciks:
                 # An issuer listed twice: its first pass is written before its manifest is read
                 # again, so the second pass skips (or redoes) exactly what a sequential run would.
                 pool.drain()
                 if report.aborted:
                     break
-            walked_ciks.add(cik)
+            walked_ciks.add(key)
             for rec in selected(cik, record=True):
                 if pool is not None:
                     pool.poll()  # results done are written now, even in a stretch of skips
@@ -786,8 +787,8 @@ class _Workers:
         Ctrl-C meanwhile (``KeyboardInterrupt`` here) gives up the in-flight results: ``abandon``
         makes the workers' next request raise (:class:`RunInterrupted`), so each stops at it
         (a request already sent ends with its timeout and retries)."""
-        self._cancel_queued()
         try:
+            self._cancel_queued()
             while self._pending:
                 done, _ = wait(self._pending, return_when=FIRST_COMPLETED)
                 for future in sorted(done, key=self._pending.__getitem__):

@@ -631,6 +631,8 @@ def test_sec_run_fetcher_is_thread_safe_with_one_sec_bucket():
 
 @pytest.mark.parametrize("overwrite", [False, True])
 def test_an_issuer_listed_twice_counts_as_in_a_sequential_run(tmp_path, overwrite):
+    # The [True] case pins the --overwrite counters; only [False] exercises the drain (with
+    # --overwrite both passes redo every filing whether the first is written or not).
     from .test_pipeline import CIK, FakeFetcher
 
     reports = {}
@@ -642,6 +644,20 @@ def test_an_issuer_listed_twice_counts_as_in_a_sequential_run(tmp_path, overwrit
     assert _counters(reports[4]) == _counters(reports[1])
     assert reports[1].converted == (26 if overwrite else 13)
     assert reports[1].skipped == (0 if overwrite else 13)
+
+
+def test_an_issuer_listed_twice_under_two_spellings_counts_as_in_a_sequential_run(tmp_path):
+    """``0000320193`` and ``320193`` are one issuer: the repeat check normalises the CIK."""
+    from .test_pipeline import CIK, FakeFetcher
+
+    reports = {}
+    for workers in (1, 4):
+        cfg, storage, recs, routes = _filings(tmp_path, f"spell{workers}", 12)
+        reports[workers] = markdown_universe([CIK, CIK.lstrip("0")], config=cfg,
+                                             storage=storage, fetcher=FakeFetcher(routes),
+                                             dry_run=False, run_id="r1", workers=workers)
+    assert _counters(reports[4]) == _counters(reports[1])
+    assert reports[1].converted == 13
 
 
 def test_results_are_committed_during_a_stretch_of_skipped_filings(tmp_path, monkeypatch):
@@ -668,13 +684,17 @@ def test_results_are_committed_during_a_stretch_of_skipped_filings(tmp_path, mon
 
     def up_to_date(config, rec):
         calls.append(rec.accession)
-        if len(calls) == 3:  # the first of the up-to-date stretch: both errors are done now
+        if len(calls) == 3:  # the first of the up-to-date stretch: let both errors finish now
+            gate.release.set()
             wait_all(list(pools[0]._pending))
         return real_up_to_date(config, rec)
 
+    # Both blocked filings are held until the walk reaches the up-to-date stretch, so neither
+    # can finish (and abort the run) a step earlier on a fast scheduler.
+    gate = _Gate(routes, status=blocked, held=[r.accession for r in recs[:2]])
     monkeypatch.setattr(pipeline_mod._Workers, "__init__", init)
     monkeypatch.setattr(pipeline_mod, "_up_to_date", up_to_date)
-    rep = _universe(cfg, storage, FakeFetcher(routes, status=blocked), workers=4)
+    rep = _universe(cfg, storage, gate, workers=4)
     assert rep.aborted and rep.errors == 2
     assert rep.skipped == 1  # the abort stopped the walk at the next filing
 
@@ -724,7 +744,6 @@ def test_a_stopped_counting_fetcher_sends_nothing():
     with pytest.raises(pipeline_mod.RunInterrupted):
         http.get("https://www.sec.gov/x")
     assert http._report.requests == 0
-
 
 
 class _Throttled(_Session):

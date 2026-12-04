@@ -14,8 +14,10 @@ Concurrent downloads for `filings-markdown` (docs/FILINGS_MARKDOWN.md § Workers
   differ there). **The default changes the throughput of every run that does not pass the
   option** (`markdown_universe(workers=None)` reads the Config too); the output is the same. A
   fetcher passed to `markdown_universe` with several workers must be thread-safe
-  (`Fetcher(config, thread_safe=True)`, better the new `sec_run_fetcher(config, workers=N)`),
-  else `ValueError`.
+  (`Fetcher(config, thread_safe=True)`, better the new
+  `company_corpus.filings_md.pipeline.sec_run_fetcher(config, workers=N)`), else `ValueError`:
+  **an existing call with a plain `Fetcher(config)` and no `workers` now raises** (the default is
+  4); add `thread_safe=True` or `workers=1`.
 - **One SEC budget for the whole run.** All workers share one thread-safe fetcher: the spacing
   of `Config.requests_per_second` (default 8, never above the SEC's 10) holds across threads,
   with one User-Agent; retries and `Retry-After` stay per request (a retry waits its turn in the
