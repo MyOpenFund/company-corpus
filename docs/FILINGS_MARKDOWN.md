@@ -201,6 +201,56 @@ and `no_items_doc_ids` in the run report.
 - `--progress-every N` (`50`) prints progress to stderr.
 - `--write` takes the corpus lock: a second writer fails at once.
 
+## Workers
+
+`--workers N` (default `Config.filings_md_workers`, `4`; an int within 1–16) fetches and
+converts N filings at once. EDGAR latency bounds a sequential run (about 1.8 requests per second
+of the 8 allowed over the 2016–2026 10-Ks, Python at a quarter of one core): the workers overlap
+that wait on the same budget. The gain stops where the budget or the conversions (CPU, one Python
+interpreter: the threads take turns) bound the run; on 25 large recent 10-Ks (118 MB fetched),
+4 workers took 49.6 s against 80.5 s (×1.6, 5.2 requests per second). `--workers 1` is the
+sequential run, byte for byte at the same package version (sidecars record
+`conversion.package_version`).
+
+- **One SEC budget.** The workers share one fetcher (`Fetcher(thread_safe=True)`): the spacing
+  of `Config.requests_per_second` (default 8, at most the SEC's 10 per second, which is per user
+  and IP) holds across threads, under one User-Agent, and every `*.sec.gov` host is one bucket
+  (`www.sec.gov` documents and `data.sec.gov` submissions JSON share the budget; before 0.6.2
+  each host had its own). Retries and `Retry-After` stay per request; a retry goes through the
+  same throttle. Raising the workers past the point where the budget is used gains nothing. The
+  workers share one `requests.Session` (GETs only; urllib3's connection pool is thread-safe).
+  A program calling `markdown_universe(..., fetcher=..., workers=N > 1)` must pass a fetcher
+  that says `thread_safe` (`Fetcher(config, thread_safe=True)`; better
+  `sec_run_fetcher(config, workers=N)`, which also buckets every `*.sec.gov` host together),
+  else `ValueError`. Because the default is 4 workers, an existing call with a plain
+  `Fetcher(config)` and no `workers` now raises: add `thread_safe=True` or `workers=1`.
+  `sec_run_fetcher` is `company_corpus.filings_md.pipeline.sec_run_fetcher`.
+- **One writer.** Workers only fetch and convert. The main thread alone writes the Markdown and
+  sidecars, saves the manifests, appends to the error trail and keeps the report; the corpus lock
+  is unchanged and every write stays atomic and durable.
+- **Bounded memory.** At most N filings are in flight, each holding its documents (up to
+  `max_html_bytes` each, as a sequential run holds one filing's), plus up to 2N finished results
+  (Markdown and sidecar) waiting for the writer: 2N filings at most are submitted and not yet
+  written.
+- **Order.** Filings are submitted in the sequential order (issuer by issuer, newest first) and
+  written as they complete. Skips, `--limit` (it counts the filings handed to a worker) and dry
+  runs (no worker starts) are decided before submitting. The trail rows and manifest saves follow
+  completion order; the files written, the manifests and the counters are those of a sequential
+  run. An issuer's submissions JSON is fetched once per run, even with several of its filings in
+  flight (its failure counts once toward the stop). Finished results are written at every filing
+  walked, skipped ones included. An issuer listed twice is written in full before its second
+  pass, so that pass skips (or, with `--overwrite`, redoes) what a sequential run would.
+- **Stopping.** The consecutive-error stop counts in completion order; it stops submitting,
+  cancels the queued filings (never fetched) and writes those in flight before the run ends. A
+  failed write or Ctrl-C does the same, then stops the run with that error. A second Ctrl-C
+  while the in-flight filings are being written gives them up: each worker stops at its next
+  request (that filing ends as an error, not written), and the run ends once the requests
+  already sent, or the conversion under way, return (each bounded by its timeout and retries). A filing whose results were not
+  written is redone by the next run, as after any interruption.
+- **Report.** The summary line ends with `workers=N wall=Ts`; `details.filings_markdown` gives
+  `workers` and `wall_seconds`. The progress line is unchanged: its counters are the filings
+  written so far, a few behind the filings walked.
+
 ## `refetch`
 
 `refetch --doc-id ID [--cik CIK] --out DIR [--name FILE ...]` downloads the documents a filing's

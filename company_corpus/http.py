@@ -32,9 +32,11 @@ class Fetcher:
     """Polite, throttled HTTP client shared across discovery and download.
 
     Not thread-safe by default: the per-host throttle state is unguarded, so a
-    ``Fetcher`` is meant to be reused *sequentially* within one thread (the
-    pipeline is single-threaded). Pass ``thread_safe=True`` to run ``_throttle``
-    under a lock so request spacing is shared across threads.
+    ``Fetcher`` is meant to be reused *sequentially* within one thread (most
+    commands are single-threaded). Pass ``thread_safe=True`` to run ``_throttle``
+    under a lock so request spacing is shared across threads (``filings-markdown``
+    with several workers: ``filings_md.pipeline.sec_run_fetcher``); the
+    :attr:`thread_safe` property says which.
     """
 
     def __init__(self, config: Config | None = None, session: requests.Session | None = None,
@@ -69,6 +71,11 @@ class Fetcher:
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         # Last-request timestamp per host, for spacing.
         self._last_request: dict[str, float] = {}
+
+    @property
+    def thread_safe(self) -> bool:
+        """The request spacing holds across threads (built with ``thread_safe=True``)."""
+        return self._throttle_lock is not None
 
     def _throttle(self, url: str) -> None:
         if self._throttle_lock is None:

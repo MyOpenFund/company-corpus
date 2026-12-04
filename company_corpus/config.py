@@ -26,6 +26,9 @@ from .taxonomy import FormType
 # We default to a comfortable margin under that ceiling.
 SEC_MAX_REQUESTS_PER_SECOND = 10.0
 _DEFAULT_RPS = 8.0
+#: The most ``filings-markdown`` workers (``Config.filings_md_workers``): more threads would only
+#: wait on the shared SEC budget (``requests_per_second``).
+MAX_FILINGS_MD_WORKERS = 16
 
 
 def _default_contact() -> str:
@@ -253,6 +256,10 @@ class Config:
     #: filing resets the count): an EDGAR block (403) or a dead network must not burn through
     #: 17,000 filings. Must be an int >= 1.
     filings_md_max_consecutive_errors: int = 20
+    #: ``filings-markdown`` fetches and converts this many filings at once (threads sharing one
+    #: fetcher, so one SEC budget: ``requests_per_second`` holds across them; the main thread
+    #: alone writes). ``1`` is the sequential run, byte for byte. An int within 1-16.
+    filings_md_workers: int = 4
     edgar_country_codes: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_EDGAR_COUNTRY_CODES))
 
@@ -344,6 +351,11 @@ class Config:
                 or self.filings_md_max_consecutive_errors < 1:
             raise ValueError("filings_md_max_consecutive_errors must be an int >= 1, got "
                              f"{self.filings_md_max_consecutive_errors!r}")
+        if isinstance(self.filings_md_workers, bool) \
+                or not isinstance(self.filings_md_workers, int) \
+                or not 1 <= self.filings_md_workers <= MAX_FILINGS_MD_WORKERS:
+            raise ValueError("filings_md_workers must be an int within "
+                             f"1-{MAX_FILINGS_MD_WORKERS}, got {self.filings_md_workers!r}")
         try:
             time.fromisoformat(self.store_known_at_fallback_time)
         except ValueError as exc:

@@ -922,14 +922,15 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
                             dry_run=dry_run, limit=args.limit, config=cfg,
                             run_id=_run_id(args), progress_every=args.progress_every,
                             overwrite=args.overwrite,
-                            only_skipped_exhibits=args.only_skipped_exhibits)
+                            only_skipped_exhibits=args.only_skipped_exhibits,
+                            workers=args.workers)
     mode = "DRY-RUN (nothing written)" if dry_run else "WROTE"
     print(f"filings-markdown [{mode}] — converted={rep.converted} skipped={rep.skipped} "
           f"would-convert={rep.would_convert} refused={rep.refused_total} "
           f"errors={rep.errors} no-items={rep.no_items} left-by-limit={rep.left_by_limit} "
           f"empty-manifests={rep.empty_manifests} "
           f"requests={rep.requests} fetched={rep.bytes_fetched}B "
-          f"markdown={rep.markdown_bytes}B")
+          f"markdown={rep.markdown_bytes}B workers={rep.workers} wall={rep.wall_seconds:.1f}s")
     if rep.refused:
         print("  refused: " + " ".join(f"{k}={v}" for k, v in sorted(rep.refused.items()))
               + (" (see discovery_errors.jsonl)" if not dry_run else ""))
@@ -958,7 +959,9 @@ def _cmd_filings_markdown(args: argparse.Namespace) -> int:
                                                "no_items_doc_ids": rep.no_items_items,
                                                "left_by_limit": rep.left_by_limit,
                                                "empty_manifests": rep.empty_manifests,
-                                               "empty_manifest_ciks": rep.empty_manifest_ciks}}
+                                               "empty_manifest_ciks": rep.empty_manifest_ciks,
+                                               "workers": rep.workers,
+                                               "wall_seconds": round(rep.wall_seconds, 3)}}
     # Fetch/parse errors are the SEC row's failures; a refusal is the corpus's own decision,
     # a local refusal (source "filings_md"), counted in totals.docs_failed all the same.
     _feed_report(report, "sec",
@@ -1574,6 +1577,15 @@ def _positive_int(text: str) -> int:
     return value
 
 
+def _filings_md_workers(text: str) -> int:
+    from .config import MAX_FILINGS_MD_WORKERS
+
+    value = _positive_int(text)
+    if value > MAX_FILINGS_MD_WORKERS:
+        raise argparse.ArgumentTypeError(f"must be <= {MAX_FILINGS_MD_WORKERS}, got {value}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="company-corpus")
     p.add_argument("--version", action="version", version=f"company-corpus {__version__}")
@@ -1697,6 +1709,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="re-convert only the filings whose inventory has an exhibit left out "
                          "(too_large, low_word_ratio, replacement_chars), up to date or not: "
                          "the retry after a converter fix")
+    fm.add_argument("--workers", type=_filings_md_workers, default=None,
+                    help="filings fetched and converted at once, sharing one SEC request "
+                         "budget (requests_per_second); 1 = sequential (default: "
+                         "Config.filings_md_workers, 4; at most 16)")
     fm.add_argument("--progress-every", type=_positive_int, default=50, dest="progress_every",
                     help="print a progress line to stderr every N filings walked (default 50)")
     fm.add_argument("--write", action="store_true",

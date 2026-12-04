@@ -40,12 +40,18 @@ import hashlib
 import json
 import logging
 import sys
-from collections.abc import Iterable, Sequence
+import threading
+import time
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from ..config import Config
+import requests
+
+from ..config import MAX_FILINGS_MD_WORKERS, Config, normalize_cik
 from ..http import Fetcher
 from ..models import FilingRecord, index_url
 from ..storage import ManifestUnreadable, Storage, _atomic_write_text, text_sha256
@@ -88,6 +94,7 @@ RETRIED_SKIP_REASONS = CONVERSION_FAILURES
 
 _SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik}.json"
 _HTML_SUFFIXES = (".htm", ".html")
+_POOL_DEFAULT = 10  # requests' connections kept per host
 
 #: The fetcher's own charset rule for text bodies (declared charset, else strict UTF-8, ...).
 _decode_text = Fetcher._decode
@@ -111,6 +118,7 @@ class MarkdownReport:
     ``no_items`` counts the filings written whose Markdown has no Item section (an
     unrecognised layout: the RAG gets ``Other`` sections only), ``no_items_items`` names them;
     ``left_by_limit`` counts the filings ``--limit`` left for a later run.
+    ``workers`` is the run's number of workers, ``wall_seconds`` its wall-clock time.
     ``empty_manifests`` counts the issuers whose manifest file is empty (skipped, named in
     ``empty_manifest_ciks``); a manifest that does not parse is an error of its issuer
     (``errors``, ``manifest_errors``), never read as "no record".
@@ -136,23 +144,41 @@ class MarkdownReport:
     empty_manifests: int = 0
     empty_manifest_ciks: list[str] = field(default_factory=list)
     manifest_errors: int = 0
+    workers: int = 1
+    wall_seconds: float = 0.0
 
     @property
     def refused_total(self) -> int:
         return sum(self.refused.values())
 
 
+class RunInterrupted(Exception):
+    """The run was interrupted twice (Ctrl-C while it was writing the in-flight filings): no
+    further request is sent; a worker's filing ends with this error, and is not written."""
+
+
 class _CountingFetcher:
-    """Every request of the run goes through ``get``: counted, and its body size summed."""
+    """Every request of the run goes through ``get``: counted, and its body size summed, under
+    a lock (the workers share it; the report's other counters are the main thread's). After
+    :meth:`stop_requests`, ``get`` raises :class:`RunInterrupted` instead of sending."""
 
     def __init__(self, inner, report: MarkdownReport):
         self._inner = inner
         self._report = report
+        self._lock = threading.Lock()
+        self._stopped = threading.Event()
+
+    def stop_requests(self) -> None:
+        self._stopped.set()
 
     def get(self, url: str, **kw):
-        self._report.requests += 1  # before the call: a failed request was still sent
+        if self._stopped.is_set():
+            raise RunInterrupted(f"the run was interrupted: {url} not requested")
+        with self._lock:
+            self._report.requests += 1  # before the call: a failed request was still sent
         resp = self._inner.get(url, **kw)
-        self._report.bytes_fetched += len(resp.content)
+        with self._lock:
+            self._report.bytes_fetched += len(resp.content)
         return resp
 
     def get_text(self, url: str, **kw) -> str:
@@ -160,6 +186,31 @@ class _CountingFetcher:
 
     def get_json(self, url: str, **kw):
         return self.get(url, **kw).json()
+
+
+def _sec_bucket(url: str) -> str:
+    """The throttle bucket of ``url``: ``sec.gov`` for any SEC host, else its host."""
+    host = urlsplit(url).netloc.lower()
+    return "sec.gov" if host == "sec.gov" or host.endswith(".sec.gov") else host
+
+
+def sec_run_fetcher(config: Config, *, workers: int = 1) -> Fetcher:
+    """The fetcher a ``filings-markdown`` run builds when given none: one for all workers
+    (``thread_safe``: the spacing of ``Config.requests_per_second`` holds across threads, so the
+    run keeps one SEC budget and one User-Agent), with a connection pool as large as the
+    workers. Every ``*.sec.gov`` host is one bucket (:func:`_sec_bucket`): the SEC's limit is per
+    requester, so ``www.sec.gov`` documents and ``data.sec.gov`` submissions JSON share the
+    budget instead of each having its own. The workers share its one ``requests.Session``
+    (urllib3's connection pool is thread-safe; ``requests`` does not promise more, and the run
+    only sends GETs on it). A caller passing its own fetcher to :func:`markdown_universe` with
+    several workers should build it so (``thread_safe=True``, the ``*.sec.gov`` bucket)."""
+    fetcher = Fetcher(config, thread_safe=True, throttle_key=_sec_bucket)
+    session = getattr(fetcher, "session", None)
+    if workers > _POOL_DEFAULT and session is not None:  # else urllib3 drops connections
+        adapter = requests.adapters.HTTPAdapter(pool_maxsize=workers)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+    return fetcher
 
 
 class _NamedError(Exception):
@@ -502,6 +553,7 @@ def markdown_universe(
     progress_every: int | None = None,
     overwrite: bool = False,
     only_skipped_exhibits: bool = False,
+    workers: int | None = None,
 ) -> MarkdownReport:
     """Build the Markdown and sections sidecar of every selected filing (see the module).
 
@@ -516,17 +568,36 @@ def markdown_universe(
     to date (the retry after a converter fix; the other filings are not walked).
     Manifests are read strictly: an empty one skips its issuer (``empty_manifests``), one
     that does not parse is an error of its issuer; neither stops the run.
+
+    ``workers`` (default ``Config.filings_md_workers``; an int within 1-16) filings are fetched
+    and converted at once (:class:`_Workers`); ``1`` is the sequential run. A ``fetcher`` given
+    with several workers must say ``thread_safe`` (a ``Fetcher(thread_safe=True)``; better,
+    :func:`sec_run_fetcher`), else ``ValueError``. Skip, limit and dry
+    run are decided in this thread before a filing is handed to a worker (a dry run starts
+    none), and this thread alone writes, saves manifests, appends to the trail and counts.
     """
     if limit is not None and limit < 0:
         raise ValueError(f"limit must be >= 0, got {limit}")
     if progress_every is not None and progress_every < 1:
         raise ValueError(f"progress_every must be >= 1, got {progress_every}")
     config = config or Config()
+    workers = config.filings_md_workers if workers is None else workers
+    if isinstance(workers, bool) or not isinstance(workers, int) \
+            or not 1 <= workers <= MAX_FILINGS_MD_WORKERS:
+        raise ValueError(f"workers must be an int within 1-{MAX_FILINGS_MD_WORKERS}, "
+                         f"got {workers!r}")
+    started = time.monotonic()
     storage = storage or Storage(config)
-    report = MarkdownReport()
-    http = _CountingFetcher(fetcher or Fetcher(config), report)
+    report = MarkdownReport(workers=workers)
+    if fetcher is not None and workers > 1 and getattr(fetcher, "thread_safe", None) is not True:
+        raise ValueError(
+            f"workers={workers} needs a thread-safe fetcher (its request spacing must hold "
+            "across threads: one SEC budget): build it with Fetcher(config, thread_safe=True) "
+            "(sec_run_fetcher(config, workers=N) also buckets every *.sec.gov host together), "
+            "or pass workers=1")
+    http = _CountingFetcher(fetcher or sec_run_fetcher(config, workers=workers), report)
     scope_set = set(scope)
-    accepted: dict[str, dict[str, str | None] | Exception] = {}
+    accepted = _acceptance_cache(http, config)
 
     def selected(cik: str, *, record: bool) -> list[FilingRecord]:
         """The issuer's selected records, newest first. An empty manifest file is skipped
@@ -568,39 +639,183 @@ def markdown_universe(
                 + report.errors - report.manifest_errors)
 
     consecutive = 0
+
+    def commit(result: _Result) -> None:
+        nonlocal consecutive
+        outcome = _commit(result, config=config, storage=storage, report=report, run_id=run_id)
+        if outcome == "error":
+            consecutive += 1
+        elif outcome != "error_not_counted":
+            consecutive = 0
+        if consecutive >= config.filings_md_max_consecutive_errors and report.aborted is None:
+            report.aborted = (
+                f"aborted after {consecutive} consecutive errors "
+                f"(Config.filings_md_max_consecutive_errors); last: "
+                f"{report.error_items[-1]['error']}")
+            log.error("filings-markdown %s", report.aborted)
+
+    def work(rec: FilingRecord) -> _Result:
+        return _guarded_work(rec, http=http, config=config, accepted=accepted)
+
+    pool = (_Workers(workers, work, commit, aborted=lambda: report.aborted is not None,
+                     abandon=http.stop_requests)
+            if workers > 1 and not dry_run else None)
+
+    def in_flight() -> int:  # submitted to a worker, not yet committed
+        return len(pool) if pool is not None else 0
+
     walked = 0
-    for cik in ciks:
-        if report.aborted:
-            break
-        for rec in selected(cik, record=True):
-            walked += 1
-            if not (overwrite or only_skipped_exhibits) and _up_to_date(config, rec):
-                report.skipped += 1
-            elif limit is not None and attempted() >= limit:
-                report.left_by_limit += 1
-            elif dry_run:
-                report.would_convert += 1
-            else:
-                outcome = _one(rec, http=http, config=config, storage=storage, report=report,
-                               accepted=accepted, run_id=run_id)
-                if outcome == "error":
-                    consecutive += 1
-                elif outcome != "error_not_counted":
-                    consecutive = 0
-                if consecutive >= config.filings_md_max_consecutive_errors:
-                    report.aborted = (
-                        f"aborted after {consecutive} consecutive errors "
-                        f"(Config.filings_md_max_consecutive_errors); last: "
-                        f"{report.error_items[-1]['error']}")
-                    log.error("filings-markdown %s", report.aborted)
+    walked_ciks: set[str] = set()
+    try:
+        for cik in ciks:
+            if report.aborted:
+                break
+            key = normalize_cik(cik)  # one issuer, however its CIK is spelled
+            if pool is not None and key in walked_ciks:
+                # An issuer listed twice: its first pass is written before its manifest is read
+                # again, so the second pass skips (or redoes) exactly what a sequential run would.
+                pool.drain()
+                if report.aborted:
                     break
-            if progress_every and walked % progress_every == 0:
-                print(f"filings-markdown progress {walked}/{total} — "
-                      f"converted={report.converted} skipped={report.skipped} "
-                      f"would-convert={report.would_convert} refused={report.refused_total} "
-                      f"errors={report.errors} requests={report.requests}",
-                      file=sys.stderr, flush=True)
+            walked_ciks.add(key)
+            for rec in selected(cik, record=True):
+                if pool is not None:
+                    pool.poll()  # results done are written now, even in a stretch of skips
+                    if report.aborted:
+                        break
+                walked += 1
+                if not (overwrite or only_skipped_exhibits) and _up_to_date(config, rec):
+                    report.skipped += 1
+                elif limit is not None and attempted() + in_flight() >= limit:
+                    report.left_by_limit += 1
+                elif dry_run:
+                    report.would_convert += 1
+                else:
+                    if pool is None:
+                        commit(work(rec))
+                    else:
+                        pool.submit(rec)
+                    if report.aborted:
+                        break
+                if progress_every and walked % progress_every == 0:
+                    print(f"filings-markdown progress {walked}/{total} — "
+                          f"converted={report.converted} skipped={report.skipped} "
+                          f"would-convert={report.would_convert} "
+                          f"refused={report.refused_total} "
+                          f"errors={report.errors} requests={report.requests}",
+                          file=sys.stderr, flush=True)
+        if pool is not None:
+            pool.drain()
+    except BaseException:
+        if pool is not None:
+            pool.stop()
+        raise
+    finally:
+        if pool is not None:
+            pool.shutdown()
+        report.wall_seconds = time.monotonic() - started
     return report
+
+
+class _Workers:
+    """``n`` threads fetching and converting filings (:func:`_guarded_work`); the caller's
+    thread commits each result as it completes (``commit``: the only writer).
+
+    At most ``2 * n`` filings are submitted and not yet committed (``n`` in flight, the others
+    queued or done and waiting for the writer): :meth:`submit` blocks, committing, until the
+    window has room. A filing in flight holds its documents (up to ``Config.max_html_bytes``
+    each), so the memory bound is ``n`` filings' documents plus ``2 * n`` results (Markdown,
+    sidecar). Results are committed in completion order (submission order among those done at
+    once). Once ``aborted()`` holds, the queued filings are cancelled (never fetched) and only
+    those in flight are waited for and committed."""
+
+    def __init__(self, n: int, work: Callable[[FilingRecord], _Result],
+                 commit: Callable[[_Result], None], *, aborted: Callable[[], bool],
+                 abandon: Callable[[], None]):
+        self._executor = ThreadPoolExecutor(max_workers=n, thread_name_prefix="filings-md")
+        self._window = 2 * n
+        self._work = work
+        self._commit = commit
+        self._aborted = aborted
+        self._abandon = abandon
+        self._pending: dict[Future, int] = {}  # submitted, not yet committed -> submission rank
+        self._submitted = 0
+
+    def __len__(self) -> int:
+        return len(self._pending)
+
+    def poll(self) -> None:
+        """Commit the results already done, without waiting."""
+        self._collect(block=False)
+
+    def submit(self, rec: FilingRecord) -> None:
+        self._pending[self._executor.submit(self._work, rec)] = self._submitted
+        self._submitted += 1
+        self._collect(block=False)
+        while len(self._pending) >= self._window:
+            self._collect(block=True)
+
+    def _collect(self, *, block: bool) -> None:
+        """Commit the results done (waiting for one at least when ``block``)."""
+        if block:
+            done, _ = wait(self._pending, return_when=FIRST_COMPLETED)
+        else:
+            done = [f for f in self._pending if f.done()]
+        for future in sorted(done, key=self._pending.__getitem__):
+            result = future.result()  # _guarded_work returns every Exception as a result
+            del self._pending[future]
+            self._commit(result)
+
+    def _cancel_queued(self) -> None:
+        for future in list(self._pending):
+            if future.cancel():  # never started: nothing fetched, nothing to write
+                del self._pending[future]
+
+    def drain(self) -> None:
+        """Commit every result still pending; once the run is aborted, cancel the queued."""
+        while self._pending:
+            if self._aborted():
+                self._cancel_queued()
+                if not self._pending:
+                    break
+            self._collect(block=True)
+
+    def stop(self) -> None:
+        """The run is stopping on an exception (a failed write, Ctrl-C): cancel the queued
+        filings, wait for those in flight and commit them. A commit failing now is logged
+        and the next one tried: the exception that stopped the run is the one raised. A second
+        Ctrl-C meanwhile (``KeyboardInterrupt`` here) gives up the in-flight results: ``abandon``
+        makes the workers' next request raise (:class:`RunInterrupted`), so each stops at it
+        (a request already sent ends with its timeout and retries)."""
+        try:
+            self._cancel_queued()
+            while self._pending:
+                done, _ = wait(self._pending, return_when=FIRST_COMPLETED)
+                for future in sorted(done, key=self._pending.__getitem__):
+                    del self._pending[future]
+                    try:
+                        self._commit(future.result())
+                    except Exception as exc:  # noqa: BLE001 - the first failure is re-raised
+                        log.error("filings-markdown: could not write an in-flight filing "
+                                  "while stopping: %s: %s", type(exc).__name__, exc)
+        except KeyboardInterrupt:
+            self._abandon()
+            raise
+
+    def shutdown(self) -> None:
+        self._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def _guarded_work(rec: FilingRecord, **kw) -> _Result:
+    """:func:`_work`, any exception escaping it an error of this filing (counted toward the
+    abort): a worker's bug never stops the run nor loses the other filings."""
+    try:
+        return _work(rec, **kw)
+    except Exception as exc:  # noqa: BLE001 - one bad filing must not stop the run
+        url = index_url(rec.cik, rec.accession) or rec.accession
+        return _Result(rec, "error", url, item={"source": TRAIL_SOURCE, "context": rec.doc_id,
+                                                "url": url,
+                                                "error": f"{type(exc).__name__}: {exc}"})
 
 
 def _trail(storage: Storage, item: dict, *, run_id: str | None, report: MarkdownReport) -> None:
@@ -613,26 +828,73 @@ def _trail(storage: Storage, item: dict, *, run_id: str | None, report: Markdown
         log.warning("filings-markdown: could not append to the error trail: %s", exc)
 
 
-def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: Storage,
-         report: MarkdownReport, accepted: dict, run_id: str | None) -> str:
-    """Fetch, convert, write and record one filing; returns ``"converted"``, ``"refused"``,
-    ``"error"`` (counts toward the abort) or ``"error_not_counted"`` (a 404, a named per-filing
-    condition, or a filing of an issuer whose submissions JSON already failed: that failure
-    counted once, for its first filing). Fetch and conversion failures are counted and the run goes on; a failed write
-    or manifest save propagates (the run stops, and the next run redoes this filing: it is
-    not up to date until its row is saved)."""
+@dataclass
+class _Result:
+    """What :func:`_work` made of one filing, for :func:`_commit` to write and record.
+
+    ``outcome`` is ``"converted"`` (``markdown``, ``sidecar``, ``sources``, ``notes`` and
+    ``accepted_at`` set), ``"refused"`` (``reason``; ``item`` the trail row), ``"error"``
+    (counts toward the abort) or ``"error_not_counted"`` (``item`` the trail row)."""
+
+    rec: FilingRecord
+    outcome: str
+    url: str
+    item: dict | None = None
+    reason: str | None = None
+    markdown: str = ""
+    sidecar: dict = field(default_factory=dict)
+    sources: list[dict] = field(default_factory=list)
+    notes: dict = field(default_factory=dict)
+    accepted_at: str | None = None
+
+
+class _AcceptanceCache:
+    """Each issuer's acceptance times (or the exception its submissions JSON raised), fetched
+    once per run and shared by the workers: the first filing of an issuer fetches them, any
+    other filing of that issuer waits for that one fetch (never a second request)."""
+
+    def __init__(self, fetch: Callable[[str], dict[str, str | None]]):
+        self._fetch = fetch
+        self._lock = threading.Lock()
+        self._issuers: dict[str, Future] = {}
+
+    def get(self, cik: str) -> tuple[dict[str, str | None] | Exception, bool]:
+        """The issuer's acceptance times or its exception, and whether this call fetched them
+        (the issuer's first filing of the run)."""
+        with self._lock:
+            future = self._issuers.get(cik)
+            first = future is None
+            if first:
+                future = self._issuers[cik] = Future()
+        if first:
+            try:
+                value = self._fetch(cik)
+            except Exception as exc:  # noqa: BLE001 - cached: one attempt per issuer per run
+                value = exc
+            except BaseException as exc:  # never leave the issuer's other filings waiting
+                future.set_exception(exc)
+                raise
+            future.set_result(value)
+        return future.result(), first
+
+
+def _acceptance_cache(http: _CountingFetcher, config: Config) -> _AcceptanceCache:
+    return _AcceptanceCache(lambda cik: acceptance_datetimes(
+        cik, http, clock_zone=config.accepted_at_zone,
+        midnight_is_placeholder=config.accepted_at_midnight_is_placeholder))
+
+
+def _work(rec: FilingRecord, *, http: _CountingFetcher, config: Config,
+          accepted: _AcceptanceCache) -> _Result:
+    """Fetch and convert one filing; writes nothing and records nothing (a worker's part: safe
+    off the main thread, the requests counted by ``http``). Fetch and conversion failures come
+    back as an ``error`` result: ``"error_not_counted"`` for a 404, a named per-filing
+    condition, or a filing of an issuer whose submissions JSON already failed (that failure
+    counts once, for its first filing)."""
     url = index_url(rec.cik, rec.accession) or rec.accession
     submissions = _SUBMISSIONS.format(cik=rec.cik)
-    first_of_issuer = rec.cik not in accepted
+    stamps, first_of_issuer = accepted.get(rec.cik)
     try:
-        if first_of_issuer:
-            try:
-                accepted[rec.cik] = acceptance_datetimes(
-                    rec.cik, http, clock_zone=config.accepted_at_zone,
-                    midnight_is_placeholder=config.accepted_at_midnight_is_placeholder)
-            except Exception as exc:  # noqa: BLE001 - cached: one attempt per issuer per run
-                accepted[rec.cik] = exc
-        stamps = accepted[rec.cik]
         # Fail closed: a filing written without its acceptance time would be skipped by every
         # later run and never get one. None is written only for an accession EDGAR lists.
         if isinstance(stamps, Exception):
@@ -646,32 +908,45 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
         docs, sources = _fetch(rec, http, config, notes)
         markdown, sidecar = _convert_and_assemble(rec, docs, sources, config, notes)
     except _Refused as exc:
-        report.refused[exc.reason] = report.refused.get(exc.reason, 0) + 1
-        item = {"source": REFUSAL_SOURCE, "context": rec.doc_id, "url": url,
-                "status": "refused", "reason": exc.reason, "error": str(exc)}
-        report.refused_items.append(item)
-        _trail(storage, item, run_id=run_id, report=report)
-        return "refused"
+        return _Result(rec, "refused", url, reason=exc.reason, item={
+            "source": REFUSAL_SOURCE, "context": rec.doc_id, "url": url,
+            "status": "refused", "reason": exc.reason, "error": str(exc)})
     except _DocumentFailed as failed:
-        exc = failed.cause
-        report.errors += 1
         item = {"source": TRAIL_SOURCE, "context": rec.doc_id, "url": failed.doc.url or url,
                 "error": str(failed)}
-        report.error_items.append(item)
-        _trail(storage, item, run_id=run_id, report=report)
-        return "error" if _counts_toward_abort(exc) else "error_not_counted"
+        counted = _counts_toward_abort(failed.cause)
+        return _Result(rec, "error" if counted else "error_not_counted", url, item=item)
     except Exception as exc:  # noqa: BLE001 - one bad filing must not stop a 17,000-filing run
-        report.errors += 1
         item = {"source": TRAIL_SOURCE, "context": rec.doc_id,
                 "url": getattr(getattr(exc, "response", None), "url", None) or url,
                 "error": f"{type(exc).__name__}: {exc}"}
-        report.error_items.append(item)
-        _trail(storage, item, run_id=run_id, report=report)
-        issuer_failed = isinstance(accepted.get(rec.cik), Exception)
-        counted = (first_of_issuer if issuer_failed else _counts_toward_abort(exc))
-        return "error" if counted else "error_not_counted"
+        counted = (first_of_issuer if isinstance(stamps, Exception)
+                   else _counts_toward_abort(exc))
+        return _Result(rec, "error" if counted else "error_not_counted", url, item=item)
+    return _Result(rec, "converted", url, markdown=markdown, sidecar=sidecar, sources=sources,
+                   notes=notes, accepted_at=stamps[rec.accession])
 
-    accepted_at = stamps[rec.accession]
+
+def _commit(result: _Result, *, config: Config, storage: Storage, report: MarkdownReport,
+            run_id: str | None) -> str:
+    """Write and record one filing's result (the main thread's part: the only writer); returns
+    its ``outcome``. Refusals and errors are counted and trailed and the run goes on; a failed
+    write or manifest save propagates (the run stops, and the next run redoes this filing: it
+    is not up to date until its row is saved)."""
+    rec = result.rec
+    if result.outcome == "refused":
+        report.refused[result.reason] = report.refused.get(result.reason, 0) + 1
+        report.refused_items.append(result.item)
+        _trail(storage, result.item, run_id=run_id, report=report)
+        return "refused"
+    if result.outcome != "converted":
+        report.errors += 1
+        report.error_items.append(result.item)
+        _trail(storage, result.item, run_id=run_id, report=report)
+        return result.outcome
+
+    markdown, sidecar, sources, url = result.markdown, result.sidecar, result.sources, result.url
+    accepted_at = result.accepted_at
     sidecar["accepted_at"] = accepted_at
     sidecar_text = json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n"
     md_path, sidecar_path = _paths(storage, rec)
@@ -697,7 +972,7 @@ def _one(rec: FilingRecord, *, http: _CountingFetcher, config: Config, storage: 
                          "level": "warning", "reason": reason, "cik": rec.cik,
                          "accession": rec.accession, "context": rec.doc_id,
                          "document": entry["name"], "url": entry["url"] or url,
-                         "error": notes.get((entry["seq"], entry["name"]))
+                         "error": result.notes.get((entry["seq"], entry["name"]))
                          or f"{entry['name']}: {reason}"}, run_id=run_id, report=report)
     report.converted += 1
     report.markdown_bytes += len(markdown.encode("utf-8"))

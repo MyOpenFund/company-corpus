@@ -157,7 +157,10 @@ unexpected errors (an EDGAR block must not burn the whole run; exit 1, the reaso
 report's fatal text): an issuer whose submissions JSON fails counts once, and a 404 or an
 accession missing from that JSON is a named error that does not count. It prints a progress line
 to stderr every `--progress-every` filings (default `50`); `--overwrite` re-converts filings
-already up to date. Its manifest saves are durable (fsync); an existing manifest that is empty
+already up to date. `--workers N` (default `Config.filings_md_workers`, `4`; 1–16) fetches and
+converts N filings at once on one shared SEC budget (`requests_per_second` holds across them);
+the main thread alone writes, and `--workers 1` is the sequential run, byte for byte (same version). Its
+manifest saves are durable (fsync); an existing manifest that is empty
 skips its issuer (`empty-manifests=`), one that does not parse is an error of that issuer
 (never read as "no record"), and the run goes on. The parameters are validated when
 the `Config` is built. Details, the sidecar schema and `refetch`: `docs/FILINGS_MARKDOWN.md`.
@@ -174,6 +177,7 @@ python -m company_corpus discover --universe demo --download --since 2015-01-01 
 # kept); dry run first (no request at all), then --write; re-runs skip what is done
 python -m company_corpus filings-markdown --universe demo --years 2016-2026
 python -m company_corpus filings-markdown --universe demo --years 2016-2026 --write
+# (4 filings at once by default, one SEC budget; --workers 1 for the sequential run)
 
 # EU: acquire one issuer's regulated filings by ISIN (resolves the LEI via GLEIF);
 # dry-run by default (discovery only, nothing written), --write downloads
@@ -482,7 +486,7 @@ a green "nothing to do":
 | `discover-index` | sec | records added |
 | `download` | sec | files downloaded |
 | `render-pdf` | sec | rendered + would_render |
-| `filings-markdown` | sec | converted + would_convert (a fetch/parse error is a `sec` failure; a refused filing is a local refusal, counted in `docs_failed` like the other local refusals; `details.filings_markdown` gives refusals by reason, requests, bytes, `aborted`, `no_items` (+ their doc_ids) and `left_by_limit`) |
+| `filings-markdown` | sec | converted + would_convert (a fetch/parse error is a `sec` failure; a refused filing is a local refusal, counted in `docs_failed` like the other local refusals; `details.filings_markdown` gives refusals by reason, requests, bytes, `aborted`, `no_items` (+ their doc_ids), `left_by_limit`, `workers` and `wall_seconds`) |
 | `xbrl` | sec | period summaries (a stale-F1 prune refusal is a local refusal, not a `sec` failure; `details.xbrl.prune` carries the prune counters) |
 | `ownership` | sec | insider + 13F + passthrough filings (+ would-download on a dry run) |
 | `enrich-openfigi` | sec | identifiers mapped (no-match ≠ error) |
