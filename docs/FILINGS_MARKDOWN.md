@@ -5,6 +5,10 @@ manifests into one Markdown file cut into sections, ready for a RAG engine. It k
 Markdown**: the original HTML is never stored, because EDGAR is a permanent archive and
 `refetch` gets any original back, checked byte for byte.
 
+`--write` converts with MarkItDown, which only the `[live]` extra installs
+(`pip install "myopenfund-company-corpus[live]"`): without it the run stops before its first
+request with `MarkItDownUnavailable` and a non-zero exit. A dry run does not need it.
+
 ```bash
 company-corpus --data-dir DATA --contact you@example.com filings-markdown --ciks 320193 --forms A1            # dry run
 company-corpus --data-dir DATA --contact you@example.com filings-markdown --ciks 320193 --forms A1 --years 2016-2026 --write

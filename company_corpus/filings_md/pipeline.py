@@ -53,6 +53,7 @@ import requests
 
 from ..config import MAX_FILINGS_MD_WORKERS, Config, normalize_cik
 from ..http import Fetcher
+from ..live.documents import _html_converter
 from ..models import FilingRecord, index_url
 from ..storage import ManifestUnreadable, Storage, _atomic_write_text, text_sha256
 from ..taxonomy import FormType
@@ -575,6 +576,8 @@ def markdown_universe(
     :func:`sec_run_fetcher`), else ``ValueError``. Skip, limit and dry
     run are decided in this thread before a filing is handed to a worker (a dry run starts
     none), and this thread alone writes, saves manifests, appends to the trail and counts.
+    A write run needs MarkItDown (the ``[live]`` extra): without it, ``MarkItDownUnavailable``
+    before any request.
     """
     if limit is not None and limit < 0:
         raise ValueError(f"limit must be >= 0, got {limit}")
@@ -586,6 +589,10 @@ def markdown_universe(
             or not 1 <= workers <= MAX_FILINGS_MD_WORKERS:
         raise ValueError(f"workers must be an int within 1-{MAX_FILINGS_MD_WORKERS}, "
                          f"got {workers!r}")
+    if not dry_run:
+        # MarkItDown (the [live] extra) converts the HTML: checked before the first request, so a
+        # base install fails at once (MarkItDownUnavailable) instead of fetching every filing.
+        _html_converter()
     started = time.monotonic()
     storage = storage or Storage(config)
     report = MarkdownReport(workers=workers)
