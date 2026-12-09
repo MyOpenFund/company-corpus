@@ -14,6 +14,13 @@ from company_corpus.config import Config
 from company_corpus.http import Fetcher
 
 
+def _unthrottled_config(monkeypatch) -> Config:
+    """A Config whose Fetcher never sleeps in the throttle, so ``time.sleep`` records only the
+    retry waits. ``requests_per_second`` itself cannot be 0 (Config refuses it)."""
+    monkeypatch.setattr(Fetcher, "_throttle", lambda self, url: None)
+    return Config(contact="test@example.com")
+
+
 class FakeResponse:
     def __init__(self, status_code=200, *, text="", json_data=None, chunks=None, headers=None):
         self.status_code = status_code
@@ -173,7 +180,7 @@ def test_tls_verification_can_be_disabled():
 
 
 def test_retry_after_header_is_honored(monkeypatch):
-    cfg = Config(contact="test@example.com", requests_per_second=0)  # no throttle sleep
+    cfg = _unthrottled_config(monkeypatch)
     sleeps = []
     monkeypatch.setattr("company_corpus.http.time.sleep", lambda s: sleeps.append(s))
     sess = FakeSession([FakeResponse(503, headers={"Retry-After": "7"}),
@@ -184,7 +191,7 @@ def test_retry_after_header_is_honored(monkeypatch):
 
 
 def test_backoff_is_jittered_within_bounds(monkeypatch):
-    cfg = Config(contact="test@example.com", requests_per_second=0)  # no throttle sleep
+    cfg = _unthrottled_config(monkeypatch)
     sleeps = []
     monkeypatch.setattr("company_corpus.http.time.sleep", lambda s: sleeps.append(s))
     sess = FakeSession([FakeResponse(503), FakeResponse(text="ok")])
@@ -529,7 +536,7 @@ def test_get_text_without_content_type_non_utf8_body_falls_back_to_utf8(cfg):
 
 @pytest.mark.parametrize("value", ["inf", "-inf", "nan", "-5", "Wed, 21 Oct 2026 07:28:00 GMT", ""])
 def test_invalid_retry_after_falls_back_on_the_backoff(monkeypatch, value):
-    cfg = Config(contact="test@example.com", requests_per_second=0)  # no throttle sleep
+    cfg = _unthrottled_config(monkeypatch)
     sleeps = []
     monkeypatch.setattr("company_corpus.http.time.sleep", lambda s: sleeps.append(s))
     sess = FakeSession([FakeResponse(503, headers={"Retry-After": value}), FakeResponse(text="ok")])
@@ -538,7 +545,7 @@ def test_invalid_retry_after_falls_back_on_the_backoff(monkeypatch, value):
 
 
 def test_retry_after_above_the_cap_raises_at_once(monkeypatch):
-    cfg = Config(contact="test@example.com", requests_per_second=0)
+    cfg = _unthrottled_config(monkeypatch)
     sleeps = []
     monkeypatch.setattr("company_corpus.http.time.sleep", lambda s: sleeps.append(s))
     sess = FakeSession([FakeResponse(429, headers={"Retry-After": "600"}), FakeResponse(text="ok")])
@@ -549,7 +556,7 @@ def test_retry_after_above_the_cap_raises_at_once(monkeypatch):
 
 
 def test_retry_after_at_the_cap_is_honoured(monkeypatch):
-    cfg = Config(contact="test@example.com", requests_per_second=0)
+    cfg = _unthrottled_config(monkeypatch)
     sleeps = []
     monkeypatch.setattr("company_corpus.http.time.sleep", lambda s: sleeps.append(s))
     sess = FakeSession([FakeResponse(503, headers={"Retry-After": "30"}), FakeResponse(text="ok")])
@@ -558,7 +565,7 @@ def test_retry_after_at_the_cap_is_honoured(monkeypatch):
 
 
 def test_retry_after_is_uncapped_by_default(monkeypatch):
-    cfg = Config(contact="test@example.com", requests_per_second=0)
+    cfg = _unthrottled_config(monkeypatch)
     sleeps = []
     monkeypatch.setattr("company_corpus.http.time.sleep", lambda s: sleeps.append(s))
     sess = FakeSession([FakeResponse(503, headers={"Retry-After": "600"}), FakeResponse(text="ok")])

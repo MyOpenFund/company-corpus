@@ -13,6 +13,7 @@ email address is sent.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -275,10 +276,12 @@ class Config:
     def __post_init__(self) -> None:
         if isinstance(self.data_dir, str):
             self.data_dir = Path(self.data_dir)
-        if self.requests_per_second > SEC_MAX_REQUESTS_PER_SECOND:
+        # A finite rate within (0, SEC max]: 0, negative or NaN would switch the throttle off.
+        rps = self.requests_per_second
+        if not (math.isfinite(rps) and 0 < rps <= SEC_MAX_REQUESTS_PER_SECOND):
             raise ValueError(
-                f"requests_per_second={self.requests_per_second} exceeds the SEC "
-                f"limit of {SEC_MAX_REQUESTS_PER_SECOND}/s"
+                f"requests_per_second must be a finite number within "
+                f"(0, {SEC_MAX_REQUESTS_PER_SECOND}] (the SEC limit), got {rps!r}"
             )
         self.store_report_forms = tuple(str(f).strip().upper() for f in self.store_report_forms)
         _check_duration_bands(self.store_duration_bands)
