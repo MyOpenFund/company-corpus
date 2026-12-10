@@ -175,6 +175,7 @@ python -m company_corpus build-universe --tickers AAPL,MSFT --name demo --write
 python -m company_corpus discover --universe demo --download --since 2015-01-01 --write
 # SEC, lean 10-K path: Markdown + sections sidecar from the text documents only (no HTML
 # kept); dry run first (no request at all), then --write; re-runs skip what is done
+# (--write needs the [live] extra, MarkItDown: without it the run stops before any request)
 python -m company_corpus filings-markdown --universe demo --years 2016-2026
 python -m company_corpus filings-markdown --universe demo --years 2016-2026 --write
 # (4 filings at once by default, one SEC budget; --workers 1 for the sequential run)

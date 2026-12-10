@@ -260,16 +260,19 @@ def acquire(specs, *, fetcher, config: Config, download: bool = True,
             processed.add(d.doc_id)
             man = download_document(d, fetcher=fetcher, config=config)
             day = (d.published_ts or "")[:10]
-            shas = {f["sha256"] for f in man.get("files", []) if f.get("sha256")}
+            files = man.get("files", [])
+            bad = [f for f in files if "error" in f]
+            shas = {f["sha256"] for f in files if f.get("sha256")}
             sig = (d.lei, day)
-            if day and shas and any(shas <= kept for _, kept in kept_bytes.get(sig, ())):
+            # Not when a file failed: the good files alone may be a subset of a kept
+            # document while the missing one differs, and the error must be recorded.
+            if (day and shas and not bad
+                    and any(shas <= kept for _, kept in kept_bytes.get(sig, ()))):
                 _discard_download(man, config)
                 deduped_by_bytes += 1
                 continue
             if shas:
                 kept_bytes.setdefault(sig, []).append((d.doc_id, shas))
-            files = man.get("files", [])
-            bad = [f for f in files if "error" in f]
             for f in bad:
                 download_errors += 1
                 _src(d.source)["errors"] += 1

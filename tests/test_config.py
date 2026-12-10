@@ -34,6 +34,18 @@ def test_rps_above_sec_limit_is_rejected():
         Config(requests_per_second=SEC_MAX_REQUESTS_PER_SECOND + 1)
 
 
+@pytest.mark.parametrize("bad", [0, 0.0, -1, float("nan"), float("inf"), float("-inf"), 11])
+def test_rps_outside_zero_to_sec_limit_is_rejected(bad):
+    # 0, negative or NaN used to pass and switch the throttle off (min_delay_seconds 0).
+    with pytest.raises(ValueError, match="requests_per_second"):
+        Config(requests_per_second=bad)
+
+
+@pytest.mark.parametrize("good", [8, 8.0, 0.5, SEC_MAX_REQUESTS_PER_SECOND])
+def test_rps_within_zero_to_sec_limit_is_accepted(good):
+    assert Config(requests_per_second=good).requests_per_second == good
+
+
 def test_min_delay_matches_rps():
     cfg = Config(requests_per_second=10)
     assert cfg.min_delay_seconds == pytest.approx(0.1)

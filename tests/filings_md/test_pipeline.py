@@ -1618,3 +1618,45 @@ def test_exhibit_loss_share_is_a_float_with_nothing_left_out(corpus):
     share = json.loads((cfg.data_dir / rec.sections_path).read_text())[
         "conversion"]["exhibit_loss_share"]
     assert share == 0.0 and isinstance(share, float)
+
+
+# ---- MarkItDown (the [live] extra) is checked before the first request ----
+
+def _without_markitdown(monkeypatch):
+    import sys
+    for name in [m for m in sys.modules if m == "markitdown" or m.startswith("markitdown.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "markitdown", None)  # import markitdown -> ImportError
+
+
+def test_write_without_markitdown_fails_before_any_request(corpus, monkeypatch):
+    from company_corpus.live.documents import MarkItDownUnavailable
+
+    cfg, storage = corpus
+    _without_markitdown(monkeypatch)
+    fetcher = FakeFetcher(_routes())
+    with pytest.raises(MarkItDownUnavailable, match=r"\[live\]"):
+        _run(cfg, storage, fetcher=fetcher)
+    assert fetcher.calls == []
+    assert not (cfg.data_dir / "raw").exists()
+
+
+def test_dry_run_without_markitdown_still_counts(corpus, monkeypatch):
+    cfg, storage = corpus
+    _without_markitdown(monkeypatch)
+    rep, fetcher = _run(cfg, storage, dry_run=True)
+    assert rep.would_convert == 2 and fetcher.calls == []
+
+
+def test_cli_write_without_markitdown_exits_non_zero_unfetched(corpus, tmp_path, monkeypatch,
+                                                                 capsys):
+    monkeypatch.setenv("COMPANY_DATA_DIR", str(tmp_path / "data"))
+    _without_markitdown(monkeypatch)
+    fake = FakeFetcher(_routes())
+    monkeypatch.setattr(pipeline_mod, "Fetcher", lambda config, **_: fake)
+    rc = _cli(tmp_path, "--write")
+    assert rc != 0
+    assert "pip install 'myopenfund-company-corpus[live]'" in capsys.readouterr().err
+    assert fake.calls == []
+    report = json.loads((tmp_path / "data" / "runs.jsonl").read_text().splitlines()[-1])
+    assert report["outcome"] == "failed" and "MarkItDown" in report["fatal"]

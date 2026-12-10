@@ -1,5 +1,6 @@
 import json
 import pytest
+from dataclasses import replace
 from datetime import date
 from company_corpus.config import Config
 from company_corpus.eu import acquire as acq
@@ -516,3 +517,37 @@ def test_a_shared_attachment_alone_does_not_discard_a_document(monkeypatch, tmp_
         assert (cfg.data_dir / f"raw/L1/{d.doc_id}/terms.pdf").exists()
     assert (cfg.data_dir / f"raw/L1/{b.doc_id}/b.pdf").exists()
     assert not (cfg.data_dir / "manifest" / "L1" / f"{c.doc_id}.json").exists()
+
+
+def test_a_partly_failed_document_is_not_byte_deduped_and_its_error_is_recorded(
+        monkeypatch, tmp_path):
+    """A document with one file downloaded and one failed: its good file alone is a subset
+    of a kept document, but the failed file may well differ, so it is not a duplicate. It
+    is kept (its manifest records the gap) and the download error is reported; before, the
+    dedup discarded it and the ``continue`` skipped the error accounting."""
+    cfg = Config(data_dir=tmp_path / "data", contact="t@e.com")
+    monkeypatch.setattr(acq, "resolve_entities",
+                        lambda specs, *, fetcher: [Entity("L1", "X", "DE", resolution="lei")])
+    a = _doc("de-a", ("a.pdf", "A"), ("terms.pdf", "SHARED"))
+    c = _doc("de-c", ("terms.pdf", "SHARED"), ("extra.pdf", "NEVER-FETCHED"))
+
+    def _download(doc, *, fetcher, config):
+        man = _disk_download(replace(doc, files=[f for f in doc.files
+                                                 if f["name"] != "extra.pdf"]),
+                             fetcher=fetcher, config=config)
+        if any(f["name"] == "extra.pdf" for f in doc.files):
+            man["files"].append({"name": "extra.pdf", "error": "HTTP 503"})
+        return man
+
+    monkeypatch.setattr(acq, "COUNTRY_BACKENDS", {"DE": _docs_backend([a, c])})
+    monkeypatch.setattr(acq, "FilingsXbrlOrg", _NoDocs)
+    monkeypatch.setattr(acq, "download_document", _download)
+
+    summary = acq.acquire([{"lei": "L1"}], fetcher=object(), config=cfg, download=True)
+    assert summary["deduped_by_bytes"] == 0
+    assert summary["documents"] == 2 and summary["manifests"] == 2
+    assert summary["download_errors"] == 1 and summary["documents_failed"] == 0
+    assert [(e["doc_id"], e["file"], e["error"]) for e in summary["errors"]
+            if e.get("context") == "download"] == [(c.doc_id, "extra.pdf", "HTTP 503")]
+    assert (cfg.data_dir / "manifest" / "L1" / f"{c.doc_id}.json").exists()
+    assert (cfg.data_dir / f"raw/L1/{c.doc_id}/terms.pdf").exists()
