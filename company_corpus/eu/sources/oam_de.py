@@ -89,8 +89,19 @@ def _text(html_fragment: str) -> str:
 
 def _normalise_entity(name: str) -> str:
     """Collapse whitespace + casefold; the trailing city/country tokens are handled
-    by the STARTS-WITH match (the target name is the prefix, the city is the suffix)."""
+    by the STARTS-WITH match on a word boundary (the target name is the prefix, the city is
+    the suffix; see ``_is_issuer_name``)."""
     return _WS_RE.sub(" ", name).strip().casefold()
+
+
+def _is_issuer_name(norm_name: str, norm_target: str) -> bool:
+    """True when the normalised publisher name starts with the normalised target name AND the
+    match ends on a word boundary: "bayer" matches "bayer ag leverkusen", never
+    "bayerische motoren werke ag"."""
+    if not norm_name.startswith(norm_target):
+        return False
+    rest = norm_name[len(norm_target):]
+    return not rest or not rest[0].isalnum() or not norm_target[-1:].isalnum()
 
 
 def _doc_type(title: str) -> str:
@@ -235,7 +246,7 @@ class BundesanzeigerDE(OamSource):
             # Issuer filter: keep only rows the target actually published. Full-text
             # search surfaces disclosures BY OTHER entities that merely mention the
             # target (e.g. short-position notices) — drop those, but never silently.
-            if not _normalise_entity(entity_name).startswith(norm_target):
+            if not _is_issuer_name(_normalise_entity(entity_name), norm_target):
                 dropped += 1
                 continue
 

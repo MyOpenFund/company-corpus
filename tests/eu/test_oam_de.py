@@ -170,6 +170,20 @@ def test_issuer_filter_drops_other_entities():
     assert any(e["context"] == "issuer-filter" for e in src.errors)
 
 
+def test_issuer_filter_requires_a_word_boundary_after_the_name():
+    """The target name is a prefix of the publisher's name, but only up to a word boundary:
+    "Bayer" keeps "Bayer Aktiengesellschaft", never "Bayerische Motoren Werke"."""
+    results = (_SYNTH_RESULTS
+               .replace("SAP SE<br/>Walldorf", "Bayer Aktiengesellschaft<br/>Leverkusen")
+               .replace("Bridgewater Associates, LP<br/>Connecticut",
+                        "Bayerische Motoren Werke Aktiengesellschaft<br/>München"))
+    src = BundesanzeigerDE(fetcher=_SynthFetcher(results))
+    docs = src.discover(Entity(lei="L1", name="Bayer", country="DE"))
+
+    assert [d.native_meta["publishing_entity"].split()[0] for d in docs] == ["Bayer"]
+    assert any(e["context"] == "issuer-filter" for e in src.errors)
+
+
 def test_unparseable_or_empty_name_returns_empty():
     src = BundesanzeigerDE(fetcher=_SynthFetcher(_SYNTH_RESULTS))
     assert src.discover(Entity(lei="L1", name="", country="DE")) == []
