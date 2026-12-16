@@ -127,6 +127,18 @@ def test_currency_iso4217_guard():
     assert not m["unbalanced"]
 
 
+def test_current_period_prefers_the_longest_duration_at_the_same_end():
+    """A filing can tag a concept for a quarter and for the year ending on the same day: the
+    current-period value is the 12-month one, whatever order the facts come in."""
+    year = {"val": 400, "start": "2024-04-01", "end": "2025-03-31", "unit": "GBP",
+            "tag": "ProfitLoss"}
+    quarter = {"val": 90, "start": "2025-01-01", "end": "2025-03-31", "unit": "GBP",
+               "tag": "ProfitLoss"}
+    for points in ([quarter, year], [year, quarter]):
+        m = map_ch_facts({"ProfitLoss": points})
+        assert m["values"]["net_income"]["value"] == 400
+
+
 def test_oim_from_ch_html_parses_micro():
     pytest.importorskip("arelle")
     from company_corpus.registers.ch_ixbrl import oim_from_ch_html
