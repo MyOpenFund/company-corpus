@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -27,6 +28,50 @@ def _isolated_company_data_dir(tmp_path_factory):
             os.environ.pop("COMPANY_DATA_DIR", None)
         else:
             os.environ["COMPANY_DATA_DIR"] = previous
+
+
+_REPO_DATA = Path(__file__).resolve().parents[1] / "data"
+
+
+def _snapshot(root: Path) -> dict[str, tuple[int, int]]:
+    """Every file under ``root`` (hidden ones included) with its size and mtime."""
+    if not root.exists():
+        return {}
+    return {
+        str(path.relative_to(root)): (path.stat().st_size, path.stat().st_mtime_ns)
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _repo_data_dir_untouched():
+    """Fail the session if any test created, changed or removed a file under the repo's data/.
+
+    Config's default data_dir is the relative ``./data``: a test that calls the CLI without
+    ``--data-dir`` resolves it against the cwd, which is the checkout under a plain ``pytest``.
+    On a machine with a live corpus there, such a test takes the real corpus lock.
+    """
+    before = _snapshot(_REPO_DATA)
+    yield
+    after = _snapshot(_REPO_DATA)
+    assert after == before, (
+        f"the test session changed the repository's data/ ({_REPO_DATA}): "
+        f"added {sorted(after.keys() - before.keys())}, "
+        f"removed {sorted(before.keys() - after.keys())}, "
+        f"changed {sorted(k for k in before.keys() & after.keys() if before[k] != after[k])}"
+    )
+
+
+@pytest.fixture(autouse=True)
+def _cwd_outside_the_checkout(tmp_path_factory, monkeypatch):
+    """Run every test from a fresh empty tmp dir, so Config's relative ``./data`` default
+    (a CLI call without ``--data-dir``) lands there, never in the checkout's own data/.
+
+    The suite is already cwd-independent (CI runs it from /tmp too). A dir of its own, not
+    ``tmp_path``, so a test's ``tmp_path / "data"`` stays empty unless the test fills it.
+    """
+    monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
 
 
 class FakeFetcher:

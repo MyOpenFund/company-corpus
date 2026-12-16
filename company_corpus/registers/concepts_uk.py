@@ -59,7 +59,8 @@ def _current_period(flat: dict[str, list[dict]]) -> tuple[str, dict, str] | None
     """(period_end, T, currency) for the latest period present, or None.
 
     ``T`` maps each concept's local name -> its value at ``period_end`` (the
-    tagged figures; prior-year comparatives are ignored). ``currency`` is the
+    tagged figures; prior-year comparatives are ignored; among durations ending
+    at ``period_end`` the longest wins). ``currency`` is the
     first ISO-4217 unit (matches ``^[A-Z]{3}$``) seen at ``period_end``; share-
     count (``"shares"``) and per-share (``"GBP/shares"``) units are rejected so
     they cannot poison monetary rows. Falls back to ``"GBP"``."""
@@ -70,15 +71,17 @@ def _current_period(flat: dict[str, list[dict]]) -> tuple[str, dict, str] | None
     tagged: dict[str, float] = {}
     currency = ""
     for local, pts in flat.items():
-        for p in pts:
-            if p.get("end") != pe:
-                continue
-            tagged[local] = p["val"]
-            if not currency:
-                u = p.get("unit", "")
-                if u and _CURRENCY_RE.match(u):
-                    currency = u
-            break            # one value per concept per period (json_url has no dupes)
+        at_pe = [p for p in pts if p.get("end") == pe]
+        if not at_pe:
+            continue
+        # One value per concept per period: the longest duration ending at ``pe`` (earliest
+        # start; an instant has none), so a 3-month ProfitLoss never beats the 12-month one.
+        p = min(at_pe, key=lambda q: q.get("start") or pe)
+        tagged[local] = p["val"]
+        if not currency:
+            u = p.get("unit", "")
+            if u and _CURRENCY_RE.match(u):
+                currency = u
     if not tagged:
         return None
     return pe, tagged, (currency or "GBP")
