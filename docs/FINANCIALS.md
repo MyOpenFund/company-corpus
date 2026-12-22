@@ -43,13 +43,13 @@ summed or divided as if it were the functional currency.
 
 ## Curated concepts
 
-The curated line items are data, in two levels (dictionary version 2.3.0):
+The curated line items are data, in two levels (dictionary version 2.4.0):
 `company_corpus/concepts/concepts.json` holds the meaning of each concept (label, statement,
 instant, `kind` = `money`, `money/shares` or `shares`, `filed_before_period_end`, and the global
 tolerances), and one table per
 taxonomy, `concepts/tags/<table>.json`, holds that taxonomy's tags (its `taxonomy`, `namespace`, its
 `position_version_prefix`, and per concept a `status`, `on_several`, preference-ordered `tags`,
-`statement_only_tags`, `computed` and `rank`). The loaded tables are `us_gaap` and `ifrs_full`
+`statement_only_tags`, `computed`, `rank` and `fallback`). The loaded tables are `us_gaap` and `ifrs_full`
 (`DEFAULT_TABLES`). A full tag `ns:Tag` belongs to one table; the same bare name in two namespaces is
 two tags; a table may borrow `dei:` cover-page tags. Each concept has one meaning, a
 preference-ordered list of tags per taxonomy, and the statement it belongs on. In `tags/us_gaap.json`
@@ -91,6 +91,17 @@ Tag choices that still matter to a reader:
   `NetIncomeLossAvailableToCommonStockholdersBasic` gets that line, which is after preferred dividends.
   A filer showing both lines with different values is flagged `conflict`, which here only reflects the
   dividends. `net_income_nci` is the NCI part, for reconciliation only.
+- **`net_income` fallback** (dictionary `fallback`, Marc 2026-12-22): for an annual period where
+  neither chain tag answers, `ProfitLoss − NetIncomeLossAttributableToNoncontrollingInterest`
+  from the latest filing carrying both, kept only when it agrees with
+  `EarningsPerShareBasic × WeightedAverageNumberOfSharesOutstandingBasic`
+  (+ `PreferredStockDividendsIncomeStatementImpact`, 0 when absent) of that same filing, within the
+  larger of 2% of the value (`relative_tolerance`) and 0.006 per share (`per_share_tolerance`, the
+  EPS rounding). The row is `derived` (`original_tag` `fallback:…`), never reported. No NCI line in
+  that filing, no EPS or shares, or a failed check: no value (an older filing never stands in for
+  the latest one). `ProfitLoss` alone is never used: measured on 757 filers it was wrong for 36% of
+  periods when NCI is tagged in other periods and 13.5% when it never is. Residual error of the
+  rule: see the PR and the TASK-59 ledger.
 - `pretax_income` leaves out the domestic-only subtotal: for a multinational it would make the tax
   rate use domestic pretax income. Some filers tag only the domestic and foreign parts
   (`pretax_domestic`, `pretax_foreign`); their sum stands in for pretax income.

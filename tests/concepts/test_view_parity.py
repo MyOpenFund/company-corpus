@@ -168,9 +168,10 @@ def compare(name: str) -> Counter:
     return counts
 
 
-def test_fixtures_are_the_26_concept_fixtures():
+def test_fixtures_are_the_32_concept_fixtures():
     # 23 + general_motors (chantier 13 task 5) + applied_materials and bxp (chantier 9 leftovers)
-    assert len(FIXTURE_NAMES) == 26
+    # + six net_income fallback fixtures (att, marathon, vivid_seats, bny_mellon, mplx, smithfield)
+    assert len(FIXTURE_NAMES) == 32
 
 
 @pytest.mark.parametrize("name", FIXTURE_NAMES)

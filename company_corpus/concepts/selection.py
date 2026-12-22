@@ -30,6 +30,11 @@ computed totals included, and kept for a ``keep`` concept (a dividend declared a
 quarter). The filing zone is EDGAR's (``DEFAULT_FILING_TZ``), a parameter; a filing made on the
 period's last day is on time. Known limit: ``facts_in`` and the restatement flag work per tag,
 before the concept is known, so an early vintage can still be the ``replaced`` value of a later one.
+
+A concept with a ``fallback`` (``net_income``: ``ProfitLoss`` minus the NCI line) gets, for a period
+its chain leaves empty, the fallback of the latest filing carrying every input, only when it agrees
+with basic EPS x basic weighted shares (+ preferred dividends) of that filing; ``location`` is
+``derived``. Its inputs are read whatever their position.
 """
 from __future__ import annotations
 
@@ -126,6 +131,58 @@ computed_{i} AS (
     return cte, f"SELECT {_OUT} FROM computed_{i}"
 
 
+def _fallback_ctes(i: int, c, e, filing_tz: str) -> tuple[str, str]:
+    """A concept's fallback (dictionary ``fallback``): for a period its chain leaves empty, the
+    total tag minus the minus tag of the LATEST filing carrying both and the per-share check's
+    two inputs, kept only when the check holds. An older filing never stands in for a latest one
+    that fails: its figures were replaced. ``derived``, not on the statement (no position is
+    read)."""
+    fb, chk = e.fallback, e.fallback.check
+    on_time = "" if c.filed_before_period_end == "keep" else f" AND NOT {_early('t', filing_tz)}"
+    same = ("{a}.entity_scheme = t.entity_scheme AND {a}.entity_value = t.entity_value "
+            "AND {a}.valid_date = t.valid_date AND {a}.frequency = t.frequency "
+            "AND {a}.basis = t.basis AND {a}.source_code = t.source_code "
+            "AND {a}.filing_ref = t.filing_ref")
+    plus = (f"LEFT JOIN facts_in pl ON {same.format(a='pl')} AND pl.original_tag = "
+            f"{_lit(chk.plus_tag)} AND pl.unit = t.unit" if chk.plus_tag else "")
+    plus_value = "coalesce(pl.value, 0)" if chk.plus_tag else "0"
+    freqs = ", ".join(_lit(f) for f in fb.frequencies)
+    cte = f""",
+fallback_in_{i} AS (
+  SELECT t.entity_scheme, t.entity_value, t.valid_date, t.frequency, t.basis, t.source_code,
+         t.period_start, t.value - m.value AS value, t.unit,
+         'fallback:' || t.original_tag || '-' || m.original_tag AS original_tag, t.filing_ref,
+         t.source_doc_id, t.known_at, e.value AS per_share, s.value AS shares,
+         {plus_value} AS plus
+  FROM facts_in t
+  JOIN facts_in m ON {same.format(a='m')} AND m.original_tag = {_lit(fb.minus_tag)}
+       AND m.unit = t.unit
+  JOIN facts_in e ON {same.format(a='e')} AND e.original_tag = {_lit(chk.per_share_tag)}
+       AND e.unit = t.unit || '/shares'
+  JOIN facts_in s ON {same.format(a='s')} AND s.original_tag = {_lit(chk.shares_tag)}
+       AND s.unit = 'shares'
+  {plus}
+  WHERE t.original_tag = {_lit(fb.total_tag)} AND t.frequency IN ({freqs}){on_time}
+  QUALIFY row_number() OVER (
+    PARTITION BY t.entity_scheme, t.entity_value, t.valid_date, t.frequency, t.basis, t.source_code
+    ORDER BY t.known_at DESC, t.filing_ref DESC) = 1
+),
+fallback_{i} AS (
+  SELECT {_lit(c.key)} AS concept, f.entity_scheme, f.entity_value, f.valid_date, f.frequency,
+         f.basis, f.source_code, f.period_start, f.value, f.unit, f.original_tag, f.filing_ref,
+         f.source_doc_id, f.known_at, 'derived' AS location, FALSE AS conflict,
+         {_lit(e.status)} AS review_status, FALSE AS on_statement
+  FROM fallback_in_{i} f
+  ANTI JOIN picked x ON x.concept = {_lit(c.key)} AND x.entity_scheme = f.entity_scheme
+       AND x.entity_value = f.entity_value AND x.valid_date = f.valid_date
+       AND x.frequency = f.frequency AND x.basis = f.basis AND x.source_code = f.source_code
+  WHERE abs(f.value::DOUBLE - (f.per_share::DOUBLE * f.shares::DOUBLE + f.plus::DOUBLE))
+        <= greatest({chk.relative_tolerance!r}::DOUBLE * abs(f.value::DOUBLE),
+                    {chk.per_share_tolerance!r}::DOUBLE * abs(f.shares::DOUBLE))
+)"""
+    return cte, f"SELECT {_OUT} FROM fallback_{i}"
+
+
 def selection_sql(dictionary: Dictionary | None = None, *, facts: str = "facts",
                   positions: str = "positions", filing_tz: str = DEFAULT_FILING_TZ) -> str:
     """One DuckDB statement over the views ``facts`` and ``positions``; ``filing_tz`` is the zone
@@ -149,6 +206,10 @@ def selection_sql(dictionary: Dictionary | None = None, *, facts: str = "facts",
     for i, (t, e) in enumerate(computed):
         cte, select = _computed_ctes(i, d.concepts[e.concept], e, t.position_version_prefix,
                                    t.namespace, filing_tz)
+        extra.append(cte)
+        selects.append(select)
+    for i, e in enumerate(e for t in d.tables for e in t.entries.values() if e.fallback):
+        cte, select = _fallback_ctes(i, d.concepts[e.concept], e, filing_tz)
         extra.append(cte)
         selects.append(select)
     tol, restated = repr(d.conflict_tolerance), repr(d.restatement_tolerance)

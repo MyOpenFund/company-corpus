@@ -122,7 +122,21 @@
     "NetIncomeLoss",
     "NetIncomeLossAvailableToCommonStockholdersBasic"
    ],
-   "statement_only_tags": []
+   "statement_only_tags": [],
+   "fallback": {
+    "total_tag": "ProfitLoss",
+    "minus_tag": "NetIncomeLossAttributableToNoncontrollingInterest",
+    "frequencies": [
+     "annual"
+    ],
+    "check": {
+     "per_share_tag": "EarningsPerShareBasic",
+     "shares_tag": "WeightedAverageNumberOfSharesOutstandingBasic",
+     "plus_tag": "PreferredStockDividendsIncomeStatementImpact",
+     "relative_tolerance": 0.02,
+     "per_share_tolerance": 0.006
+    }
+   }
   },
   "net_income_consolidated": {
    "status": "reviewed",

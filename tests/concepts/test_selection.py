@@ -2,6 +2,7 @@
 from decimal import Decimal
 
 import pyarrow as pa
+import pytest
 
 from company_corpus.concepts.selection import recipe, run_selection, selection_sql
 from company_corpus.concepts.summaries import FACT_SCHEMA, POSITION_SCHEMA
@@ -385,3 +386,155 @@ def test_zero_lines_leave_the_sums_tags():
                 [_pos("SecuredDebt", "K", k), _pos("LineOfCredit", "K", k)])
     (r,) = [r for r in rows if r["concept"] == "debt_components"]
     assert r["value"] == 100 and r["original_tag"] == "us-gaap:SecuredDebt"
+
+
+# ProfitLoss fallback for an empty net_income (Marc, 2026-12-22): ProfitLoss - NCI from one
+# filing, accepted only when it agrees with basic EPS x basic weighted shares (+ preferred
+# dividends) of that filing. Real numbers: AT&T FY2010.
+_PL, _NCI = "ProfitLoss", "NetIncomeLossAttributableToNoncontrollingInterest"
+_EPS, _SH = "EarningsPerShareBasic", "WeightedAverageNumberOfSharesOutstandingBasic"
+_PREF = "PreferredStockDividendsIncomeStatementImpact"
+
+
+def _year(tag, value, filing, known, unit="USD", start="2010-01-01", end="2010-12-31"):
+    from datetime import date
+
+    return {**_fact(tag, value, filing, known, end=end), "frequency": "annual",
+            "period_start": date.fromisoformat(start), "unit": unit}
+
+
+def _att(filing="B", known=(2012, 2, 24), nci=315000000, eps="3.36", shares=5913000000, **extra):
+    rows = [_year(_PL, 20179000000, filing, known), _year(_NCI, nci, filing, known)]
+    if eps is not None:
+        rows.append(_year(_EPS, eps, filing, known, unit="USD/shares"))
+    if shares is not None:
+        rows.append(_year(_SH, shares, filing, known, unit="shares"))
+    return rows
+
+
+def _net_income(rows):
+    found = [r for r in rows if r["concept"] == "net_income"]
+    assert len(found) <= 1, found
+    return found[0] if found else None
+
+
+def test_net_income_falls_back_to_profit_less_nci_when_eps_agrees():
+    r = _net_income(_run(_att(), []))
+    assert r["value"] == 20179000000 - 315000000 and r["location"] == "derived"
+    assert r["original_tag"] == f"fallback:us-gaap:{_PL}-us-gaap:{_NCI}"
+    assert r["filing_ref"] == "B" and r["review_status"] == "reviewed" and not r["conflict"]
+
+
+def test_a_sign_flipped_nci_fails_the_eps_check():
+    """AT&T's FY2010 10-K tagged its NCI -315 m: 20,494 m against EPS 3.36 x 5,913 m = 19,868 m."""
+    assert _net_income(_run(_att(nci=-315000000), [])) is None
+
+
+def test_no_nci_line_in_the_filing_no_fallback():
+    rows = [r for r in _att() if r["original_tag"] != f"us-gaap:{_NCI}"]
+    assert _net_income(_run(rows, [])) is None
+
+
+def test_an_nci_line_from_another_filing_does_not_count():
+    rows = [r for r in _att() if r["original_tag"] != f"us-gaap:{_NCI}"]
+    rows.append(_year(_NCI, 315000000, "A", (2011, 2, 25)))
+    assert _net_income(_run(rows, [])) is None
+
+
+def test_nci_present_in_other_periods_only_gives_no_fallback():
+    rows = [r for r in _att() if r["original_tag"] != f"us-gaap:{_NCI}"]
+    rows.append(_year(_NCI, 300000000, "B", (2012, 2, 24), start="2009-01-01", end="2009-12-31"))
+    assert _net_income(_run(rows, [])) is None
+
+
+@pytest.mark.parametrize("missing", ["eps", "shares"])
+def test_without_eps_or_shares_no_fallback(missing):
+    assert _net_income(_run(_att(**{missing: None}), [])) is None
+
+
+def test_a_real_negative_nci_passes_when_eps_agrees():
+    """A loss attributable to NCI raises the parent's share: PL 1,000 - (-100) = 1,100."""
+    rows = [_year(_PL, 1000, "B", (2012, 2, 24)), _year(_NCI, -100, "B", (2012, 2, 24)),
+            _year(_EPS, "1.10", "B", (2012, 2, 24), unit="USD/shares"),
+            _year(_SH, 1000, "B", (2012, 2, 24), unit="shares")]
+    assert _net_income(_run(rows, []))["value"] == 1100
+
+
+def test_preferred_dividends_are_added_back_for_the_check():
+    """EPS is after preferred dividends: 1,000 - 100 NCI = 900 = 0.80 x 1,000 + 100."""
+    rows = [_year(_PL, 1000, "B", (2012, 2, 24)), _year(_NCI, 100, "B", (2012, 2, 24)),
+            _year(_EPS, "0.80", "B", (2012, 2, 24), unit="USD/shares"),
+            _year(_SH, 1000, "B", (2012, 2, 24), unit="shares"),
+            _year(_PREF, 100, "B", (2012, 2, 24))]
+    assert _net_income(_run(rows, []))["value"] == 900
+    rows = [r for r in rows if r["original_tag"] != f"us-gaap:{_PREF}"]
+    assert _net_income(_run(rows, [])) is None
+
+
+def test_the_latest_filing_decides_and_an_older_passing_one_is_not_used():
+    """A restated year: the latest filing with every input fails the check, so no value, even
+    though the older filing agreed."""
+    old = _att(filing="A", known=(2011, 2, 25))
+    new = _att(filing="B", known=(2012, 2, 24), eps="2.00")
+    assert _net_income(_run(old + new, [])) is None
+    assert _net_income(_run(old, []))["filing_ref"] == "A"
+
+
+def test_a_reported_net_income_always_wins():
+    rows = _att() + [_year("NetIncomeLoss", 19864000000, "B", (2012, 2, 24))]
+    r = _net_income(_run(rows, []))
+    assert r["original_tag"] == "us-gaap:NetIncomeLoss" and r["location"] != "derived"
+
+
+def test_no_fallback_for_a_quarter():
+    rows = [{**r, "frequency": "quarterly", "period_start": r["valid_date"].replace(month=10, day=1)}
+            for r in _att()]
+    assert _net_income(_run(rows, [])) is None
+
+
+def test_a_fallback_filed_before_its_period_ended_is_dropped():
+    assert _net_income(_run(_att(known=(2010, 12, 30)), [])) is None
+
+
+def _without_net_income(name):
+    """A fixture's selection with both net_income chain tags gone: what the fallback alone gives."""
+    from company_corpus.concepts.summaries import select_for_f1
+    from tests.concepts.support import fixture, without_tag
+
+    fx = fixture(name)
+    facts = without_tag(without_tag(fx["facts"], "NetIncomeLoss"),
+                        "NetIncomeLossAvailableToCommonStockholdersBasic")
+    return {r["valid_date"].isoformat(): r for r in select_for_f1(facts, fx["statements"]).rows
+            if r["concept"] == "net_income" and r["frequency"] == "annual"}
+
+
+def test_att_fallback_matches_its_net_income_including_the_restated_nci_sign():
+    """AT&T FY2009-2011 (trimmed real companyfacts): its FY2010 10-K tagged NCI -315 m; the
+    FY2011 10-K, the latest filing with every input, has +315 m and the basic share count."""
+    got = _without_net_income("att_fallback")
+    assert {k: int(r["value"]) for k, r in got.items()} == {
+        "2009-12-31": 12138000000, "2010-12-31": 19864000000, "2011-12-31": 3944000000}
+    assert all(r["original_tag"].startswith("fallback:") and r["location"] == "derived"
+               for r in got.values())
+
+
+@pytest.mark.parametrize("name", ["marathon_fallback", "vivid_seats_fallback", "mplx_fallback"])
+def test_no_fallback_where_profit_less_nci_would_be_wrong(name):
+    """Marathon Petroleum FY2024-25: no NCI line in those periods (ProfitLoss alone would be 1.6 bn
+    too high). Vivid Seats FY2025 (Up-C) and MPLX FY2019 (LP): ProfitLoss - NCI is not the
+    parent's income, and the EPS check (or its missing inputs) holds it back."""
+    assert _without_net_income(name) == {}
+
+
+def test_the_residual_error_a_check_cannot_see():
+    """Bank of New York Mellon FY2007: the fallback gives 2,039 m against a reported 2,209 m and
+    still agrees with EPS x shares. Kept as a known residual (11 of 2,285 periods measured)."""
+    r = _without_net_income("bny_mellon_fallback")["2007-12-31"]
+    assert int(r["value"]) == 2039000000
+
+
+def test_smithfield_gets_a_net_income_it_never_tagged():
+    """Smithfield FY2009 (53 weeks to 2009-05-03): no NetIncomeLoss anywhere; ProfitLoss -198.4 m,
+    NCI -0.7 m, EPS -1.41 x 141.1 m shares = -198.95 m."""
+    r = pick(selected("smithfield_fallback"), "net_income", "2009-05-03", "annual")
+    assert int(r["value"]) == -197700000 and r["location"] == "derived"

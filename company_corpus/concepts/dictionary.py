@@ -42,7 +42,11 @@ CONCEPT_KEYS = ("label", "statement", "instant", "kind", "filed_before_period_en
 CONCEPTS_FILE_KEYS = ("version", "conflict_tolerance", "restatement_tolerance",
                       "filed_before_period_end", "concepts")
 TABLE_KEYS = ("taxonomy", "namespace", "position_version_prefix", "concepts")
-ENTRY_KEYS = ("status", "on_several", "tags", "statement_only_tags", "computed", "rank")
+ENTRY_KEYS = ("status", "on_several", "tags", "statement_only_tags", "computed", "rank", "fallback")
+FALLBACK_KEYS = ("total_tag", "minus_tag", "frequencies", "check")
+CHECK_KEYS = ("per_share_tag", "shares_tag", "plus_tag", "relative_tolerance", "per_share_tolerance")
+#: Duration bands a fallback may read (the selection's frequencies, ``instant`` excluded).
+FALLBACK_FREQUENCIES = ("annual", "semiannual", "quarterly", "ytd9")
 
 
 class DictionaryError(ValueError):
@@ -57,6 +61,42 @@ class ComputedTotal:
     total_tag: str
     minus_first_of: tuple[str, ...]
     minus_first_tag_of: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PerShareCheck:
+    """The fallback's value must agree with ``per_share_tag`` x ``shares_tag`` (+ ``plus_tag``,
+    0 when absent), all of the same filing: within the larger of ``relative_tolerance`` x |value|
+    and ``per_share_tolerance`` x shares (the per-share figure's rounding)."""
+
+    per_share_tag: str
+    shares_tag: str
+    plus_tag: str | None
+    relative_tolerance: float
+    per_share_tolerance: float
+
+
+@dataclass(frozen=True)
+class Fallback:
+    """For a period the concept's chain leaves empty: ``total_tag`` minus ``minus_tag`` of one
+    filing (both required), in ``frequencies`` only, accepted when ``check`` holds. The result is
+    ``derived``, never a reported value. Its tags are read, not answered: they may be other
+    concepts' chain tags."""
+
+    total_tag: str
+    minus_tag: str
+    frequencies: tuple[str, ...]
+    check: PerShareCheck
+
+    @property
+    def tags(self) -> tuple[tuple[str, str], ...]:
+        """Every tag read, with the kind it is read as."""
+        c = self.check
+        out = [(self.total_tag, "money"), (self.minus_tag, "money"),
+               (c.per_share_tag, "money/shares"), (c.shares_tag, "shares")]
+        if c.plus_tag:
+            out.append((c.plus_tag, "money"))
+        return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -82,6 +122,7 @@ class TagEntry:
     statement_only_tags: tuple[str, ...]  # "ns:Tag", count only on the concept's statement
     computed: ComputedTotal | None = None
     rank: str = "statement_first"         # one of RANKS
+    fallback: Fallback | None = None
 
     @property
     def all_tags(self) -> tuple[str, ...]:
@@ -151,6 +192,11 @@ class Dictionary:
                 if e.computed:
                     for full in (e.computed.total_tag, *e.computed.minus_first_tag_of):
                         add(full, True, c.kind, t.namespace)
+        for t in self.tables:  # after the chains: a fallback tag already ingested keeps its spec
+            for e in t.entries.values():
+                for full, kind in e.fallback.tags if e.fallback else ():
+                    if full not in out:
+                        add(full, False, kind, t.namespace)
         return out
 
 
@@ -194,6 +240,42 @@ def _parse_concepts(raw: dict) -> dict[str, ConceptDef]:
         out[key] = ConceptDef(key, c.get("label") or key, c["statement"], c["instant"], c["kind"],
                               early)
     return out
+
+
+def _parse_fallback(raw, where: str, namespace: str, concept: ConceptDef,
+                    own: tuple[str, ...]) -> Fallback:
+    if not isinstance(raw, dict):
+        raise DictionaryError(f"{where}: fallback must be an object")
+    _known_keys(raw, FALLBACK_KEYS, f"{where}: fallback")
+    if concept.kind != "money" or concept.instant:
+        raise DictionaryError(f"{where}: a fallback needs a money concept read over a duration")
+    check = raw.get("check")
+    if not isinstance(check, dict):
+        raise DictionaryError(f"{where}: fallback: check is required")
+    _known_keys(check, CHECK_KEYS, f"{where}: fallback: check")
+    frequencies = tuple(raw.get("frequencies") or ())
+    if not frequencies or any(f not in FALLBACK_FREQUENCIES for f in frequencies):
+        raise DictionaryError(f"{where}: fallback: frequencies {list(frequencies)!r} must be among "
+                              f"{', '.join(FALLBACK_FREQUENCIES)}")
+    for key in ("total_tag", "minus_tag"):
+        if not raw.get(key):
+            raise DictionaryError(f"{where}: fallback: {key} is required")
+    for key in ("per_share_tag", "shares_tag"):
+        if not check.get(key):
+            raise DictionaryError(f"{where}: fallback: check: {key} is required")
+    fb = Fallback(_full(raw["total_tag"], namespace), _full(raw["minus_tag"], namespace),
+                  frequencies,
+                  PerShareCheck(_full(check["per_share_tag"], namespace),
+                                _full(check["shares_tag"], namespace),
+                                _full(check["plus_tag"], namespace) if check.get("plus_tag") else None,
+                                _tolerance(check, "relative_tolerance"),
+                                _tolerance(check, "per_share_tolerance")))
+    for full, _ in fb.tags:
+        if full in own:
+            raise DictionaryError(f"{where}: fallback tag {full} is in its own chain")
+        if full.split(":", 1)[0] != namespace:
+            raise DictionaryError(f"{where}: fallback tag {full} is outside namespace {namespace}")
+    return fb
 
 
 def _parse_table(name: str, raw: dict, concepts: dict[str, ConceptDef],
@@ -246,7 +328,12 @@ def _parse_table(name: str, raw: dict, concepts: dict[str, ConceptDef],
             if ns not in allowed:
                 raise DictionaryError(f"{where}: tag {full} is outside namespace {namespace}")
             seen[full] = where
-        entries[key] = TagEntry(key, e["status"], e["on_several"], tags, only, computed, rank)
+        fallback = (_parse_fallback(e["fallback"], where, namespace, concepts[key], (*tags, *only))
+                    if "fallback" in e else None)
+        if fallback and e["on_several"] != "first":
+            raise DictionaryError(f"{where}: a fallback needs on_several first")
+        entries[key] = TagEntry(key, e["status"], e["on_several"], tags, only, computed, rank,
+                                fallback)
     return TagTable(name, raw.get("taxonomy") or namespace, namespace, prefix, entries)
 
 

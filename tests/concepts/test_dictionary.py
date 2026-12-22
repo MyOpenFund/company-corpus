@@ -33,7 +33,7 @@ def _second_table() -> dict:
 
 def test_the_packaged_dictionary_has_the_decided_shape():
     d = load_dictionary(("us_gaap",))
-    assert d.version == "2.3.0" and d.conflict_tolerance == 0.01 and d.restatement_tolerance == 0.5
+    assert d.version == "2.4.0" and d.conflict_tolerance == 0.01 and d.restatement_tolerance == 0.5
     assert len(d.concepts) == 71 and d.namespaces == ("us-gaap",)
     us = d.table("us-gaap")
     assert us.position_version_prefix == "us-gaap/" and len(us.entries) == 71
@@ -42,6 +42,13 @@ def test_the_packaged_dictionary_has_the_decided_shape():
     assert [k for k, e in us.entries.items() if e.on_several == "sum"] == [
         "long_term_debt_lines", "debt_components"]
     assert [k for k, e in us.entries.items() if e.rank == "chain_first"] == ["sga_expense"]
+    assert [k for k, e in us.entries.items() if e.fallback] == ["net_income"]
+    fb = us.entries["net_income"].fallback
+    assert (fb.total_tag, fb.minus_tag, fb.frequencies) == (
+        "us-gaap:ProfitLoss", "us-gaap:NetIncomeLossAttributableToNoncontrollingInterest", ("annual",))
+    assert (fb.check.relative_tolerance, fb.check.per_share_tolerance) == (0.02, 0.006)
+    spec = d.tag_specs()["us-gaap:WeightedAverageNumberOfSharesOutstandingBasic"]
+    assert (spec.kind, spec.instant) == ("shares", False)
     assert us.entries["debt_components"].tags[-3:] == (
         "us-gaap:ConvertibleDebt", "us-gaap:LineOfCredit", "us-gaap:OtherBorrowings")
     assert us.entries["liabilities"].computed.total_tag == "us-gaap:LiabilitiesAndStockholdersEquity"
@@ -93,6 +100,15 @@ def test_the_ifrs_table_is_loaded_by_default_and_follows_the_rules():
     (lambda c, t: t["concepts"]["cash"].update(on_several="avg"), "on_several"),
     (lambda c, t: t["concepts"]["cash"].update(status="maybe"), "status"),
     (lambda c, t: t["concepts"]["cash"].update(rank="tag_first"), "rank 'tag_first' is invalid"),
+    (lambda c, t: t["concepts"]["net_income"]["fallback"].update(tolerance=1), "fallback: unknown key"),
+    (lambda c, t: t["concepts"]["net_income"]["fallback"]["check"].update(relative_tolerance=-1),
+     "relative_tolerance"),
+    (lambda c, t: t["concepts"]["net_income"]["fallback"].update(total_tag="NetIncomeLoss"),
+     "fallback tag us-gaap:NetIncomeLoss is in its own chain"),
+    (lambda c, t: t["concepts"]["net_income"]["fallback"].update(frequencies=["weekly"]),
+     "frequencies"),
+    (lambda c, t: t["concepts"]["assets"].update(fallback=t["concepts"]["net_income"]["fallback"]),
+     "assets: a fallback needs a money concept read over a duration"),
     (lambda c, t: t["concepts"]["debt_components"].update(rank="chain_first"),
      "debt_components: rank chain_first needs on_several first"),
     (lambda c, t: t["concepts"]["cash"].update(tags=[], statement_only_tags=[]), "no tags"),
@@ -138,7 +154,7 @@ def test_load_dictionary_rejects_a_bare_string():
 
 def test_only_declared_dividends_keep_a_fact_filed_before_its_period_ended():
     d = load_dictionary()
-    assert d.version == "2.3.0"
+    assert d.version == "2.4.0"
     keep = {k for k, c in d.concepts.items() if c.filed_before_period_end == "keep"}
     assert keep == {"dividends_per_share"}
     assert d.concepts["short_term_debt"].filed_before_period_end == "drop"

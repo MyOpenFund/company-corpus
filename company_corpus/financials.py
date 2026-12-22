@@ -338,6 +338,8 @@ _PARENT_ATTRIB_TAGS: frozenset[str] = frozenset({
     "NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent",    # earnings (owners of parent)
     "NetIncomeLossAvailableToCommonStockholdersBasic",            # same, after preferred dividends
     "ProfitLossAttributableToOrdinaryEquityHoldersOfParentEntity",  # IFRS twin of the line above
+    # the net_income fallback (dictionary ``fallback``): ProfitLoss less its NCI line, so parent
+    "fallback:ProfitLoss-NetIncomeLossAttributableToNoncontrollingInterest",
 })
 _TOTAL_ATTRIB_TAGS: frozenset[str] = frozenset({
     "Equity",        # IFRS consolidated equity (incl. NCI)
