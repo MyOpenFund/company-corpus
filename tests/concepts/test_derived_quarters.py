@@ -1100,3 +1100,28 @@ def test_patching_the_bound_in_financials_changes_the_point_in_time_marks(monkey
     assert "net_margin" not in metrics_from_ambiguous(s, alternatives)
     monkeypatch.setattr(financials, "MAX_COMBINATIONS", 1)
     assert metrics_from_ambiguous(s, alternatives)["net_margin"] == ("revenue",)
+
+
+def test_a_chain_first_concept_pairs_its_inputs_under_one_tag_only():
+    """sga_expense ranks the SG&A total in a note above a G&A line on the face: a year of the
+    total less a year-to-date of the part is no quarter."""
+    ga, sga = "us-gaap:GeneralAndAdministrativeExpense", "us-gaap:SellingGeneralAndAdministrativeExpense"
+    rows = [row("sga_expense", "quarterly", "2024-01-01", "2024-03-31", 220, "2024-04-25", "Q1",
+                original_tag=ga),
+            row("sga_expense", "semiannual", "2024-01-01", "2024-06-30", 450, "2024-07-24", "Q2",
+                original_tag=ga),
+            row("sga_expense", "ytd9", "2024-01-01", "2024-09-30", 680, "2024-10-30", "Q3",
+                original_tag=ga),
+            row("sga_expense", "annual", "2024-01-01", "2024-12-31", 1768, "2025-02-05", "FY",
+                original_tag=sga)]
+    counters = Counter()
+    out = derived(with_derived_quarters(rows, load_dictionary(), counters=counters))
+    assert [(r["valid_date"].isoformat(), r["value"]) for r in out] == [
+        ("2024-06-30", 230), ("2024-09-30", 230)]                 # G&A less G&A only
+    assert counters["quarters:mixed_tags"] == 1
+
+
+def test_a_statement_first_concept_still_pairs_across_tags():
+    rows = ytd_year()
+    rows[-1] = {**rows[-1], "original_tag": "us-gaap:OtherCapexTag"}
+    assert len(derived(with_derived_quarters(rows, load_dictionary()))) == 3

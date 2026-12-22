@@ -89,7 +89,7 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
     sorted by concept and ``valid_date``.
 
     Inputs pair when they share ``(concept, entity, basis, source_code, unit, period_start)``:
-    the fiscal year's start. A quarter already present for the concept, entity, basis, source and
+    the fiscal year's start; for a ``chain_first`` concept, also ``original_tag``. A quarter already present for the concept, entity, basis, source and
     ``valid_date`` (filed or derived by an earlier pass) is never derived again, so the function
     is idempotent. That check comes before the band: an out-of-band pair whose quarter is
     already there counts nothing in ``quarters:not_a_quarter``.
@@ -227,8 +227,12 @@ def _candidates(rows: list[dict], d: Dictionary,
                 counters: Counter) -> dict[tuple, list[tuple[tuple, dict, dict, dict]]]:
     """Phase 1 of :func:`with_derived_quarters`: every candidate derivation per quarter key,
     whatever the row order, as ``(order, derived_row, later_input, earlier_input)``. Counts
-    ``quarters:not_year_to_date`` and ``quarters:not_a_quarter``."""
+    ``quarters:not_year_to_date``, ``quarters:not_a_quarter`` and ``quarters:mixed_tags``: a
+    ``chain_first`` concept (dictionary ``rank``) ranks a total in a note above a part on the face,
+    so its year and its year-to-date can come from different tags (an SG&A total less a G&A line):
+    its inputs pair only under one tag."""
     eligible = _eligible(d)
+    one_tag = {e.concept for t in d.tables for e in t.entries.values() if e.rank == "chain_first"}
     have = {_quarter_key(r) for r in rows if r["frequency"] == "quarterly"}
     groups: dict[tuple, dict[str, list[dict]]] = {}
     for r in rows:
@@ -247,6 +251,10 @@ def _candidates(rows: list[dict], d: Dictionary,
             for later in by_freq.get(later_f, ()):
                 for earlier in by_freq.get(earlier_f, ()):
                     if _quarter_key(later) in have:
+                        continue
+                    if later["concept"] in one_tag and later.get("original_tag") != earlier.get(
+                            "original_tag"):
+                        counters["quarters:mixed_tags"] += 1
                         continue
                     if later_f == "semiannual" and _second_half(later, within):
                         counters["quarters:not_year_to_date"] += 1

@@ -79,7 +79,7 @@ def test_recipe_equals_f1_on_real_filings(published):
     store, loaded = published
     with Store.open(store) as s:
         t = s.assemble(recipe())
-    assert t.schema.metadata[b"open_data_store.recipe"].startswith(RECIPE_NAME.encode() + b"@2.1.0")
+    assert t.schema.metadata[b"open_data_store.recipe"].startswith(RECIPE_NAME.encode() + b"@2.2.0")
     by_issuer = {}
     for r in t.to_pylist():
         by_issuer.setdefault(r["entity_value"], {})[(r["concept"], r["valid_date"], r["frequency"])] = r
@@ -101,7 +101,7 @@ def test_recipe_drops_a_balance_filed_before_its_date(published):
     cik, _ = loaded["lilly_early"]
     with Store.open(store) as s:
         t = s.assemble(recipe())
-    assert t.schema.metadata[b"open_data_store.recipe"].startswith(RECIPE_NAME.encode() + b"@2.1.0")
+    assert t.schema.metadata[b"open_data_store.recipe"].startswith(RECIPE_NAME.encode() + b"@2.2.0")
     mine = [r for r in t.to_pylist() if r["entity_value"] == cik
             and r["valid_date"].isoformat() == "2014-03-31"]
     assert mine                                               # the quarter itself is there

@@ -287,3 +287,73 @@ def test_debt_lines_are_summed_when_on_the_statement_only():
              _fact("LongTermLoansPayable", 7, "A", k)]
     (r,) = _run(facts, [_pos("LongTermLineOfCredit", "A", k), _pos("SeniorLongTermNotes", "A", k)])
     assert r["concept"] == "long_term_debt_lines" and r["value"] == 860 and r["location"] == "derived"
+
+
+def _flow(tag, value, filing, known):
+    from datetime import date
+
+    return {**_fact(tag, value, filing, known, end="2024-12-31"), "frequency": "annual",
+            "period_start": date(2024, 1, 1)}
+
+
+_SGA, _GA = "SellingGeneralAndAdministrativeExpense", "GeneralAndAdministrativeExpense"
+
+
+def _sga(rows):
+    (r,) = [r for r in rows if r["concept"] == "sga_expense"]
+    return r
+
+
+def test_the_sga_total_in_a_note_beats_a_ga_line_on_the_statement():
+    """Applied Materials: G&A and selling on the face, the SG&A total only in a note."""
+    k = (2025, 2, 1)
+    r = _sga(_run([_flow(_GA, 910, "A", k), _flow(_SGA, 1768, "A", k)],
+                  [_pos(_GA, "A", k, statement="IS")]))
+    assert r["value"] == 1768 and r["location"] == "note" and r["conflict"]
+    assert r["on_statement"] is False
+
+
+def test_a_ga_line_alone_still_answers_sga():
+    k = (2025, 2, 1)
+    r = _sga(_run([_flow(_GA, 910, "A", k)], [_pos(_GA, "A", k, statement="IS")]))
+    assert r["value"] == 910 and r["on_statement"]
+
+
+def test_an_sga_total_on_the_statement_is_unchanged():
+    k = (2025, 2, 1)
+    r = _sga(_run([_flow(_GA, 910, "A", k), _flow(_SGA, 1768, "A", k)],
+                  [_pos(_GA, "A", k, statement="IS"), _pos(_SGA, "A", k, statement="IS")]))
+    assert r["value"] == 1768 and r["location"] == "statement"
+
+
+def test_an_older_sga_total_beats_a_newer_ga_line_and_is_flagged():
+    """The chain order comes before the filing order: the total last known stays, with the newer
+    part's disagreement flagged."""
+    old, new = (2025, 2, 1), (2026, 2, 1)
+    r = _sga(_run([_flow(_SGA, 1768, "A", old), _flow(_GA, 950, "B", new)],
+                  [_pos(_GA, "B", new, statement="IS"), _pos("Assets", "A", old)]))
+    assert r["value"] == 1768 and r["filing_ref"] == "A" and r["conflict"]
+
+
+def test_the_same_sga_tag_in_a_later_filing_still_replaces_the_value():
+    old, new = (2025, 2, 1), (2026, 2, 1)
+    r = _sga(_run([_flow(_SGA, 1768, "A", old), _flow(_SGA, 1800, "B", new)],
+                  [_pos(_SGA, "A", old, statement="IS"), _pos("Assets", "B", new)]))
+    assert r["value"] == 1800 and r["filing_ref"] == "B"
+
+
+def test_applied_materials_sga_is_the_total_not_its_ga_line():
+    """FY2025 10-K: G&A 910 and marketing and selling 858 on the face, SG&A 1,768 in a note."""
+    r = pick(selected("applied_materials"), "sga_expense", "2025-10-26", "annual")
+    assert r["original_tag"] == "us-gaap:SellingGeneralAndAdministrativeExpense"
+    assert millions(r) == 1768 and r["conflict"]
+
+
+def test_bxp_debt_lines_include_its_exchangeable_notes():
+    """FY2025 10-K: mortgage 4,280.1, senior 9,806.1, exchangeable 976.3 on the face. Its term
+    loans (``OtherBorrowings``, 797.1) and line of credit (``LineOfCredit``, 0) are not debt lines
+    here: a bank's other borrowings use the first tag, and a credit line shown with commercial
+    paper would count the paper twice."""
+    r = pick(selected("bxp"), "debt_components", "2025-12-31")
+    assert r["value"] == 4280067000 + 9806100000 + 976263000
+    assert r["original_tag"] == "us-gaap:SeniorNotes+us-gaap:SecuredDebt+us-gaap:ConvertibleDebt"

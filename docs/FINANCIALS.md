@@ -43,13 +43,13 @@ summed or divided as if it were the functional currency.
 
 ## Curated concepts
 
-The curated line items are data, in two levels (dictionary version 2.1.0):
+The curated line items are data, in two levels (dictionary version 2.2.0):
 `company_corpus/concepts/concepts.json` holds the meaning of each concept (label, statement,
 instant, `kind` = `money`, `money/shares` or `shares`, `filed_before_period_end`, and the global
 tolerances), and one table per
 taxonomy, `concepts/tags/<table>.json`, holds that taxonomy's tags (its `taxonomy`, `namespace`, its
 `position_version_prefix`, and per concept a `status`, `on_several`, preference-ordered `tags`,
-`statement_only_tags` and `computed`). The loaded tables are `us_gaap` and `ifrs_full`
+`statement_only_tags`, `computed` and `rank`). The loaded tables are `us_gaap` and `ifrs_full`
 (`DEFAULT_TABLES`). A full tag `ns:Tag` belongs to one table; the same bare name in two namespaces is
 two tags; a table may borrow `dei:` cover-page tags. Each concept has one meaning, a
 preference-ordered list of tags per taxonomy, and the statement it belongs on. In `tags/us_gaap.json`
@@ -102,6 +102,17 @@ Tag choices that still matter to a reader:
   `SeniorLongTermNotes`, ...) can be one part of the debt: `long_term_debt_lines` adds up those on
   the balance sheet. Totals that include current maturities are in `long_term_debt_incl_current`
   (`LongTermDebt`, ...), and totals that also include short-term borrowings in `debt_total`.
+- `sga_expense` ranks its chain first (`rank: chain_first`): `SellingGeneralAndAdministrativeExpense`
+  wherever it is filed, else `GeneralAndAdministrativeExpense`. A filer showing G&A and selling
+  lines on the face and the SG&A total only in a note gets the total (Applied Materials FY2025:
+  1,768 m, not the G&A line's 910 m), flagged `conflict` since the G&A line differs. Its derived
+  quarters pair a year and a year-to-date of one tag only (`quarters:mixed_tags` counts the others).
+- `debt_components` sums the debt lines of a balance sheet with no noncurrent debt figure (REITs):
+  `SeniorNotes`, `UnsecuredDebt`, `SecuredDebt`, `NotesPayable`, `NotesAndLoansPayable`,
+  `ConvertibleNotesPayable`, `LoansPayable`, `ConvertibleDebt`. `OtherBorrowings` is left out
+  (banks use it on unclassified balance sheets for borrowings whose place in total debt is not
+  settled), and so is `LineOfCredit` (a face line "credit facility and commercial paper" would
+  count the paper a second time when the paper is also tagged in a note).
 - `cash`: `Cash` counts only on the balance sheet. In a note it can be one part of a line that
   bundles cash and short-term investments.
 - `preferred_stock` prefers the carrying value (`PreferredStockIncludingAdditionalPaidInCapital`) over
@@ -116,7 +127,9 @@ changing the dictionary changes no stored row.
 
 For one concept and period, the candidates are the latest known value of each of its tags. They rank
 by position (on the concept's statement, on another primary statement, elsewhere), then latest
-filing, then dictionary order. Each result carries:
+filing, then dictionary order. An entry with `rank: chain_first` (a `first` concept whose later tags
+are parts of the first one's figure; today only `sga_expense`) puts the dictionary order before
+all that; the default is `statement_first`. Each result carries:
 
 | Field | Meaning |
 |---|---|
@@ -183,7 +196,7 @@ ratios are `%` or `x`.
 | Metric | Definition |
 |---|---|
 | `total_debt` | SEC: the largest of three builds, since a partial chain can only come out low. Noncurrent + current; a total with current maturities + the short-term debt beyond them; `debt_total`. Noncurrent is the larger of `long_term_debt` and `long_term_debt_lines`. Current counts only the current debt lines on the balance sheet when there are some, two lines of one value counting once; it is `debt_current_total`, or `lt_debt_current` + `short_term_debt` when it is absent, or the larger of the two when it is smaller than one of them. The total with current maturities is `long_term_debt_incl_current`, or with no noncurrent figure the larger of it and `debt_components`. When it is within 2% (`SAME_DEBT_TOLERANCE`) of noncurrent + current it is that same debt, and the short-term debt is not added again. The cost: a gross total within 2% of a build net of issuance costs hides a real short-term line of that size. EU and registers: `long_term_debt` + `lt_debt_current` + `short_term_debt`, with roll-up tags not double-counted |
-| `total_debt_incl_leases` | total debt + finance & operating lease liabilities |
+| `total_debt_incl_leases` | total debt + operating lease liabilities + the finance lease liabilities total debt does not already hold. SEC: the tags in `LEASE_INCLUSIVE_NONCURRENT_TAGS` (`LongTermDebtAndCapitalLeaseObligations`) and `LEASE_INCLUSIVE_CURRENT_TAGS` (`…Current`) hold their own part, those in `LEASE_INCLUSIVE_TOTAL_TAGS` (`…IncludingCurrentMaturities`, `DebtAndCapitalLeaseObligations`) both parts, read from the build that gave total debt; builds within `SAME_DEBT_TOLERANCE` of it are the same debt, so a part held by any of them is held (under-counting leases is the safe side). `DebtCurrent` is not read as holding leases. Target FY2025: 20,290 m, not 22,403 m. EU and registers: every lease line is added |
 | `net_debt` | total debt − cash − short-term investments − **long-term investments** |
 | `net_cash` | −`net_debt` (positive = net cash; offsets ST **and** LT investments) |
 | `ebitda` | operating income + D&A |

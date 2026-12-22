@@ -16,6 +16,12 @@ from importlib import resources
 
 STATEMENTS = ("BS", "IS", "CF")
 ON_SEVERAL = ("first", "sum")
+#: How a ``first`` concept ranks its candidates for one period. ``statement_first`` (the default):
+#: a value on the concept's statement, then on another statement, then elsewhere; then the latest
+#: filing; then the chain order. ``chain_first``: the chain order before all that, for a concept
+#: whose later tags are parts of the first one's figure (``sga_expense``: a G&A line on the face
+#: must not beat the SG&A total filed in a note).
+RANKS = ("statement_first", "chain_first")
 STATUSES = ("reviewed", "not_reviewed")
 KINDS = ("money", "money/shares", "shares")
 #: Namespaces a table may take a tag from besides its own: cover-page facts
@@ -36,7 +42,7 @@ CONCEPT_KEYS = ("label", "statement", "instant", "kind", "filed_before_period_en
 CONCEPTS_FILE_KEYS = ("version", "conflict_tolerance", "restatement_tolerance",
                       "filed_before_period_end", "concepts")
 TABLE_KEYS = ("taxonomy", "namespace", "position_version_prefix", "concepts")
-ENTRY_KEYS = ("status", "on_several", "tags", "statement_only_tags", "computed")
+ENTRY_KEYS = ("status", "on_several", "tags", "statement_only_tags", "computed", "rank")
 
 
 class DictionaryError(ValueError):
@@ -75,6 +81,7 @@ class TagEntry:
     tags: tuple[str, ...]                 # "ns:Tag", preference order
     statement_only_tags: tuple[str, ...]  # "ns:Tag", count only on the concept's statement
     computed: ComputedTotal | None = None
+    rank: str = "statement_first"         # one of RANKS
 
     @property
     def all_tags(self) -> tuple[str, ...]:
@@ -214,6 +221,11 @@ def _parse_table(name: str, raw: dict, concepts: dict[str, ConceptDef],
             raise DictionaryError(f"{where}: on_several {e.get('on_several')!r} is invalid")
         if e.get("status") not in STATUSES:
             raise DictionaryError(f"{where}: status {e.get('status')!r} is invalid")
+        rank = e.get("rank", "statement_first")
+        if rank not in RANKS:
+            raise DictionaryError(f"{where}: rank {rank!r} is invalid")
+        if rank != "statement_first" and e["on_several"] != "first":
+            raise DictionaryError(f"{where}: rank {rank} needs on_several first")
         tags = tuple(_full(t, namespace) for t in e.get("tags") or ())
         only = tuple(_full(t, namespace) for t in e.get("statement_only_tags") or ())
         if not tags and not only:
@@ -234,7 +246,7 @@ def _parse_table(name: str, raw: dict, concepts: dict[str, ConceptDef],
             if ns not in allowed:
                 raise DictionaryError(f"{where}: tag {full} is outside namespace {namespace}")
             seen[full] = where
-        entries[key] = TagEntry(key, e["status"], e["on_several"], tags, only, computed)
+        entries[key] = TagEntry(key, e["status"], e["on_several"], tags, only, computed, rank)
     return TagTable(name, raw.get("taxonomy") or namespace, namespace, prefix, entries)
 
 

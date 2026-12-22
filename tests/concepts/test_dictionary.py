@@ -33,7 +33,7 @@ def _second_table() -> dict:
 
 def test_the_packaged_dictionary_has_the_decided_shape():
     d = load_dictionary(("us_gaap",))
-    assert d.version == "2.1.0" and d.conflict_tolerance == 0.01 and d.restatement_tolerance == 0.5
+    assert d.version == "2.2.0" and d.conflict_tolerance == 0.01 and d.restatement_tolerance == 0.5
     assert len(d.concepts) == 71 and d.namespaces == ("us-gaap",)
     us = d.table("us-gaap")
     assert us.position_version_prefix == "us-gaap/" and len(us.entries) == 71
@@ -41,6 +41,9 @@ def test_the_packaged_dictionary_has_the_decided_shape():
     assert len(reviewed) == 48 and REVIEWED_NEW <= reviewed
     assert [k for k, e in us.entries.items() if e.on_several == "sum"] == [
         "long_term_debt_lines", "debt_components"]
+    assert [k for k, e in us.entries.items() if e.rank == "chain_first"] == ["sga_expense"]
+    assert "us-gaap:ConvertibleDebt" in us.entries["debt_components"].tags
+    assert not {"us-gaap:LineOfCredit", "us-gaap:OtherBorrowings"} & set(us.entries["debt_components"].tags)
     assert us.entries["liabilities"].computed.total_tag == "us-gaap:LiabilitiesAndStockholdersEquity"
     assert "dei:EntityCommonStockSharesOutstanding" in us.entries["shares_outstanding"].tags
     assert d.concepts["eps_basic"].kind == "money/shares" and d.concepts["cash"].kind == "money"
@@ -89,6 +92,9 @@ def test_the_ifrs_table_is_loaded_by_default_and_follows_the_rules():
     (lambda c, t: c.update(restatement_tolerance="x"), "restatement_tolerance"),
     (lambda c, t: t["concepts"]["cash"].update(on_several="avg"), "on_several"),
     (lambda c, t: t["concepts"]["cash"].update(status="maybe"), "status"),
+    (lambda c, t: t["concepts"]["cash"].update(rank="tag_first"), "rank 'tag_first' is invalid"),
+    (lambda c, t: t["concepts"]["debt_components"].update(rank="chain_first"),
+     "debt_components: rank chain_first needs on_several first"),
     (lambda c, t: t["concepts"]["cash"].update(tags=[], statement_only_tags=[]), "no tags"),
     (lambda c, t: t["concepts"]["goodwill"]["tags"].append("Assets"), "already in"),
     (lambda c, t: t["concepts"]["goodwill"]["tags"].append("ifrs-full:Goodwill"), "namespace"),
@@ -132,7 +138,7 @@ def test_load_dictionary_rejects_a_bare_string():
 
 def test_only_declared_dividends_keep_a_fact_filed_before_its_period_ended():
     d = load_dictionary()
-    assert d.version == "2.1.0"
+    assert d.version == "2.2.0"
     keep = {k for k, c in d.concepts.items() if c.filed_before_period_end == "keep"}
     assert keep == {"dividends_per_share"}
     assert d.concepts["short_term_debt"].filed_before_period_end == "drop"
