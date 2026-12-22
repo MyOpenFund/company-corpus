@@ -642,8 +642,11 @@ def compute_derived(
     put("ebitda_margin", pct(ebitda, rev))
     put("fcf_margin", pct_pos(fcf, rev))  # guard negative revenue, allow negative FCF
 
-    # Returns / tax (%). ROE is on COMMON equity: (net income - preferred dividends).
-    ni_common = (ni - opt("preferred_dividends")) if ni is not None else None
+    # Returns / tax (%). ROE is on COMMON equity: (net income - preferred dividends), once:
+    # a filer without a NetIncomeLoss line gives the line that is already after them (Truist).
+    ni_common = ni
+    if ni is not None and _src(values, "net_income") != "NetIncomeLossAvailableToCommonStockholdersBasic":
+        ni_common = ni - opt("preferred_dividends")
     put("roe", None if mixed_equity_base else pct_pos(ni_common, eq))
     put("roa", pct(ni, assets))
     put("effective_tax_rate", pct_pos(inc_tax, pretax))

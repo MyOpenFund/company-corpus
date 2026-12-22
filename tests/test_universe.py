@@ -223,11 +223,37 @@ def test_read_identifier_csv_autodetects_cik_ticker_cusip(tmp_path):
     assert by_ticker["AFL"]["cusip6"] == "001055"
 
 
+def test_decimal_ciks_of_a_spreadsheet_resolve_to_their_own_issuer(tmp_path):
+    csv_path = tmp_path / "u.csv"
+    csv_path.write_text("CIK,Company\n320193.0,Apple Inc.\n789019.0,Microsoft\n", encoding="utf-8")
+    issuers, _, _ = reconcile_identifiers(read_identifier_csv(csv_path), {}, {})
+    assert [i.cik for i in issuers] == ["0000320193", "0000789019"]
+
+
 def test_read_identifier_csv_derives_cusip6_from_isin(tmp_path):
     csv_path = tmp_path / "u.csv"
     csv_path.write_text("Ticker,ISIN\nABBV,US00287YAD56\n", encoding="utf-8")
     rows = read_identifier_csv(csv_path)
     assert rows[0]["cusip6"] == "00287Y"
+
+
+def test_european_isin_is_not_an_american_issuer_and_keeps_its_row(tmp_path):
+    csv_path = tmp_path / "u.csv"
+    csv_path.write_text(
+        "ISIN,Issuer\n"
+        "XS0378331005,Some European Issuer BV\n"   # the digits of Apple's CUSIP6
+        "FR0000120271,TotalEnergies SE\n"
+        "FR0000120073,Air Liquide\n"               # same first digits, another company
+        "DE0007164600,\n",
+        encoding="utf-8",
+    )
+    issuers, collisions, unresolved = reconcile_identifiers(
+        read_identifier_csv(csv_path), {}, {"037833": {"0000320193"}},
+        name_index={"TOTALENERGIES SE": {"0000879764"}})
+    assert [(i.cik, i.company, i.cusip6, i.resolution) for i in issuers] == [
+        ("0000879764", "TotalEnergies SE", "", "name")]
+    assert collisions == []
+    assert unresolved == ["Some European Issuer BV", "Air Liquide", "DE0007164600"]
 
 
 def test_read_identifier_csv_keeps_full_cusip(tmp_path):

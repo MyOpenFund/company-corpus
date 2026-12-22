@@ -12,6 +12,7 @@ JSONL under ``data/universe/<name>.jsonl`` and committed to the repo.
 from __future__ import annotations
 
 import json
+import re
 import warnings
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
@@ -24,6 +25,9 @@ from .naming import canonical_name, name_as_of, parse_former_names
 from .storage import _atomic_write_text
 
 COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+
+#: The state or status tag EDGAR may put at the end of a name: ``/DE/``, ``/NEW/``.
+_EDGAR_TAG = re.compile(r"/[A-Z]{2,3}/\s*\Z")
 
 
 @dataclass(frozen=True)
@@ -155,9 +159,10 @@ def read_identifier_csv(
     Auto-detects a CIK column (``CIK``), a ticker column (``Ticker``), and a
     CUSIP/ISIN column (``CUSIP`` preferred, else ``ISIN``) unless overridden; a
     name column (``Issuer``/``Company``/``Name``) is used for humans. Rows are
-    grouped by ticker if present, else by CIK, else by CUSIP6; within a group the
-    most common CIK and CUSIP6 are kept (a bond file has many rows per issuer).
-    Returns ``[{cik, ticker, cusip6, name}, ...]``.
+    grouped by ticker if present, else by CIK, else by CUSIP6, else by ISIN (one that
+    embeds no CUSIP); within a group the most common CIK and CUSIP6 are kept (a bond
+    file has many rows per issuer). Returns ``[{cik, ticker, cusip6, cusip, isin, name}, ...]``,
+    ``isin`` only for an ISIN without a CUSIP.
     """
     import csv
     from collections import Counter
@@ -182,12 +187,13 @@ def read_identifier_csv(
         c6 = to_cusip6(raw_id) if raw_id else ""
         full = to_cusip_full(raw_id) if raw_id else ""
         name = (row.get(ncol, "") if ncol else "").strip()
-        key = ticker or cik or c6
+        isin = raw_id.upper() if not c6 else ""
+        key = ticker or cik or c6 or isin
         if not key:
             continue
         g = groups.setdefault(key, {"ticker": ticker, "cik_votes": Counter(),
                                     "cusip6_votes": Counter(), "cusip_votes": Counter(),
-                                    "name": ""})
+                                    "isin": isin, "name": ""})
         if cik:
             g["cik_votes"][cik] += 1
         if c6:
@@ -207,6 +213,7 @@ def read_identifier_csv(
             "ticker": g["ticker"],
             "cusip6": c6_votes.most_common(1)[0][0] if c6_votes else "",
             "cusip": full_votes.most_common(1)[0][0] if full_votes else "",
+            "isin": g["isin"],
             "name": g["name"],
         })
     return out
@@ -302,7 +309,7 @@ def reconcile_identifiers(
                 issuers.append(Issuer(cik=hit_cik, ticker=ticker, company=name,
                                       cusip6=c6, resolution=f"fts:{kind}"))
             else:
-                unresolved.append(name or ticker or c6)
+                unresolved.append(name or ticker or c6 or row.get("isin") or "")
     return issuers, collisions, unresolved
 
 
@@ -311,8 +318,7 @@ def load_cusip_crosswalk(path: Path | str) -> dict[str, set[str]]:
 
     Expects a ``cik,cusip6,cusip8`` schema. The common public feed serializes the
     CIK as a float string (e.g. ``"320193.0"``), so we drop any fractional part
-    before normalizing -- otherwise ``normalize_cik`` would fold the trailing
-    ``.0`` into a spurious digit. Offline: no network.
+    before normalizing. Offline: no network.
     """
     import csv
 
@@ -624,9 +630,10 @@ def issuers_from_sp500(
     today's members (CIK from the table). Otherwise it's the **historical union**
     over the window from ``start`` (every company that was a member), with dated
     membership (``first_seen``/``last_seen``) and the raw dated ``changes`` for
-    point-in-time reconstruction. CIKs for since-removed members are resolved
-    best-effort via the SEC ticker map; those still unresolved keep ``cik=""`` and
-    are returned in ``unresolved``.
+    point-in-time reconstruction. A since-removed member takes its CIK from the SEC
+    ticker map only when the company name matches too (the map knows today's holder of a
+    symbol), else from the name tier; those still unresolved keep ``cik=""`` and are
+    returned in ``unresolved``.
     """
     from .indices import sp500_current, sp500_membership
 
@@ -637,12 +644,18 @@ def issuers_from_sp500(
         members, changes = sp500_membership(fetcher, start=start)
 
     # Resolve missing CIKs (since-removed members): first the SEC ticker map...
-    need = [m["ticker"] for m in members if not m.get("cik")]
+    need = [m for m in members if not m.get("cik")]
     if need:
         table = load_company_tickers(fetcher)
-        for m in members:
-            if not m.get("cik") and m["ticker"] in table:
-                m["cik"] = table[m["ticker"]].cik
+        for m in need:
+            holder = table.get(m["ticker"])
+            name = canonical_name(m["company"])
+            # Spectra Energy left as "SE", which is Sea Ltd today; TECO Energy as "TE", now
+            # T1 Energy: the whole name must match, not one word of it (``_names_match``).
+            # Only the tag EDGAR adds after a name goes first ("MATTEL INC /DE/").
+            if holder and (m["last_seen"] == "current" or (
+                    name and name == canonical_name(_EDGAR_TAG.sub("", holder.company)))):
+                m["cik"] = holder.cik
 
     # Capture members still without a CIK before the name tier runs, so that
     # ticker-resolved members sharing a company string with a name-resolved
@@ -680,12 +693,18 @@ class Universe:
 
     def save(self, name: str, issuers: Iterable[Issuer]) -> Path:
         # De-duplicate by CIK when present, else by ticker (unresolved members),
-        # preserving order.
+        # preserving order: the first row of a CIK stays, unless another one is a current
+        # index member. FB sorts before META and has its CIK: META's row is the one kept.
+        # The older ticker then has no row and its dates are not merged into the kept one
+        # (META has no ``first_seen``); for the S&P 500 they stay under that ticker in
+        # ``<name>_changes.jsonl``, written next to this file.
+        issuers = list(issuers)
+        current = {i.cik for i in issuers if i.cik and i.last_seen == "current"}
         seen: set[str] = set()
         rows: list[str] = []
         for issuer in issuers:
             key = issuer.cik or f"ticker:{issuer.ticker}"
-            if key in seen:
+            if key in seen or (issuer.cik in current and issuer.last_seen != "current"):
                 continue
             seen.add(key)
             rows.append(json.dumps(asdict(issuer), ensure_ascii=False) + "\n")

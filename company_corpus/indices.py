@@ -2,17 +2,18 @@
 
 Index membership is proprietary in general, but the **S&P 500** has an open,
 dated history on Wikipedia: a current-constituents table (with a ``CIK`` column)
-plus a **changes table** (effective date, added/removed ticker + security). From
-those two we reconstruct point-in-time membership and the union of every company
-that was a member over a window — so a universe built from this is not
-survivorship-biased on the selection side.
+plus, on a page of its own, a **changes table** (effective date, added/removed
+ticker + security). From those two we reconstruct point-in-time membership and the
+union of every company that was a member over a window — so a universe built from
+this is not survivorship-biased on the selection side.
 
 Only S&P 500 is supported for now: Russell 1000 / Nasdaq-100 have no open dated
 composition source (their Wikipedia constituent tables are recent-only).
 
 Note: the membership *timeline* (ticker / company / dates) is exact. CIKs are
-reliable for current members (from the table); CIKs for since-removed members are
-best-effort (the live SEC ticker map is current-only and reuses symbols).
+reliable for current members (from the table). A since-removed member has none
+here: the live SEC ticker map is current-only and symbols are reused, so the caller
+takes a CIK from it only when the company name matches too.
 """
 
 from __future__ import annotations
@@ -27,11 +28,16 @@ from .config import normalize_cik
 from .http import Fetcher
 
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+#: Where the dated changes moved to (seen in December 2026). The page above is no fallback:
+#: a short "recent changes" table coming back there would pass for the whole history.
+SP500_CHANGES_URL = "https://en.wikipedia.org/wiki/Historical_components_of_the_S%26P_500"
 
 
 def _norm_ticker(value) -> str:
-    """Normalize a ticker: upper, strip footnotes, Wikipedia ``BRK.B`` -> ``BRK-B``."""
-    if value is None:
+    """Normalize a ticker: upper, strip footnotes, Wikipedia ``BRK.B`` -> ``BRK-B``.
+
+    A blank cell (NaN once read by pandas) is ``""``, not the listed symbol ``NAN``."""
+    if pd.isna(value):
         return ""
     s = re.sub(r"[^A-Z0-9.\- ]", "", str(value).upper()).strip()
     s = s.split(" ")[0] if s else ""
@@ -70,11 +76,11 @@ def _constituents_table(tabs: list[pd.DataFrame]) -> pd.DataFrame:
     return max(cands, key=len)
 
 
-def _changes_table(tabs: list[pd.DataFrame]) -> pd.DataFrame | None:
+def _changes_table(tabs: list[pd.DataFrame]) -> pd.DataFrame:
     for t in tabs:
         if _col(t, "added", "ticker") is not None and _col(t, "removed", "ticker") is not None:
             return t
-    return None
+    raise ValueError("S&P 500 changes table not found on the page")
 
 
 def sp500_current(fetcher: Fetcher) -> list[dict]:
@@ -97,11 +103,12 @@ def sp500_current(fetcher: Fetcher) -> list[dict]:
 
 
 def sp500_changes(fetcher: Fetcher) -> list[dict]:
-    """Dated add/remove events: ``[{date, added, added_company, removed, removed_company}]``."""
-    tabs = _read_tables(fetcher)
-    df = _changes_table(tabs)
-    if df is None:
-        return []
+    """Dated add/remove events: ``[{date, added, added_company, removed, removed_company}]``.
+
+    Raises ``ValueError`` when the page has no dated change: an empty list would turn the
+    historical union into today's members, without a word.
+    """
+    df = _changes_table(_read_tables(fetcher, SP500_CHANGES_URL))
     dcol = _col(df, "date")
     at, asec = _col(df, "added", "ticker"), _col(df, "added", "security")
     rt, rsec = _col(df, "removed", "ticker"), _col(df, "removed", "security")
@@ -115,6 +122,8 @@ def sp500_changes(fetcher: Fetcher) -> list[dict]:
             "removed": _norm_ticker(r[rt]) if rt is not None else "",
             "removed_company": str(r[rsec]).strip() if rsec is not None and pd.notna(r[rsec]) else "",
         })
+    if not any(ch["date"] for ch in out):
+        raise ValueError("S&P 500 changes table has no dated row")
     return out
 
 
@@ -128,7 +137,7 @@ def sp500_membership(fetcher: Fetcher, start: str | None = None) -> tuple[list[d
     joined and left entirely before the earliest change row (so it appears in
     neither source) is not recovered. ``last_seen="current"`` for present members;
     otherwise the last removal date. ``cik`` is filled for current members (from the
-    table) and left ``""`` for since-removed ones (resolved best-effort by the caller).
+    table) and left ``""`` for since-removed ones (the caller resolves those it can).
     """
     if start and len(start) == 4:
         start = f"{start}-01-01"

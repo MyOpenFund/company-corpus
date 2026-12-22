@@ -631,6 +631,26 @@ def _feed_universe_report(args: argparse.Namespace, issuers, unresolved) -> None
                  seen=len(issuers) + extra, new=resolved)
 
 
+def _check_replaceable(uni: Universe, name: str, issuers) -> None:
+    """Refuse to replace an index universe that holds removed members by one without any:
+    the file may be the only copy of a historical membership. A file that cannot be read
+    may hold some, so it is not replaced either."""
+    def has_removed(rows) -> bool:
+        return any(it.last_seen not in ("", "current") for it in rows)
+
+    path = uni.path(name)
+    if not path.exists():
+        return
+    try:
+        old_has_removed = has_removed(uni.load(name))
+    except (ValueError, AttributeError) as exc:
+        raise ValueError(f"{path} cannot be read ({exc}): not replaced. Move it away, or "
+                         "use another --name.") from exc
+    if old_has_removed and not has_removed(issuers):
+        raise ValueError(f"{path} holds removed members and this build has none: "
+                         "not replaced. Use another --name.")
+
+
 def _cmd_build_universe(args: argparse.Namespace) -> int:
     cfg = _config(args)
     fetcher = Fetcher(cfg)
@@ -669,6 +689,7 @@ def _cmd_build_universe(args: argparse.Namespace) -> int:
                   f"{' …' if len(unresolved) > 15 else ''}", file=sys.stderr)
         if args.write:
             uni = Universe(cfg)
+            _check_replaceable(uni, name, issuers)
             path = uni.save(name, issuers)
             crows = 0
             if changes:

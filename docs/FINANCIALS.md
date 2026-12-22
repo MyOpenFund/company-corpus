@@ -197,7 +197,7 @@ ratios are `%` or `x`.
 | `dividend_payout` | dividends paid ÷ net income (%) |
 | `total_payout` | (dividends + buybacks) ÷ FCF (%) |
 | `cash_conversion` | FCF ÷ net income (%) |
-| `roe` | net income **to common** (− preferred div) ÷ equity (%) — **annual only** |
+| `roe` | net income **to common** (− preferred div, unless `net_income` is already the line after them) ÷ equity (%) — **annual only** |
 | `roa` | net income ÷ assets (%) — **annual only** |
 | `effective_tax_rate` | income tax ÷ pretax income (%) |
 | `debt_to_equity`, `debt_to_assets` | total debt ÷ equity / assets (x) |

@@ -232,16 +232,24 @@ python -m company_corpus build-universe --from-file credit_universe.csv \
     --crosswalk cik-cusip-maps.csv --name credit_demo --write
 ```
 
-`--equity-index sp500` reconstructs membership from Wikipedia (current + dated
-changes), so the historical union is **not survivorship-biased on selection**.
-Current members get CIKs; since-delisted ones are kept with `cik=""` and reported.
+`--equity-index sp500` reconstructs membership from two Wikipedia pages (current
+members, dated changes), so the historical union is **not survivorship-biased on
+selection**; when no dated change is found the build fails and the file stays as it was.
+Current members get CIKs. A removed one gets a CIK only on its name: from the SEC ticker
+map when today's holder of the ticker bears the same name (tickers are reused), else from
+the name tier below; the others are kept with `cik=""` and reported. A build without any
+removed member (`--current-only`) does not replace a file that holds some: give it another
+`--name`. The file has one row per CIK: a member that changed ticker (FB, now META) keeps
+its current row, and the older ticker's dates stay in `<name>_changes.jsonl`.
 Russell 1000 / Nasdaq-100 have no open dated source (unsupported). (`--index` is a
 deprecated alias.)
 
 **Credit indices** are proprietary → bring constituents via `--from-file`. The
 `CIK` column is authoritative; otherwise each row resolves by CUSIP6→CIK (needs
-`--crosswalk`, a `cik,cusip6,cusip8` CSV) and/or ticker→CIK. When the two derived
-sources disagree (a recycled ticker pointing elsewhere than the bond's CUSIP6) the
+`--crosswalk`, a `cik,cusip6,cusip8` CSV) and/or ticker→CIK. An ISIN counts as a CUSIP
+only for the countries whose ISINs embed one (US, Canada, Puerto Rico and some offshore
+domiciles: `config.CUSIP_ISIN_COUNTRIES`); a European ISIN goes to the name tier.
+When the two derived sources disagree (a recycled ticker pointing elsewhere than the bond's CUSIP6) the
 row is a **collision** (`name_match`/`name_mismatch`, written to
 `data/universe/<name>_collisions.jsonl`) — kept resolved to `--prefer` (default
 `cusip`), or excluded with `--drop-collisions`.
@@ -249,8 +257,8 @@ row is a **collision** (`name_match`/`name_mismatch`, written to
 **Name→CIK resolution (on by default).** When ticker *and* CUSIP miss a
 name-bearing row, `build-universe` resolves it by *name* against the SEC
 `cik-lookup-data.txt` file (one cached download, former names included) —
-recovering delisted/renamed members (the ~139 historical S&P 500 names the current
-ticker map drops). Matching is exact after strict normalization; a name borne by
+recovering delisted/renamed members (the historical S&P 500 names the ticker step
+leaves out). Matching is exact after strict normalization; a name borne by
 two companies is a collision, broken by dated `formerNames` when a membership date
 is known. Decisions accumulate in `data/reference/name_cik_cache.csv`
 (`--name-cache`). Disable with `--no-name-resolution`.
