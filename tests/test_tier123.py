@@ -57,6 +57,14 @@ def test_roe_uses_net_income_to_common():
     assert d["roe"]["value"] == pytest.approx(4.0)
 
 
+def test_roe_does_not_subtract_preferred_dividends_twice():
+    vals = _inputs()
+    vals["preferred_dividends"] = _v(2)
+    vals["net_income"] = _v(8, tag="NetIncomeLossAvailableToCommonStockholdersBasic")
+    # 8 is already after the 2 of preferred dividends: 8 / 200 = 4%
+    assert compute_derived(vals)["roe"]["value"] == pytest.approx(4.0)
+
+
 def test_working_capital_cycle_days():
     d = compute_derived(_inputs())
     assert d["dso"]["value"] == pytest.approx(10 / (100 / 365), abs=1e-3)

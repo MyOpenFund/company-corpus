@@ -172,6 +172,17 @@ def test_net_income_falls_back_to_the_common_line_on_the_income_statement():
     assert fy.values["net_income"]["value"] == 8884000000
 
 
+def test_roe_of_an_issuer_reporting_only_the_line_to_common():
+    """Truist's net income line is already after its preferred dividends (333 m in FY2025)."""
+    fx = fixture("truist")
+    roe = {s.period_end.isoformat(): s.derived["roe"]["value"]
+           for s in build_period_summaries(fx["facts"], company="T", company_current="T",
+                                           statements=fx["statements"])
+           if s.frequency == "annual" and "roe" in s.derived}
+    assert roe["2025-12-31"] == pytest.approx(4974 / 65189 * 100)   # 7.63 %, not 7.12 %
+    assert roe["2024-12-31"] == pytest.approx(4469 / 63679 * 100)   # 7.02 %, not 6.47 %
+
+
 def test_xbrl_reports_a_failed_statements_refresh_and_still_builds(config, xbrl_fetcher, monkeypatch):
     import company_corpus.pipeline as pipeline
     from company_corpus.opendata.statements import StatementsReport
