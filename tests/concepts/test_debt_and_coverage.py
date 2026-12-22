@@ -228,3 +228,86 @@ def test_format_prints_statements_empty_when_present():
 
     lines = list(format_coverage(Counter({"statements_empty": 2})))
     assert any("statements_empty" in x and "2" in x for x in lines)
+
+
+def _tagged(**kw):
+    """Values with their source tag: ``key=(value, tag)``, or a bare value with no tag."""
+    out = {}
+    for k, v in kw.items():
+        value, tag = v if isinstance(v, tuple) else (v, None)
+        out[k] = {"value": value, "unit": "USD", "label": k, "tag": tag}
+    return out
+
+
+_LTD_LEASES = "LongTermDebtAndCapitalLeaseObligations"
+_CUR_LEASES = "LongTermDebtAndCapitalLeaseObligationsCurrent"
+_LEASES = dict(finance_lease_noncurrent=20, finance_lease_current=2,
+               operating_lease_noncurrent=300, operating_lease_current=30)
+
+
+@pytest.mark.parametrize("debt, total, incl_leases", [
+    # Debt tags without leases: every lease line is added.
+    (dict(long_term_debt=(100, "LongTermDebtNoncurrent"), lt_debt_current=(10, "LongTermDebtCurrent")),
+     110, 110 + 352),
+    # Both debt lines hold their finance leases: only operating leases are added.
+    (dict(long_term_debt=(100, _LTD_LEASES), lt_debt_current=(10, _CUR_LEASES)), 110, 110 + 330),
+    # Only the noncurrent line holds them: the current finance lease is still added.
+    (dict(long_term_debt=(100, _LTD_LEASES), lt_debt_current=(10, "LongTermDebtCurrent")),
+     110, 110 + 332),
+    # Only the current line holds them.
+    (dict(long_term_debt=(100, "LongTermDebtNoncurrent"), lt_debt_current=(10, _CUR_LEASES)),
+     110, 110 + 350),
+    # The all-in total wins and holds both parts.
+    (dict(long_term_debt=(100, "LongTermDebtNoncurrent"), debt_total=(500, "DebtAndCapitalLeaseObligations")),
+     500, 500 + 330),
+    # An all-in total without leases.
+    (dict(long_term_debt=(100, "LongTermDebtNoncurrent"),
+          debt_total=(500, "DebtLongtermAndShorttermCombinedAmount")), 500, 500 + 352),
+    # A total with current maturities and leases, no noncurrent figure: it holds both parts.
+    (dict(long_term_debt_incl_current=(150, "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities"),
+          short_term_debt=(5, "CommercialPaper")), 155, 155 + 330),
+    # The same figure from two builds, one holding leases: counted as inside (never twice).
+    (dict(long_term_debt=(100, _LTD_LEASES), lt_debt_current=(10, _CUR_LEASES),
+          debt_total=(110, "DebtLongtermAndShorttermCombinedAmount")), 110, 110 + 330),
+    # The lines beat a lease-inclusive noncurrent figure: they hold no leases.
+    (dict(long_term_debt=(100, _LTD_LEASES), long_term_debt_lines=(300, "LongTermNotesPayable"),
+          lt_debt_current=(10, "LongTermDebtCurrent")), 310, 310 + 352),
+    # DebtCurrent replaces the lease-inclusive current line: the current lease is still added.
+    (dict(long_term_debt=(100, _LTD_LEASES), lt_debt_current=(10, _CUR_LEASES),
+          debt_current_total=(30, "DebtCurrent")), 130, 130 + 332),
+    # The lines of a sum hold no leases.
+    (dict(long_term_debt_lines=(100, "LongTermNotesPayable+SeniorLongTermNotes"),
+          lt_debt_current=(10, _CUR_LEASES)), 110, 110 + 350),
+])
+def test_finance_leases_are_added_only_when_the_debt_does_not_hold_them(debt, total, incl_leases):
+    out = compute_derived(_tagged(**debt, **_LEASES), debt_rule="concepts")
+    assert out["total_debt"]["value"] == total
+    assert out["total_debt_incl_leases"]["value"] == incl_leases
+
+
+def test_finance_leases_are_always_added_on_the_tags_path():
+    """The lease-inclusive tags are US-GAAP: the EU and register packs never carry them."""
+    out = compute_derived(_tagged(long_term_debt=(100, _LTD_LEASES), **_LEASES), debt_rule="tags")
+    assert out["total_debt_incl_leases"]["value"] == 100 + 352
+
+
+@pytest.mark.parametrize("end, total, incl_leases", [
+    # 14,326 + 2,130 hold 1,982 + 131 of finance leases; + 3,462 + 372 operating leases.
+    ("2026-01-31", 16456000000, 16456000000 + 3462000000 + 372000000),
+    ("2025-02-01", 15940000000, 15940000000 + 3582000000 + 353000000),
+])
+def test_target_counts_its_finance_leases_once(end, total, incl_leases):
+    fx = fixture("target")
+    (fy,) = [s for s in build_period_summaries(fx["facts"], company="t", company_current="t",
+                                               statements=fx["statements"])
+             if s.frequency == "annual" and s.period_end.isoformat() == end]
+    assert fy.derived["total_debt"]["value"] == total
+    assert fy.derived["total_debt_incl_leases"]["value"] == incl_leases
+
+
+def test_bxp_total_debt_counts_its_lines_and_its_commercial_paper():
+    fx = fixture("bxp")
+    (fy,) = [s for s in build_period_summaries(fx["facts"], company="b", company_current="b",
+                                               statements=fx["statements"])
+             if s.frequency == "annual" and s.period_end.isoformat() == "2025-12-31"]
+    assert fy.derived["total_debt"]["value"] == 4280067000 + 9806100000 + 976263000 + 750000000

@@ -381,8 +381,9 @@ def _largest(*amounts: float | int | None) -> float | int | None:
     return max((a for a in amounts if a is not None), default=None)
 
 
-def _current_debt(values: dict[str, dict]) -> tuple[float | int | None, float | int]:
-    """Current debt, and the part of it beyond the current maturities of long-term debt.
+def _current_debt(values: dict[str, dict]) -> tuple[float | int | None, float | int, bool]:
+    """Current debt, the part of it beyond the current maturities of long-term debt, and whether
+    the current maturities line (``lt_debt_current``) is the one counted.
 
     When the balance sheet shows current debt lines, only those count: a note's figure usually
     repeats them. Two lines of one value are one line under two tags, as filers change tags between
@@ -396,34 +397,74 @@ def _current_debt(values: dict[str, dict]) -> tuple[float | int | None, float | 
     if cur is not None and cur == st:
         st = None
     if whole is not None and whole >= _largest(cur, st, 0):
-        current, unknown_beyond = whole, 0
+        current, unknown_beyond, counted = whole, 0, False
     elif whole is not None:
         current, unknown_beyond = _largest(cur, st), st or 0
+        counted = cur is not None and cur == current
     elif cur is None and st is None:
-        return None, 0
+        return None, 0, False
     else:
-        current, unknown_beyond = (cur or 0) + (st or 0), st or 0
-    return current, unknown_beyond if maturities is None else max(current - maturities, 0)
+        current, unknown_beyond, counted = (cur or 0) + (st or 0), st or 0, cur is not None
+    return current, unknown_beyond if maturities is None else max(current - maturities, 0), counted
 
 
-def _total_debt_from_concepts(values: dict[str, dict]) -> float | int | None:
+#: Debt tags whose amount holds finance (capital) lease liabilities (US-GAAP element definitions).
+#: ``total_debt_incl_leases`` adds a finance-lease line only when the debt behind ``total_debt``
+#: does not already hold it. The noncurrent and current tags hold their own part; the two totals
+#: hold both. ``DebtCurrent`` is not listed: its scope varies by filer, so the current finance
+#: lease is still added on top of it, as before.
+LEASE_INCLUSIVE_NONCURRENT_TAGS: frozenset[str] = frozenset({"LongTermDebtAndCapitalLeaseObligations"})
+LEASE_INCLUSIVE_CURRENT_TAGS: frozenset[str] = frozenset({"LongTermDebtAndCapitalLeaseObligationsCurrent"})
+LEASE_INCLUSIVE_TOTAL_TAGS: frozenset[str] = frozenset({
+    "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "DebtAndCapitalLeaseObligations",
+})
+_BOTH_LEASE_PARTS = frozenset({"noncurrent", "current"})
+
+
+def _parts(holds: bool) -> frozenset[str]:
+    return _BOTH_LEASE_PARTS if holds else frozenset()
+
+
+def _total_debt_from_concepts(values: dict[str, dict]) -> tuple[float | int | None, frozenset[str]]:
     """Total debt where each concept has one meaning (the SEC dictionary): nothing to infer from a
     tag. The largest of the available builds, since a partial chain can only come out low: a
     noncurrent figure plus current debt; a total with current maturities plus the short-term debt
     beyond them; an all-in total. ``debt_components`` lines include current maturities. A total with
     current maturities that matches the first build is that same debt, short-term included, so
     nothing is added to it, even if a real short-term line under that tolerance is lost. None for a
-    debt-free filer."""
-    current, beyond = _current_debt(values)
-    noncurrent = _largest(_num(values, "long_term_debt"), _num(values, "long_term_debt_lines"))
+    debt-free filer.
+
+    Also the finance-lease parts (``noncurrent``, ``current``) the total holds, from the tags of
+    the build that gave it (``LEASE_INCLUSIVE_*_TAGS``). Builds within ``SAME_DEBT_TOLERANCE`` of the
+    total are that same debt, so a part held by any of them counts as held: under-counting the
+    leases is the safe direction, counting them twice is not."""
+    current, beyond, maturities_counted = _current_debt(values)
+    ltd = _num(values, "long_term_debt")
+    noncurrent = _largest(ltd, _num(values, "long_term_debt_lines"))
     with_current = None if noncurrent is None and current is None else (noncurrent or 0) + (current or 0)
+    with_current_parts = frozenset(
+        ({"noncurrent"} if ltd is not None and ltd == noncurrent
+         and _src(values, "long_term_debt") in LEASE_INCLUSIVE_NONCURRENT_TAGS else set())
+        | ({"current"} if maturities_counted
+           and _src(values, "lt_debt_current") in LEASE_INCLUSIVE_CURRENT_TAGS else set()))
     incl_current = _num(values, "long_term_debt_incl_current")
+    incl_parts = _parts(_src(values, "long_term_debt_incl_current") in LEASE_INCLUSIVE_TOTAL_TAGS)
     if not noncurrent:
-        incl_current = _largest(incl_current, _num(values, "debt_components"))
+        components = _num(values, "debt_components")
+        if components is not None and (incl_current is None or components > incl_current):
+            incl_current, incl_parts = components, frozenset()   # balance-sheet lines: no leases
     with_short_term = None if incl_current is None else incl_current + beyond
     if noncurrent and incl_current is not None and abs(incl_current - with_current) <= SAME_DEBT_TOLERANCE * with_current:
         with_short_term = incl_current
-    return _largest(with_current, with_short_term, _num(values, "debt_total"))
+    debt_total = _num(values, "debt_total")
+    builds = [(with_current, with_current_parts), (with_short_term, incl_parts),
+              (debt_total, _parts(_src(values, "debt_total") in LEASE_INCLUSIVE_TOTAL_TAGS))]
+    total = _largest(*(amount for amount, _ in builds))
+    if total is None:
+        return None, frozenset()
+    held = frozenset().union(*(parts for amount, parts in builds if amount is not None
+                               and abs(total - amount) <= SAME_DEBT_TOLERANCE * abs(total)))
+    return total, held
 
 
 def _metric_unit(d: Derived, currency: str) -> str:
@@ -531,8 +572,11 @@ def compute_derived(
     # short_term_debt, while a genuinely debt-free filer (no component) stays None.
     debt_keys = ("long_term_debt", "lt_debt_current", "short_term_debt")
     total_debt = None
+    # Finance-lease parts already in total_debt. The SEC path only: the lease-inclusive tags are
+    # US-GAAP, and the EU and register packs read IFRS or national taxonomies.
+    leases_held: frozenset[str] = frozenset()
     if debt_rule == "concepts":
-        total_debt = _total_debt_from_concepts(values)
+        total_debt, leases_held = _total_debt_from_concepts(values)
     elif any(_num(values, k) is not None for k in debt_keys):
         ltd_tag = _src(values, "long_term_debt")
         short_tag = _src(values, "short_term_debt")
@@ -570,7 +614,8 @@ def compute_derived(
         total_debt = ltd + cur + st
     put("total_debt", total_debt)
 
-    leases = (opt("finance_lease_current") + opt("finance_lease_noncurrent")
+    leases = ((0 if "current" in leases_held else opt("finance_lease_current"))
+              + (0 if "noncurrent" in leases_held else opt("finance_lease_noncurrent"))
               + opt("operating_lease_current") + opt("operating_lease_noncurrent"))
     if total_debt is not None and leases:
         put("total_debt_incl_leases", total_debt + leases)

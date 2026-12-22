@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Chantier 9 leftovers (dictionary 2.2.0; docs/FINANCIALS.md).
+
+- **`total_debt_incl_leases` counts finance leases once.** A finance-lease line is added only when
+  the debt build behind `total_debt` does not already hold it (lease-inclusive US-GAAP debt tags,
+  module constants `LEASE_INCLUSIVE_*_TAGS`). Target FY2025: 20,290 m instead of 22,403 m.
+- **`sga_expense` prefers the SG&A total.** New optional tag-table key `rank` (`statement_first`,
+  the default, or `chain_first`, refused on a `sum` entry); `sga_expense` is `chain_first`, so a
+  G&A line on the face no longer beats the SG&A total in a note (Applied Materials FY2025: 1,768 m
+  instead of 910 m). `sga_ratio` moves with it.
+- **`debt_components` adds `ConvertibleDebt` and `LineOfCredit`** (BXP FY2025 total debt
+  15,812 m instead of 14,836 m).
+- The dictionary version is 2.2.0: the `fundamentals_concepts` Recipe label changes with it.
+
 ## 0.6.2
 
 Concurrent downloads for `filings-markdown` (docs/FILINGS_MARKDOWN.md § Workers).

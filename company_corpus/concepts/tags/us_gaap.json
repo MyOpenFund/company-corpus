@@ -42,7 +42,8 @@
     "SellingGeneralAndAdministrativeExpense",
     "GeneralAndAdministrativeExpense"
    ],
-   "statement_only_tags": []
+   "statement_only_tags": [],
+   "rank": "chain_first"
   },
   "rnd_expense": {
    "status": "reviewed",
@@ -515,7 +516,9 @@
     "NotesPayable",
     "NotesAndLoansPayable",
     "ConvertibleNotesPayable",
-    "LoansPayable"
+    "LoansPayable",
+    "ConvertibleDebt",
+    "LineOfCredit"
    ],
    "statement_only_tags": []
   },

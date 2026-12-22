@@ -6,7 +6,8 @@ at the read date. Only the latest row per tag and period is a candidate; the one
 to flag a strong restatement.
 
 For one concept and period, candidates rank by: on the concept's statement, on another statement,
-elsewhere; then latest filing; then dictionary order. A filing without position rows borrows the
+elsewhere; then latest filing; then dictionary order. A ``chain_first`` entry (dictionary ``rank``)
+puts the dictionary order first. A filing without position rows borrows the
 positions of the issuer's latest earlier filing that has some (``location = inferred``). Positions
 are read at each run: once the real ones arrive, the value is ``statement`` or ``note``, with no
 change to any stored fact. ``on_statement`` says the value's line is on the concept's statement, in
@@ -135,7 +136,7 @@ def selection_sql(dictionary: Dictionary | None = None, *, facts: str = "facts",
         for e in t.entries.values():
             chain = [(x, False) for x in e.tags] + [(x, True) for x in e.statement_only_tags]
             tags.extend((e.concept, x, rank, only, e.on_several, e.status, t.namespace, rank_t,
-                         t.position_version_prefix)
+                         t.position_version_prefix, e.rank == "chain_first")
                         for rank, (x, only) in enumerate(chain))
     concepts = [(c.key, c.statement, c.filed_before_period_end == "keep")
                 for c in d.concepts.values()]
@@ -149,7 +150,7 @@ def selection_sql(dictionary: Dictionary | None = None, *, facts: str = "facts",
     tol, restated = repr(d.conflict_tolerance), repr(d.restatement_tolerance)
     key = "entity_scheme, entity_value, original_tag, valid_date, frequency, basis, source_code"
     return f"""WITH dict_tags(concept, original_tag, tag_rank, statement_only, on_several, review_status,
-               taxonomy, taxonomy_rank, version_prefix) AS (VALUES {_values(tags)}),
+               taxonomy, taxonomy_rank, version_prefix, chain_first) AS (VALUES {_values(tags)}),
 dict_concepts(concept, statement, keep_early) AS (VALUES {_values(concepts)}),
 vintages AS (
   SELECT entity_scheme, entity_value, original_tag, period_start, frequency, basis, value, unit,
@@ -182,7 +183,7 @@ placed AS (
   SELECT f.entity_scheme, f.entity_value, f.valid_date, f.frequency, f.basis, f.source_code,
          f.period_start, f.value, f.unit, f.original_tag, f.filing_ref, f.source_doc_id, f.known_at,
          f.replaced, t.concept, t.tag_rank, t.statement_only, t.on_several, t.review_status,
-         t.taxonomy, t.taxonomy_rank, c.keep_early, {_early('f', filing_tz)} AS early,
+         t.taxonomy, t.taxonomy_rank, t.chain_first, c.keep_early, {_early('f', filing_tz)} AS early,
          CASE WHEN k.filing_ref IS NOT NULL
               THEN (CASE WHEN p.statements IS NULL THEN 'note' ELSE 'statement' END)
               WHEN b.from_filing IS NOT NULL THEN 'inferred' ELSE 'unknown' END AS location,
@@ -216,7 +217,8 @@ ranked AS (
   SELECT *, row_number() OVER w AS rn, first_value(value) OVER w AS best
   FROM cands WHERE on_several = 'first'
   WINDOW w AS (PARTITION BY concept, {_PERIOD}
-               ORDER BY tier, known_at DESC, filing_ref DESC, tag_rank)
+               ORDER BY CASE WHEN chain_first THEN tag_rank ELSE 0 END, tier, known_at DESC,
+                        filing_ref DESC, tag_rank)
 ),
 flagged AS (
   SELECT *, bool_or(CASE WHEN best = 0 THEN value <> 0
