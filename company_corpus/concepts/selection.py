@@ -32,9 +32,10 @@ period's last day is on time. Known limit: ``facts_in`` and the restatement flag
 before the concept is known, so an early vintage can still be the ``replaced`` value of a later one.
 
 A concept with a ``fallback`` (``net_income``: ``ProfitLoss`` minus the NCI line) gets, for a period
-its chain leaves empty, the fallback of the latest filing carrying every input, only when it agrees
-with basic EPS x basic weighted shares (+ preferred dividends) of that filing; ``location`` is
-``derived``. Its inputs are read whatever their position.
+its chain leaves empty, ``ProfitLoss`` less NCI when the latest vintages of its inputs come from one
+filing, only when it agrees with basic EPS x basic weighted shares (+ preferred dividends) of that
+filing while ``ProfitLoss`` alone does not, and the EPS rounding is small against the value;
+``location`` is ``derived``. Its inputs are read whatever their position.
 """
 from __future__ import annotations
 
@@ -133,10 +134,11 @@ computed_{i} AS (
 
 def _fallback_ctes(i: int, c, e, filing_tz: str) -> tuple[str, str]:
     """A concept's fallback (dictionary ``fallback``): for a period its chain leaves empty, the
-    total tag minus the minus tag of the LATEST filing carrying both and the per-share check's
-    two inputs, kept only when the check holds. An older filing never stands in for a latest one
-    that fails: its figures were replaced. ``derived``, not on the statement (no position is
-    read)."""
+    total tag minus the minus tag, when the latest vintages of the four inputs (total, minus,
+    per-share figure, share count) all come from one filing; kept only when the check holds and
+    can tell the answer (the total alone fails it; the per-share rounding is small against the
+    value). An older filing never stands in: its figures were replaced. ``derived``, not on the
+    statement (no position is read)."""
     fb, chk = e.fallback, e.fallback.check
     on_time = "" if c.filed_before_period_end == "keep" else f" AND NOT {_early('t', filing_tz)}"
     same = ("{a}.entity_scheme = t.entity_scheme AND {a}.entity_value = t.entity_value "
@@ -147,10 +149,17 @@ def _fallback_ctes(i: int, c, e, filing_tz: str) -> tuple[str, str]:
             f"{_lit(chk.plus_tag)} AND pl.unit = t.unit" if chk.plus_tag else "")
     plus_value = "coalesce(pl.value, 0)" if chk.plus_tag else "0"
     freqs = ", ".join(_lit(f) for f in fb.frequencies)
+
+    def agrees(value: str) -> str:
+        implied = "(f.per_share::DOUBLE * f.shares::DOUBLE + f.plus::DOUBLE)"
+        return (f"abs({value}::DOUBLE - {implied}) <= greatest("
+                f"{chk.relative_tolerance!r}::DOUBLE * abs({value}::DOUBLE), "
+                f"{chk.per_share_tolerance!r}::DOUBLE * abs(f.shares::DOUBLE))")
+
     cte = f""",
 fallback_in_{i} AS (
   SELECT t.entity_scheme, t.entity_value, t.valid_date, t.frequency, t.basis, t.source_code,
-         t.period_start, t.value - m.value AS value, t.unit,
+         t.period_start, t.value - m.value AS value, t.value AS total, t.unit,
          'fallback:' || t.original_tag || '-' || m.original_tag AS original_tag, t.filing_ref,
          t.source_doc_id, t.known_at, e.value AS per_share, s.value AS shares,
          {plus_value} AS plus
@@ -176,9 +185,9 @@ fallback_{i} AS (
   ANTI JOIN picked x ON x.concept = {_lit(c.key)} AND x.entity_scheme = f.entity_scheme
        AND x.entity_value = f.entity_value AND x.valid_date = f.valid_date
        AND x.frequency = f.frequency AND x.basis = f.basis AND x.source_code = f.source_code
-  WHERE abs(f.value::DOUBLE - (f.per_share::DOUBLE * f.shares::DOUBLE + f.plus::DOUBLE))
-        <= greatest({chk.relative_tolerance!r}::DOUBLE * abs(f.value::DOUBLE),
-                    {chk.per_share_tolerance!r}::DOUBLE * abs(f.shares::DOUBLE))
+  WHERE {agrees('f.value')} AND NOT {agrees('f.total')}
+    AND {chk.per_share_tolerance!r}::DOUBLE * abs(f.shares::DOUBLE)
+        <= {chk.max_rounding_share!r}::DOUBLE * abs(f.value::DOUBLE)
 )"""
     return cte, f"SELECT {_OUT} FROM fallback_{i}"
 

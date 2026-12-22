@@ -133,8 +133,9 @@
      "per_share_tag": "EarningsPerShareBasic",
      "shares_tag": "WeightedAverageNumberOfSharesOutstandingBasic",
      "plus_tag": "PreferredStockDividendsIncomeStatementImpact",
-     "relative_tolerance": 0.02,
-     "per_share_tolerance": 0.006
+     "relative_tolerance": 0.0,
+     "per_share_tolerance": 0.006,
+     "max_rounding_share": 0.05
     }
    }
   },

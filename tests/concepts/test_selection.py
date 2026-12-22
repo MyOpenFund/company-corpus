@@ -526,15 +526,33 @@ def test_no_fallback_where_profit_less_nci_would_be_wrong(name):
     assert _without_net_income(name) == {}
 
 
-def test_the_residual_error_a_check_cannot_see():
-    """Bank of New York Mellon FY2007: the fallback gives 2,039 m against a reported 2,209 m and
-    still agrees with EPS x shares. Kept as a known residual (11 of 2,285 periods measured)."""
-    r = _without_net_income("bny_mellon_fallback")["2007-12-31"]
-    assert int(r["value"]) == 2039000000
+def test_bny_mellon_is_held_back_since_profit_loss_alone_also_agrees():
+    """Bank of New York Mellon FY2007: ProfitLoss 2,058 m, NCI 19 m; EPS x shares cannot tell
+    2,039 m from 2,058 m, so nothing is published (its 'NetIncomeLoss' 2,209 m is in fact its
+    income from continuing operations)."""
+    assert _without_net_income("bny_mellon_fallback") == {}
 
 
-def test_smithfield_gets_a_net_income_it_never_tagged():
-    """Smithfield FY2009 (53 weeks to 2009-05-03): no NetIncomeLoss anywhere; ProfitLoss -198.4 m,
-    NCI -0.7 m, EPS -1.41 x 141.1 m shares = -198.95 m."""
-    r = pick(selected("smithfield_fallback"), "net_income", "2009-05-03", "annual")
-    assert int(r["value"]) == -197700000 and r["location"] == "derived"
+def test_smithfield_is_held_back_its_profit_loss_is_the_parent_line():
+    """Smithfield FY2009 (53 weeks to 2009-05-03): no NetIncomeLoss anywhere. In that 10-K its
+    ProfitLoss is the parent line (FY2010 -101.4 m and FY2011 521.0 m equal the NetIncomeLoss of
+    its next 10-K), so ProfitLoss - NCI would deduct NCI twice: -197.7 m for a true -198.4 m.
+    EPS -1.41 x 141.1 m agrees with -198.4 m, ProfitLoss alone: the fallback is refused."""
+    assert pick(selected("smithfield_fallback"), "net_income", "2009-05-03", "annual") is None
+
+
+def test_a_check_that_cannot_tell_the_total_from_the_answer_refuses():
+    """NCI 3 on a total of 1,000 with 1,000 shares: EPS rounding (6) cannot tell 997 from 1,000."""
+    rows = [_year(_PL, 1000, "B", (2012, 2, 24)), _year(_NCI, 3, "B", (2012, 2, 24)),
+            _year(_EPS, "1.00", "B", (2012, 2, 24), unit="USD/shares"),
+            _year(_SH, 1000, "B", (2012, 2, 24), unit="shares")]
+    assert _net_income(_run(rows, [])) is None
+
+
+def test_a_near_zero_eps_admits_nothing():
+    """Great Lakes Dredge FY2012 shape: EPS -0.04 on 59.6 m shares, value -2.05 m: the rounding
+    allowance (0.36 m) is 17% of the value, above max_rounding_share (5%)."""
+    rows = [_year(_PL, -1400000, "B", (2013, 3, 1)), _year(_NCI, 650000, "B", (2013, 3, 1)),
+            _year(_EPS, "-0.04", "B", (2013, 3, 1), unit="USD/shares"),
+            _year(_SH, 59600000, "B", (2013, 3, 1), unit="shares")]
+    assert _net_income(_run(rows, [])) is None

@@ -46,7 +46,8 @@ def test_the_packaged_dictionary_has_the_decided_shape():
     fb = us.entries["net_income"].fallback
     assert (fb.total_tag, fb.minus_tag, fb.frequencies) == (
         "us-gaap:ProfitLoss", "us-gaap:NetIncomeLossAttributableToNoncontrollingInterest", ("annual",))
-    assert (fb.check.relative_tolerance, fb.check.per_share_tolerance) == (0.02, 0.006)
+    assert (fb.check.relative_tolerance, fb.check.per_share_tolerance,
+            fb.check.max_rounding_share) == (0.0, 0.006, 0.05)
     spec = d.tag_specs()["us-gaap:WeightedAverageNumberOfSharesOutstandingBasic"]
     assert (spec.kind, spec.instant) == ("shares", False)
     assert us.entries["debt_components"].tags[-3:] == (
@@ -107,6 +108,12 @@ def test_the_ifrs_table_is_loaded_by_default_and_follows_the_rules():
      "fallback tag us-gaap:NetIncomeLoss is in its own chain"),
     (lambda c, t: t["concepts"]["net_income"]["fallback"].update(frequencies=["weekly"]),
      "frequencies"),
+    (lambda c, t: t["concepts"]["net_income"]["fallback"]["check"].pop("max_rounding_share"),
+     "max_rounding_share"),
+    (lambda c, t: t["concepts"]["net_income"].update(computed=t["concepts"]["liabilities"]["computed"]),
+     "net_income: an entry has a computed total or a fallback, not both"),
+    (lambda c, t: t["concepts"]["liabilities"].update(fallback=t["concepts"]["net_income"]["fallback"]),
+     "liabilities: a fallback needs a money concept read over a duration"),
     (lambda c, t: t["concepts"]["assets"].update(fallback=t["concepts"]["net_income"]["fallback"]),
      "assets: a fallback needs a money concept read over a duration"),
     (lambda c, t: t["concepts"]["debt_components"].update(rank="chain_first"),

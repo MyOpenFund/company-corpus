@@ -44,7 +44,8 @@ CONCEPTS_FILE_KEYS = ("version", "conflict_tolerance", "restatement_tolerance",
 TABLE_KEYS = ("taxonomy", "namespace", "position_version_prefix", "concepts")
 ENTRY_KEYS = ("status", "on_several", "tags", "statement_only_tags", "computed", "rank", "fallback")
 FALLBACK_KEYS = ("total_tag", "minus_tag", "frequencies", "check")
-CHECK_KEYS = ("per_share_tag", "shares_tag", "plus_tag", "relative_tolerance", "per_share_tolerance")
+CHECK_KEYS = ("per_share_tag", "shares_tag", "plus_tag", "relative_tolerance", "per_share_tolerance",
+              "max_rounding_share")
 #: Duration bands a fallback may read (the selection's frequencies, ``instant`` excluded).
 FALLBACK_FREQUENCIES = ("annual", "semiannual", "quarterly", "ytd9")
 
@@ -67,13 +68,18 @@ class ComputedTotal:
 class PerShareCheck:
     """The fallback's value must agree with ``per_share_tag`` x ``shares_tag`` (+ ``plus_tag``,
     0 when absent), all of the same filing: within the larger of ``relative_tolerance`` x |value|
-    and ``per_share_tolerance`` x shares (the per-share figure's rounding)."""
+    and ``per_share_tolerance`` x shares (the per-share figure's rounding). Two refusals make the
+    check able to tell the answer: the total alone must FAIL it (else the check cannot tell a
+    parent line filed under the total's tag from a consolidated one: Smithfield FY2009), and the
+    rounding allowance ``per_share_tolerance`` x shares must not exceed ``max_rounding_share`` x
+    |value| (a near-zero per-share figure admits anything: Great Lakes Dredge FY2012)."""
 
     per_share_tag: str
     shares_tag: str
     plus_tag: str | None
     relative_tolerance: float
     per_share_tolerance: float
+    max_rounding_share: float
 
 
 @dataclass(frozen=True)
@@ -269,7 +275,8 @@ def _parse_fallback(raw, where: str, namespace: str, concept: ConceptDef,
                                 _full(check["shares_tag"], namespace),
                                 _full(check["plus_tag"], namespace) if check.get("plus_tag") else None,
                                 _tolerance(check, "relative_tolerance"),
-                                _tolerance(check, "per_share_tolerance")))
+                                _tolerance(check, "per_share_tolerance"),
+                                _tolerance(check, "max_rounding_share")))
     for full, _ in fb.tags:
         if full in own:
             raise DictionaryError(f"{where}: fallback tag {full} is in its own chain")
@@ -332,6 +339,8 @@ def _parse_table(name: str, raw: dict, concepts: dict[str, ConceptDef],
                     if "fallback" in e else None)
         if fallback and e["on_several"] != "first":
             raise DictionaryError(f"{where}: a fallback needs on_several first")
+        if fallback and computed:
+            raise DictionaryError(f"{where}: an entry has a computed total or a fallback, not both")
         entries[key] = TagEntry(key, e["status"], e["on_several"], tags, only, computed, rank,
                                 fallback)
     return TagTable(name, raw.get("taxonomy") or namespace, namespace, prefix, entries)

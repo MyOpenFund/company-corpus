@@ -4,8 +4,9 @@
 
 - **`net_income` fallback** (dictionary 2.4.0, Marc's ruling 2026-12-22). New optional tag-table
   key `fallback`: for an annual period the chain leaves empty, `ProfitLoss` minus the NCI line of
-  the same filing, kept only when it agrees with basic EPS × basic weighted shares (+ preferred
-  dividends) of that filing; marked `derived`. `WeightedAverageNumberOfSharesOutstandingBasic` is
+  one filing, kept only when it agrees with basic EPS × basic weighted shares (+ preferred
+  dividends) of that filing within the EPS rounding, `ProfitLoss` alone does not, and the rounding
+  is at most 5% of the value; marked `derived`. Rare by design: no fill in a 757-filer sample. `WeightedAverageNumberOfSharesOutstandingBasic` is
   now ingested (a helper tag), so store batches gain its facts.
 - **`debt_components` adds `LineOfCredit` and `OtherBorrowings`** (dictionary 2.3.0, Marc's
   ruling 2026-12-22). A sum holding a drawn credit line or other borrowings takes no current

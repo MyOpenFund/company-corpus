@@ -92,16 +92,22 @@ Tag choices that still matter to a reader:
   A filer showing both lines with different values is flagged `conflict`, which here only reflects the
   dividends. `net_income_nci` is the NCI part, for reconciliation only.
 - **`net_income` fallback** (dictionary `fallback`, Marc 2026-12-22): for an annual period where
-  neither chain tag answers, `ProfitLoss − NetIncomeLossAttributableToNoncontrollingInterest`
-  from the latest filing carrying both, kept only when it agrees with
-  `EarningsPerShareBasic × WeightedAverageNumberOfSharesOutstandingBasic`
-  (+ `PreferredStockDividendsIncomeStatementImpact`, 0 when absent) of that same filing, within the
-  larger of 2% of the value (`relative_tolerance`) and 0.006 per share (`per_share_tolerance`, the
-  EPS rounding). The row is `derived` (`original_tag` `fallback:…`), never reported. No NCI line in
-  that filing, no EPS or shares, or a failed check: no value (an older filing never stands in for
-  the latest one). `ProfitLoss` alone is never used: measured on 757 filers it was wrong for 36% of
-  periods when NCI is tagged in other periods and 13.5% when it never is. Residual error of the
-  rule: see the PR and the TASK-59 ledger.
+  neither chain tag answers, `ProfitLoss − NetIncomeLossAttributableToNoncontrollingInterest` when
+  the latest vintages of `ProfitLoss`, the NCI line, `EarningsPerShareBasic` and
+  `WeightedAverageNumberOfSharesOutstandingBasic` all come from one filing. Kept only when:
+  - it agrees with EPS × shares (+ `PreferredStockDividendsIncomeStatementImpact`, 0 when absent)
+    within the larger of `relative_tolerance` × |value| (0) and `per_share_tolerance` × shares
+    (0.006, the EPS rounding);
+  - `ProfitLoss` alone does NOT agree: otherwise the check cannot tell a parent line filed under
+    `ProfitLoss` from a consolidated one (Smithfield FY2009 files its parent line there);
+  - the rounding allowance is at most `max_rounding_share` (5%) of the value (a near-zero EPS
+    admits anything: Great Lakes Dredge FY2012).
+
+  The row is `derived` (`original_tag` `fallback:…`), never reported; an older filing never stands
+  in for the latest one. `ProfitLoss` alone is never used: measured on 757 filers it was wrong for
+  36% of periods when NCI is tagged in other periods and 13.5% when it never is. Residual error on
+  periods that do report `NetIncomeLoss`: 2 of 1,384 (0.14%); on the periods it fills (no
+  `NetIncomeLoss`), not measurable: the 757-filer sample has none that passes.
 - `pretax_income` leaves out the domestic-only subtotal: for a multinational it would make the tax
   rate use domestic pretax income. Some filers tag only the domestic and foreign parts
   (`pretax_domestic`, `pretax_foreign`); their sum stands in for pretax income.
