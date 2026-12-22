@@ -12,7 +12,7 @@ import pytest
 
 from company_corpus.eu.documents import DOC_TYPES
 from company_corpus.eu.entities import Entity
-from company_corpus.eu.sources.oam_it import OneInfoIT, _core_name, _normalise, _year_utc
+from company_corpus.eu.sources.oam_it import OneInfoIT, _normalise, _split_legal_form, _year_utc
 
 FIX = Path(__file__).parent.parent / "fixtures" / "eu"
 
@@ -465,7 +465,7 @@ def test_every_recorded_issuer_is_found_by_its_legal_name():
     name does ("A2A S.P.A.")."""
     companies = json.loads((FIX / "it_companies.json").read_text())
     without_form = [r for r in companies
-                    if _core_name(_normalise(r["descrizione"])) == _normalise(r["descrizione"])]
+                    if _split_legal_form(_normalise(r["descrizione"]))[1] is None]
     assert len(without_form) >= 34
     for row in without_form:
         assert _found(companies, f"{row['descrizione'].strip()} S.P.A.") == ([row["ndg"]], [])
@@ -496,6 +496,30 @@ def test_only_the_legal_form_is_left_out(listed, legal):
     assert _found([{"ndg": 9, "descrizione": listed}], legal) == ([], ["resolve-no-match"])
 
 
+@pytest.mark.parametrize("listed,legal", [
+    ("ALFA S.P.A.", "ALFA S.R.L."),
+    ("ALFA S.R.L.", "ALFA SOCIETA' PER AZIONI"),
+    ("ALFA S.C.P.A.", "ALFA S.P.A."),
+    ("ALFA SPA", "ALFA S.A.P.A."),
+])
+def test_another_legal_form_is_another_company(listed, legal):
+    """"ALFA S.R.L." never receives the documents of the listed "ALFA S.P.A."."""
+    assert _found([{"ndg": 9, "descrizione": listed}], legal) == ([], ["resolve-no-match"])
+
+
+@pytest.mark.parametrize("one,other", [
+    ("ALFA S.P.A.", "ALFA SOCIETÀ PER AZIONI"),
+    ("ALFA SRL", "ALFA - SOCIETA' A RESPONSABILITA' LIMITATA"),
+    ("ALFA S.A.P.A.", "ALFA SOCIETA' IN ACCOMANDITA PER AZIONI"),
+    ("ALFA S.C.P.A.", "ALFA SOCIETA' COOPERATIVA PER AZIONI"),
+    ("ALFA S.C. A R.L.", "ALFA SOCIETA' COOPERATIVA A RESPONSABILITA' LIMITATA"),
+    ("ALFA S.C.R.L.", "ALFA S.C.A.R.L."),
+])
+def test_one_legal_form_has_several_spellings(one, other):
+    assert _found([{"ndg": 9, "descrizione": one}], other) == ([9], [])
+    assert _found([{"ndg": 9, "descrizione": other}], one) == ([9], [])
+
+
 def test_two_issuers_of_one_name_are_refused():
     """Never the last one of the list: the name does not say which issuer it is."""
     pair = [{"ndg": 1, "descrizione": "ALFA"}, {"ndg": 2, "descrizione": "ALFA S.R.L."}]
@@ -507,6 +531,7 @@ def test_two_issuers_of_one_name_are_refused():
 def test_the_full_legal_name_settles_two_issuers_of_one_core_name():
     pair = [{"ndg": 1, "descrizione": "ALFA S.P.A."}, {"ndg": 2, "descrizione": "ALFA S.R.L."}]
     assert _found(pair, "Alfa S.p.A.") == ([1], [])
+    assert _found(pair, "ALFA SOCIETA' PER AZIONI") == ([1], [])
     # The same issuer listed twice is one issuer.
     twice = [{"ndg": 1, "descrizione": "ALFA"}, {"ndg": 1, "descrizione": "ALFA S.P.A."}]
     assert _found(twice, "ALFA S.P.A.") == ([1], [])

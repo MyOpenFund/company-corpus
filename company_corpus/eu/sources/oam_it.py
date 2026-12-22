@@ -47,13 +47,20 @@ _MAX_RECORDS = 50_000
 
 _WS_RE = re.compile(r"\s+")
 
-# A trailing Italian legal form, abbreviated (dots and spaces optional) or in full.
+# The Italian legal forms, abbreviated (dots and spaces optional) or in full ("SOCIETA' " aside).
+_LIMITATA = r"A RESPONSABILIT(?:A['’]?|À) LIMITATA"
+_LEGAL_FORMS: tuple[tuple[str, str, str], ...] = (
+    ("SPA", r"S\.?\s?P\.?\s?A", r"PER AZIONI"),
+    ("SRL", r"S\.?\s?R\.?\s?L", _LIMITATA),
+    ("SAPA", r"S\.?\s?A\.?\s?P\.?\s?A", r"IN ACCOMANDITA PER AZIONI"),
+    ("SCPA", r"S\.?\s?C\.?\s?P\.?\s?A", r"COOPERATIVA PER AZIONI"),
+    ("SCRL", r"S\.?\s?C\.?\s?(?:A\.?\s?)?R\.?\s?L", rf"COOPERATIVA(?: {_LIMITATA})?"),
+)
+# One of them at the end of a normalised name; the group that matched names the form.
 _LEGAL_FORM_RE = re.compile(
     r"[\s,\-]+(?:"
-    r"S\.?\s?(?:P\.?\s?A|A\.?\s?P\.?\s?A|C\.?\s?P\.?\s?A|R\.?\s?L|C\.?\s?(?:A\.?\s?)?R\.?\s?L)"
-    r"|SOCIET(?:A['’]?|À) (?:(?:COOPERATIVA |IN ACCOMANDITA )?PER AZIONI"
-    r"|(?:COOPERATIVA )?A RESPONSABILIT(?:A['’]?|À) LIMITATA|COOPERATIVA)"
-    r")\.?$")
+    + "|".join(rf"(?P<{form}>{short}|SOCIET(?:A['’]?|À) {full})" for form, short, full in _LEGAL_FORMS)
+    + r")\.?$")
 
 
 def _normalise(name: str) -> str:
@@ -61,10 +68,12 @@ def _normalise(name: str) -> str:
     return _WS_RE.sub(" ", name).strip().upper()
 
 
-def _core_name(normalised: str) -> str:
-    """A normalised name without its trailing legal form: CONSOB lists most issuers under their
-    trade name ("A2A"), GLEIF gives the legal one ("A2A S.P.A.")."""
-    return _LEGAL_FORM_RE.sub("", normalised).rstrip(" .,-") or normalised
+def _split_legal_form(normalised: str) -> tuple[str, str | None]:
+    """(name without its trailing legal form, the form or None) of a normalised name: CONSOB
+    lists most issuers under their trade name ("A2A"), GLEIF gives the legal one ("A2A S.P.A.")."""
+    m = _LEGAL_FORM_RE.search(normalised)
+    core = (normalised[:m.start()] if m else normalised).rstrip(" .,-")
+    return core or normalised, m.lastgroup if m else None
 
 
 def _year_utc(epoch_seconds: int | float | None) -> str | None:
@@ -189,9 +198,10 @@ class OneInfoIT(OamSource):
             return None  # do NOT return []; caller must not cache this
 
     def _resolve_ndg(self, name: str) -> int | None:
-        """The ndg of the one listed issuer bearing ``name``, legal forms left out on both
-        sides. When several do, only the full legal name can settle it; otherwise none is
-        picked."""
+        """The ndg of the one listed issuer bearing ``name``, whether or not each side states
+        its legal form. Two different forms are two companies ("ALFA S.R.L." is not the listed
+        "ALFA S.P.A."). When several issuers bear the name, only the same form can settle it;
+        otherwise none is picked."""
         if self._companies is None:
             loaded = self._load_companies()
             if loaded is None:
@@ -200,29 +210,22 @@ class OneInfoIT(OamSource):
                 return None
             self._companies = loaded
 
-        key = _normalise(name)
-        core = _core_name(key)
-        matches = [(n, ndg) for n, ndg in self._companies if _core_name(n) == core]
-        ndgs = {ndg for _, ndg in matches}
-        if len(ndgs) > 1:
-            ndgs = {ndg for n, ndg in matches if n == key}
+        core, form = _split_legal_form(_normalise(name))
+        listed = [(n, ndg, _split_legal_form(n)) for n, ndg in self._companies]
+        matches = [(n, ndg, f) for n, ndg, (c, f) in listed if c == core]
+        several = len({ndg for _, ndg, _ in matches}) > 1
+        ndgs = {ndg for _, ndg, f in matches
+                if f == form or (not several and None in (f, form))}
         if len(ndgs) == 1:
             return ndgs.pop()
-        if matches:
-            self._record_error(
-                "resolve-ambiguous",
-                BASE + "/API/companies/documenti",
-                RuntimeError(f"ambiguous company match for {name!r}: {matches}"),
-            )
-        else:
-            self._record_error(
-                "resolve-no-match",
-                BASE + "/API/companies/documenti",
-                RuntimeError(
-                    f"no company match for {name!r} "
-                    f"(without its legal form: {core!r}) in 1Info company list"
-                ),
-            )
+        self._record_error(
+            "resolve-ambiguous" if several else "resolve-no-match",
+            BASE + "/API/companies/documenti",
+            RuntimeError(
+                f"no single company match for {name!r} in 1Info company list "
+                f"(same name, any legal form: {[(n, ndg) for n, ndg, _ in matches]})"
+            ),
+        )
         return None
 
     def _build_document(
