@@ -76,17 +76,6 @@ curated keys as the SEC pack to `ifrs-full` tags (e.g. `Revenue`,
 `attach_ttm_from_flat`) runs verbatim — the IFRS pack is a drop-in replacement for
 the US-GAAP pack.
 
-`total_debt` is `long_term_debt` (`LongtermBorrowings`) + `short_term_debt`
-(`ShorttermBorrowings`), or `Borrowings` alone when a filer has no `LongtermBorrowings`
-(it includes the current part, so nothing is added to it). **Known limit:** the current
-debt filed as `CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings` or
-`CurrentPortionOfLongtermBorrowings` is not read. A filing that carries one of them, without
-a `Borrowings` total, has no debt line, no `total_debt` and nothing derived from it, rather
-than figures that are too low (`xbrl.drop_partial_debt`).
-
-A test checks every tag of the pack against the element names of the official 2024-03-27
-taxonomy.
-
 ## Annual-only
 
 ESEF mandates structured iXBRL for **annual reports only**. Half-year reports are

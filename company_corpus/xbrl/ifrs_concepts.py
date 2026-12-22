@@ -3,9 +3,6 @@
 Same curated keys as the SEC pack (so the shared engine + derived metrics apply
 verbatim and US/EU issuers are comparable), mapped to ``ifrs-full`` tags. ``unit``
 is a kind marker only; the real currency is detected from the data per issuer.
-
-Every tag is an element of the official taxonomy (tests check it against the 2024-03-27 schema).
-Two current-debt tags are not read: see :func:`drop_partial_debt`.
 """
 from __future__ import annotations
 
@@ -50,9 +47,9 @@ IFRS_CONCEPTS: tuple[Concept, ...] = (
     Concept("liabilities", "Total liabilities", ("Liabilities",), True, "EUR"),
     Concept("liabilities_current", "Current liabilities", ("CurrentLiabilities",), True, "EUR"),
     Concept("payables", "Trade payables",
-            ("TradeAndOtherCurrentPayablesToTradeSuppliers", "TradeAndOtherCurrentPayables"), True, "EUR"),
-    Concept("long_term_debt", "Non-current borrowings", ("LongtermBorrowings", "Borrowings"), True, "EUR"),
-    Concept("short_term_debt", "Current borrowings", ("ShorttermBorrowings",), True, "EUR"),
+            ("CurrentTradePayables", "TradeAndOtherCurrentPayables"), True, "EUR"),
+    Concept("long_term_debt", "Non-current borrowings", ("NoncurrentBorrowings", "Borrowings"), True, "EUR"),
+    Concept("short_term_debt", "Current borrowings", ("CurrentBorrowings",), True, "EUR"),
     Concept("equity", "Equity (owners of parent)", ("EquityAttributableToOwnersOfParent", "Equity"), True, "EUR"),
     Concept("equity_total", "Total equity (incl. NCI)", ("Equity",), True, "EUR"),
     Concept("noncontrolling_interest", "Non-controlling interests", ("NoncontrollingInterests",), True, "EUR"),
@@ -62,16 +59,3 @@ IFRS_CONCEPTS: tuple[Concept, ...] = (
 )
 
 IFRS_CONCEPTS_BY_KEY = {c.key: c for c in IFRS_CONCEPTS}
-
-_UNREAD_CURRENT_DEBT = ("CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings",
-                        "CurrentPortionOfLongtermBorrowings")
-
-
-def drop_partial_debt(flat: dict[str, list[dict]]) -> dict[str, list[dict]]:
-    """``flat`` without the long-term and short-term borrowings of the filings that show current
-    debt under a tag the pack does not read: total debt would be too low, a gap is better. A
-    ``Borrowings`` total includes that part and stays."""
-    partial = {p["accn"] for tag in _UNREAD_CURRENT_DEBT for p in flat.get(tag, ())}
-    return {tag: [p for p in points if p["accn"] not in partial]
-            if tag in ("LongtermBorrowings", "ShorttermBorrowings") else points
-            for tag, points in flat.items()}

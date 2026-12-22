@@ -70,9 +70,9 @@
   <ifrs-full:Equity contextRef="ctx_instant" decimals="0" unitRef="DKK">600000</ifrs-full:Equity>
   <ifrs-full:Liabilities contextRef="ctx_instant" decimals="0" unitRef="DKK">400000</ifrs-full:Liabilities>
 
-  <!-- Borrowings: LongtermBorrowings -> long_term_debt; ShorttermBorrowings -> short_term_debt -->
-  <ifrs-full:LongtermBorrowings contextRef="ctx_instant" decimals="0" unitRef="DKK">300000</ifrs-full:LongtermBorrowings>
-  <ifrs-full:ShorttermBorrowings contextRef="ctx_instant" decimals="0" unitRef="DKK">100000</ifrs-full:ShorttermBorrowings>
+  <!-- Borrowings: NoncurrentBorrowings -> long_term_debt; CurrentBorrowings -> short_term_debt -->
+  <ifrs-full:NoncurrentBorrowings contextRef="ctx_instant" decimals="0" unitRef="DKK">300000</ifrs-full:NoncurrentBorrowings>
+  <ifrs-full:CurrentBorrowings contextRef="ctx_instant" decimals="0" unitRef="DKK">100000</ifrs-full:CurrentBorrowings>
   <ifrs-full:CashAndCashEquivalents contextRef="ctx_instant" decimals="0" unitRef="DKK">50000</ifrs-full:CashAndCashEquivalents>
 
   <!-- Dimensioned fact (Assets via equity component context) — parser must exclude this -->

@@ -319,11 +319,9 @@ _ROLLUP_LTD_TAGS: frozenset[str] = frozenset({
     "LongTermDebt", "LongTermDebtAndCapitalLeaseObligations", "Borrowings",
 })
 # The roll-up's OWN current tranche (a total current-debt line the roll-up already
-# subsumes): US-GAAP DebtCurrent, IFRS ShorttermBorrowings. When long_term_debt came
+# subsumes): US-GAAP DebtCurrent, IFRS CurrentBorrowings. When long_term_debt came
 # from a roll-up, a short_term_debt resolving to one of these is NOT added again.
-_ROLLUP_OWN_CURRENT_TAGS: frozenset[str] = frozenset({
-    "DebtCurrent", "CurrentBorrowings", "ShorttermBorrowings",
-})
+_ROLLUP_OWN_CURRENT_TAGS: frozenset[str] = frozenset({"DebtCurrent", "CurrentBorrowings"})
 
 # E-I3 (parent-vs-consolidated equity base). The `equity` and `net_income` concepts
 # are DEFINED on the parent-attributable base (owners of the parent). Both packs

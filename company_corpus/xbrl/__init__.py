@@ -12,13 +12,12 @@ layering leak:
 
 from __future__ import annotations
 
-from .ifrs_concepts import IFRS_CONCEPTS, IFRS_CONCEPTS_BY_KEY, drop_partial_debt
+from .ifrs_concepts import IFRS_CONCEPTS, IFRS_CONCEPTS_BY_KEY
 from .oim import flatten_oim_json, normalize_period, normalize_unit
 
 __all__ = [
     "IFRS_CONCEPTS",
     "IFRS_CONCEPTS_BY_KEY",
-    "drop_partial_debt",
     "flatten_oim_json",
     "normalize_period",
     "normalize_unit",
