@@ -21,11 +21,28 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 _SAMPLE_CAP = 5
+_SAMPLE_CHARS = 300
+_FATAL_CHARS = 500
+
+
+def clip(text: object, limit: int) -> str:
+    """`text` when it fits in `limit` characters, else its first whole words and " …".
+
+    Never the start of a word: an error often ends with the host, address or
+    path it could not reach, and half of one is still a detail, but no longer
+    one that a scan of the report can recognise. A text whose first word does
+    not fit gives "…"."""
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    words = re.match(r"(.*)[ \t\r\n]", text[:limit - 1], re.DOTALL)
+    return f"{words.group(1).rstrip()} …".lstrip() if words else "…"
 
 
 def _now() -> str:
@@ -47,7 +64,7 @@ class SourceStats:
         if truncated:
             self.truncated = True
         if len(self.error_samples) < _SAMPLE_CAP:
-            self.error_samples.append(str(msg)[:300])
+            self.error_samples.append(clip(msg, _SAMPLE_CHARS))
 
     def record_saved_counts(self, counts: dict) -> None:
         """Fold a storage.save_many-style {status: count} dict into the stats."""
@@ -99,7 +116,7 @@ class RunReport:
         """
         self.local_refusals += 1
         if len(self.local_refusal_samples) < _SAMPLE_CAP:
-            self.local_refusal_samples.append(str(msg)[:300])
+            self.local_refusal_samples.append(clip(msg, _SAMPLE_CHARS))
 
     def finish(self, fatal: str | None = None) -> int:
         self.finished_at = _now()
@@ -145,7 +162,7 @@ class RunReport:
             # Command-specific counters (e.g. store-batches per issuer); absent otherwise.
             d["details"] = self.details
         if self._fatal:
-            d["fatal"] = self._fatal[:500]
+            d["fatal"] = clip(self._fatal, _FATAL_CHARS)
         return d
 
     def write(self, path: str) -> None:

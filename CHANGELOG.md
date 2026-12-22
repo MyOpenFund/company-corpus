@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Error texts of a run report are cut between words** (300 characters for a sample, 500 for a
+  fatal), with " …" where they stop: a sample no longer ends with half of a host, an address or a
+  path.
 - **`debt_components` adds `LineOfCredit` and `OtherBorrowings`** (dictionary 2.3.0, Marc's
   ruling 2026-12-22). A sum holding a drawn credit line or other borrowings takes no current
   debt found only in a note (`SHORT_TERM_HOLDING_LINE_TAGS`), so it is not counted twice. BXP
