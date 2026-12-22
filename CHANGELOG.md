@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`debt_components` adds `LineOfCredit` and `OtherBorrowings`** (dictionary 2.3.0, Marc's
+  ruling 2026-12-22). A sum holding a drawn credit line or other borrowings takes no current
+  debt found only in a note (`SHORT_TERM_HOLDING_LINE_TAGS`), so it is not counted twice. BXP
+  FY2025 total debt 16,609 m (its term loans included).
+- **A sum reads the latest filing with a non-zero line.** A later 10-Q repeating only an undrawn
+  credit line no longer replaces the 10-K's debt lines (Urban Edge FY2025: 1,607 m, not 0); a sum
+  of zero lines only stays 0.
+
 Chantier 9 leftovers (dictionary 2.2.0; docs/FINANCIALS.md).
 
 - **`total_debt_incl_leases` counts finance leases once.** A finance-lease line is added only when

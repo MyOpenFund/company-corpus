@@ -43,7 +43,7 @@ summed or divided as if it were the functional currency.
 
 ## Curated concepts
 
-The curated line items are data, in two levels (dictionary version 2.2.0):
+The curated line items are data, in two levels (dictionary version 2.3.0):
 `company_corpus/concepts/concepts.json` holds the meaning of each concept (label, statement,
 instant, `kind` = `money`, `money/shares` or `shares`, `filed_before_period_end`, and the global
 tolerances), and one table per
@@ -107,12 +107,20 @@ Tag choices that still matter to a reader:
   lines on the face and the SG&A total only in a note gets the total (Applied Materials FY2025:
   1,768 m, not the G&A line's 910 m), flagged `conflict` since the G&A line differs. Its derived
   quarters pair a year and a year-to-date of one tag only (`quarters:mixed_tags` counts the others).
-- `debt_components` sums the debt lines of a balance sheet with no noncurrent debt figure (REITs):
-  `SeniorNotes`, `UnsecuredDebt`, `SecuredDebt`, `NotesPayable`, `NotesAndLoansPayable`,
-  `ConvertibleNotesPayable`, `LoansPayable`, `ConvertibleDebt`. `OtherBorrowings` is left out
-  (banks use it on unclassified balance sheets for borrowings whose place in total debt is not
-  settled), and so is `LineOfCredit` (a face line "credit facility and commercial paper" would
-  count the paper a second time when the paper is also tagged in a note).
+- `debt_components` sums the debt lines of a balance sheet with no noncurrent debt figure (REITs,
+  banks with an unclassified balance sheet): `SeniorNotes`, `UnsecuredDebt`, `SecuredDebt`,
+  `NotesPayable`, `NotesAndLoansPayable`, `ConvertibleNotesPayable`, `LoansPayable`,
+  `ConvertibleDebt`, `LineOfCredit`, `OtherBorrowings` (the last two decided by Marc, 2026-12-22).
+  When the sum holds a non-zero line of `SHORT_TERM_HOLDING_LINE_TAGS` (`LineOfCredit`,
+  `OtherBorrowings`) and no current debt line is on the balance sheet, current debt found only in
+  a note is not added: it is usually inside that line (Manhattan Bridge FY2025: line of credit
+  17.6 m on the face, short-term borrowings 6.2 m in a note; Western Alliance FY2025: borrowings
+  5,240 m on the face, short-term borrowings 3,848 m in a note). A note figure larger than the
+  whole sum is still added (it cannot be inside it). The cost: a real separate short-term figure
+  filed only in a note, smaller than the sum, is lost.
+- `interest_expense` keeps the statement order. Ford FY2020: its face line is filed only with a
+  dimension, so the plain `InterestExpenseDebt` fact (46 m, a note) answers, flagged `conflict`
+  against `InterestExpense` (5,051 m); decided by Marc, 2026-12-22.
 - `cash`: `Cash` counts only on the balance sheet. In a note it can be one part of a line that
   bundles cash and short-term investments.
 - `preferred_stock` prefers the carrying value (`PreferredStockIncludingAdditionalPaidInCapital`) over
@@ -129,7 +137,13 @@ For one concept and period, the candidates are the latest known value of each of
 by position (on the concept's statement, on another primary statement, elsewhere), then latest
 filing, then dictionary order. An entry with `rank: chain_first` (a `first` concept whose later tags
 are parts of the first one's figure; today only `sga_expense`) puts the dictionary order before
-all that; the default is `statement_first`. Each result carries:
+all that; the default is `statement_first`. A `sum` concept (`long_term_debt_lines`, `debt_components`) adds the
+balance-sheet lines of the latest filing that has a non-zero one: a later filing repeating only an
+undrawn credit line (0) does not replace the earlier sum (Urban Edge FY2025). With no non-zero line
+anywhere, the latest filing's zero sum stands (debt 0, not unknown), as before; a filer whose debt
+sits under tags outside the dictionary then reads as debt-free. Zero lines are left out of the
+sum's tags. Known limit: a later filing repeating only a non-zero part of the lines (a drawn
+credit line) still replaces the sum. Each result carries:
 
 | Field | Meaning |
 |---|---|

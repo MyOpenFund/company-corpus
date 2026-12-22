@@ -317,8 +317,9 @@ def test_bxp_total_debt_counts_its_lines_and_its_commercial_paper():
     (fy,) = [s for s in build_period_summaries(fx["facts"], company="b", company_current="b",
                                                statements=fx["statements"])
              if s.frequency == "annual" and s.period_end.isoformat() == "2025-12-31"]
-    assert fy.derived["total_debt"]["value"] == 4280067000 + 9806100000 + 976263000 + 750000000
-    assert "LineOfCredit" not in fy.values["debt_components"]["tag"]
+    # + term loans (OtherBorrowings) 797.1 and the undrawn line of credit 0 (Marc, 2026-12-22)
+    assert fy.derived["total_debt"]["value"] == 4280067000 + 9806100000 + 976263000 + 797053000 + 750000000
+    assert "LineOfCredit" not in fy.values["debt_components"]["tag"]     # undrawn: 0, no line
 
 
 def test_debt_holding_every_lease_still_has_a_total_with_leases():
@@ -332,3 +333,45 @@ def test_debt_holding_every_lease_still_has_a_total_with_leases():
 def test_no_lease_line_no_total_with_leases():
     out = compute_derived(_tagged(long_term_debt=(100, _LTD_LEASES)), debt_rule="concepts")
     assert "total_debt_incl_leases" not in out
+
+
+def _lines_tagged(on_statement, **kw):
+    out = _tagged(**kw)
+    for k in out:
+        out[k]["on_statement"] = k in on_statement
+    return out
+
+
+@pytest.mark.parametrize("on_statement, values, expected", [
+    # A credit line on the face and short-term debt only in a note: the note figure is most
+    # likely the drawn line itself (Manhattan Bridge FY2025), so it is not added.
+    ({"debt_components"}, dict(debt_components=(17601, "SecuredDebt+LineOfCredit"),
+                               short_term_debt=(6245, "ShortTermBorrowings")), 17601),
+    # The same note figure next to lines with no credit line is added, as before.
+    ({"debt_components"}, dict(debt_components=(17601, "SecuredDebt+NotesPayable"),
+                               short_term_debt=(6245, "ShortTermBorrowings")), 17601 + 6245),
+    # A bank's other borrowings hold its short-term borrowings (Western Alliance FY2025: 5,240 on
+    # the face, 3,848 of short-term borrowings in a note).
+    ({"debt_components"}, dict(debt_components=(5240, "OtherBorrowings"),
+                               short_term_debt=(3848, "ShortTermBorrowings")), 5240),
+    # A note figure larger than the whole sum cannot be inside it: added.
+    ({"debt_components"}, dict(debt_components=(1005, "SeniorNotes+OtherBorrowings"),
+                               short_term_debt=(3000, "ShortTermBorrowings")), 4005),
+    # A zero sum (an undrawn line only) is no drawn line: a note's figure is added.
+    ({"debt_components"}, dict(debt_components=(0, "LineOfCredit"),
+                               short_term_debt=(40, "ShortTermBorrowings")), 40),
+    # Short-term debt on the face next to a credit line is a separate line: added.
+    ({"debt_components", "short_term_debt"},
+     dict(debt_components=(14086, "SeniorNotes+LineOfCredit"), short_term_debt=(750, "CommercialPaper")),
+     14086 + 750),
+])
+def test_a_credit_line_does_not_take_short_term_debt_from_a_note(on_statement, values, expected):
+    out = compute_derived(_lines_tagged(on_statement, **values), debt_rule="concepts")
+    assert out["total_debt"]["value"] == expected
+
+
+def test_a_debt_free_filer_with_an_undrawn_line_keeps_its_net_cash():
+    values = _tagged(debt_components=(0, "LineOfCredit"), cash=500, operating_lease_noncurrent=80)
+    out = compute_derived(values, debt_rule="concepts")
+    assert out["total_debt"]["value"] == 0 and out["net_debt"]["value"] == -500
+    assert out["total_debt_incl_leases"]["value"] == 80

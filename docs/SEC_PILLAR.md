@@ -87,7 +87,7 @@ submission, then replace the primary/text with a structured summary.
 F1 reads the facts of every taxonomy namespace loaded by the concept dictionary (`us-gaap` and
 `ifrs-full`) plus `dei`; a foreign filer's IFRS facts are kept as filed, in its reporting currency.
 The dictionary is two-level (`concepts/concepts.json` for meanings, `concepts/tags/<table>.json` for
-each taxonomy's tags, version 2.2.0) and a concept and period is answered by one taxonomy only: see
+each taxonomy's tags, version 2.3.0) and a concept and period is answered by one taxonomy only: see
 [`FINANCIALS.md`](FINANCIALS.md#curated-concepts).
 
 Facts filed before their period ended: a fact whose filing day (read in New York) is before its

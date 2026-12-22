@@ -349,11 +349,39 @@ def test_applied_materials_sga_is_the_total_not_its_ga_line():
     assert millions(r) == 1768 and r["conflict"]
 
 
-def test_bxp_debt_lines_include_its_exchangeable_notes():
-    """FY2025 10-K: mortgage 4,280.1, senior 9,806.1, exchangeable 976.3 on the face. Its term
-    loans (``OtherBorrowings``, 797.1) and line of credit (``LineOfCredit``, 0) are not debt lines
-    here: a bank's other borrowings use the first tag, and a credit line shown with commercial
-    paper would count the paper twice."""
+def test_bxp_debt_lines_include_every_borrowing_on_its_face():
+    """FY2025 10-K: mortgage 4,280.1, senior 9,806.1, exchangeable 976.3 and term loans
+    (``OtherBorrowings``) 797.1 on the face; its line of credit is undrawn (0), so no line."""
     r = pick(selected("bxp"), "debt_components", "2025-12-31")
-    assert r["value"] == 4280067000 + 9806100000 + 976263000
-    assert r["original_tag"] == "us-gaap:SeniorNotes+us-gaap:SecuredDebt+us-gaap:ConvertibleDebt"
+    assert r["value"] == 4280067000 + 9806100000 + 976263000 + 797053000
+    assert r["original_tag"] == ("us-gaap:SeniorNotes+us-gaap:SecuredDebt+us-gaap:ConvertibleDebt"
+                                 "+us-gaap:OtherBorrowings")
+
+
+def test_a_later_filing_with_only_a_zero_line_does_not_replace_a_sum():
+    """Urban Edge FY2025: the 10-K shows mortgages 1,606.8 and an undrawn credit line 0; the
+    next 10-Q repeats only the credit line under a dictionary tag (its mortgages carry another)."""
+    k, q = (2026, 2, 11), (2026, 4, 29)
+    rows = _run([_fact("NotesAndLoansPayable", 1606774000, "K", k), _fact("LineOfCredit", 0, "K", k),
+                 _fact("LineOfCredit", 0, "Q", q)],
+                [_pos("NotesAndLoansPayable", "K", k), _pos("LineOfCredit", "K", k),
+                 _pos("LineOfCredit", "Q", q)])
+    (r,) = [r for r in rows if r["concept"] == "debt_components"]
+    assert r["value"] == 1606774000 and r["filing_ref"] == "K"
+
+
+def test_a_sum_of_zero_lines_only_is_zero_from_the_latest_filing():
+    """A debt-free filer showing only an undrawn credit line: debt 0, not unknown."""
+    k, q = (2026, 2, 11), (2026, 4, 29)
+    rows = _run([_fact("LineOfCredit", 0, "K", k), _fact("NotesPayable", 0, "Q", q)],
+                [_pos("LineOfCredit", "K", k), _pos("NotesPayable", "Q", q)])
+    (r,) = [r for r in rows if r["concept"] == "debt_components"]
+    assert r["value"] == 0 and r["filing_ref"] == "Q"
+
+
+def test_zero_lines_leave_the_sums_tags():
+    k = (2026, 2, 11)
+    rows = _run([_fact("SecuredDebt", 100, "K", k), _fact("LineOfCredit", 0, "K", k)],
+                [_pos("SecuredDebt", "K", k), _pos("LineOfCredit", "K", k)])
+    (r,) = [r for r in rows if r["concept"] == "debt_components"]
+    assert r["value"] == 100 and r["original_tag"] == "us-gaap:SecuredDebt"

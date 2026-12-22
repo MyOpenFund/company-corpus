@@ -33,7 +33,7 @@ def _second_table() -> dict:
 
 def test_the_packaged_dictionary_has_the_decided_shape():
     d = load_dictionary(("us_gaap",))
-    assert d.version == "2.2.0" and d.conflict_tolerance == 0.01 and d.restatement_tolerance == 0.5
+    assert d.version == "2.3.0" and d.conflict_tolerance == 0.01 and d.restatement_tolerance == 0.5
     assert len(d.concepts) == 71 and d.namespaces == ("us-gaap",)
     us = d.table("us-gaap")
     assert us.position_version_prefix == "us-gaap/" and len(us.entries) == 71
@@ -42,8 +42,8 @@ def test_the_packaged_dictionary_has_the_decided_shape():
     assert [k for k, e in us.entries.items() if e.on_several == "sum"] == [
         "long_term_debt_lines", "debt_components"]
     assert [k for k, e in us.entries.items() if e.rank == "chain_first"] == ["sga_expense"]
-    assert "us-gaap:ConvertibleDebt" in us.entries["debt_components"].tags
-    assert not {"us-gaap:LineOfCredit", "us-gaap:OtherBorrowings"} & set(us.entries["debt_components"].tags)
+    assert us.entries["debt_components"].tags[-3:] == (
+        "us-gaap:ConvertibleDebt", "us-gaap:LineOfCredit", "us-gaap:OtherBorrowings")
     assert us.entries["liabilities"].computed.total_tag == "us-gaap:LiabilitiesAndStockholdersEquity"
     assert "dei:EntityCommonStockSharesOutstanding" in us.entries["shares_outstanding"].tags
     assert d.concepts["eps_basic"].kind == "money/shares" and d.concepts["cash"].kind == "money"
@@ -138,7 +138,7 @@ def test_load_dictionary_rejects_a_bare_string():
 
 def test_only_declared_dividends_keep_a_fact_filed_before_its_period_ended():
     d = load_dictionary()
-    assert d.version == "2.2.0"
+    assert d.version == "2.3.0"
     keep = {k for k, c in d.concepts.items() if c.filed_before_period_end == "keep"}
     assert keep == {"dividends_per_share"}
     assert d.concepts["short_term_debt"].filed_before_period_end == "drop"

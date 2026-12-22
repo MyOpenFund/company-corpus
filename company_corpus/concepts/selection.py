@@ -18,7 +18,11 @@ Several taxonomies (one tag table each) share the selection. A position places a
 the latest filing with a candidate answers (on the same filing: the one on the statement, then table
 order), so a filer that changed taxonomy gets one row, never one per taxonomy. A sum concept's
 candidates are its statement lines (only those can be summed), so only they decide which taxonomy
-answers. A computed total reads the base concept in its own table's taxonomy only.
+answers. A sum reads the latest filing with a non-zero line: a zero line (an undrawn credit
+line) repeated alone by a later filing must not replace the earlier filing's sum. With no
+non-zero line in any filing, the latest filing's zero sum stands. Zero lines are left out of
+the sum's tags. Known limit: a later filing repeating only a non-zero part of the lines (a drawn
+credit line) still replaces the sum. A computed total reads the base concept in its own table's taxonomy only.
 
 A fact filed before its period ended (its ``known_at``, read as a date in the filing zone, before
 its ``valid_date``) is dropped for a concept whose ``filed_before_period_end`` rule is ``drop``,
@@ -236,12 +240,17 @@ picked AS (
 ),
 summed AS (
   SELECT concept, {_PERIOD}, any_value(period_start) AS period_start, sum(value) AS value,
-         any_value(unit) AS unit, string_agg(original_tag, '+' ORDER BY tag_rank) AS original_tag,
+         any_value(unit) AS unit,
+         coalesce(string_agg(original_tag, '+' ORDER BY tag_rank) FILTER (WHERE value <> 0),
+                  string_agg(original_tag, '+' ORDER BY tag_rank)) AS original_tag,
          filing_ref, any_value(source_doc_id) AS source_doc_id, known_at, 'derived' AS location,
          FALSE AS conflict, any_value(review_status) AS review_status, TRUE AS on_statement
   FROM (SELECT *, dense_rank() OVER (PARTITION BY concept, {_PERIOD}
-                                     ORDER BY known_at DESC, filing_ref DESC) AS filing_rank
-        FROM cands WHERE on_several = 'sum' AND tier = 0)
+                                     ORDER BY has_line DESC, known_at DESC, filing_ref DESC)
+                  AS filing_rank
+        FROM (SELECT *, bool_or(value <> 0) OVER (PARTITION BY concept, {_PERIOD}, filing_ref,
+                                                  known_at) AS has_line
+              FROM cands WHERE on_several = 'sum' AND tier = 0))
   WHERE filing_rank = 1
   GROUP BY concept, {_PERIOD}, filing_ref, known_at
 ){''.join(extra)}
