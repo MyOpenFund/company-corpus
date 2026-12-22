@@ -350,6 +350,13 @@ def _lines_tagged(on_statement, **kw):
     # The same note figure next to lines with no credit line is added, as before.
     ({"debt_components"}, dict(debt_components=(17601, "SecuredDebt+NotesPayable"),
                                short_term_debt=(6245, "ShortTermBorrowings")), 17601 + 6245),
+    # A bank's other borrowings hold its short-term borrowings (Western Alliance FY2025: 5,240 on
+    # the face, 3,848 of short-term borrowings in a note).
+    ({"debt_components"}, dict(debt_components=(5240, "OtherBorrowings"),
+                               short_term_debt=(3848, "ShortTermBorrowings")), 5240),
+    # A zero sum (an undrawn line only) is no drawn line: a note's figure is added.
+    ({"debt_components"}, dict(debt_components=(0, "LineOfCredit"),
+                               short_term_debt=(40, "ShortTermBorrowings")), 40),
     # Short-term debt on the face next to a credit line is a separate line: added.
     ({"debt_components", "short_term_debt"},
      dict(debt_components=(14086, "SeniorNotes+LineOfCredit"), short_term_debt=(750, "CommercialPaper")),
@@ -358,3 +365,10 @@ def _lines_tagged(on_statement, **kw):
 def test_a_credit_line_does_not_take_short_term_debt_from_a_note(on_statement, values, expected):
     out = compute_derived(_lines_tagged(on_statement, **values), debt_rule="concepts")
     assert out["total_debt"]["value"] == expected
+
+
+def test_a_debt_free_filer_with_an_undrawn_line_keeps_its_net_cash():
+    values = _tagged(debt_components=(0, "LineOfCredit"), cash=500, operating_lease_noncurrent=80)
+    out = compute_derived(values, debt_rule="concepts")
+    assert out["total_debt"]["value"] == 0 and out["net_debt"]["value"] == -500
+    assert out["total_debt_incl_leases"]["value"] == 80

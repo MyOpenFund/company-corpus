@@ -370,7 +370,18 @@ def test_a_later_filing_with_only_a_zero_line_does_not_replace_a_sum():
     assert r["value"] == 1606774000 and r["filing_ref"] == "K"
 
 
-def test_a_sum_of_zero_lines_only_gives_no_row():
+def test_a_sum_of_zero_lines_only_is_zero_from_the_latest_filing():
+    """A debt-free filer showing only an undrawn credit line: debt 0, not unknown."""
+    k, q = (2026, 2, 11), (2026, 4, 29)
+    rows = _run([_fact("LineOfCredit", 0, "K", k), _fact("NotesPayable", 0, "Q", q)],
+                [_pos("LineOfCredit", "K", k), _pos("NotesPayable", "Q", q)])
+    (r,) = [r for r in rows if r["concept"] == "debt_components"]
+    assert r["value"] == 0 and r["filing_ref"] == "Q"
+
+
+def test_zero_lines_leave_the_sums_tags():
     k = (2026, 2, 11)
-    rows = _run([_fact("LineOfCredit", 0, "K", k)], [_pos("LineOfCredit", "K", k)])
-    assert not [r for r in rows if r["concept"] == "debt_components"]
+    rows = _run([_fact("SecuredDebt", 100, "K", k), _fact("LineOfCredit", 0, "K", k)],
+                [_pos("SecuredDebt", "K", k), _pos("LineOfCredit", "K", k)])
+    (r,) = [r for r in rows if r["concept"] == "debt_components"]
+    assert r["value"] == 100 and r["original_tag"] == "us-gaap:SecuredDebt"

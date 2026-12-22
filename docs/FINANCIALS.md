@@ -111,10 +111,12 @@ Tag choices that still matter to a reader:
   banks with an unclassified balance sheet): `SeniorNotes`, `UnsecuredDebt`, `SecuredDebt`,
   `NotesPayable`, `NotesAndLoansPayable`, `ConvertibleNotesPayable`, `LoansPayable`,
   `ConvertibleDebt`, `LineOfCredit`, `OtherBorrowings` (the last two decided by Marc, 2026-12-22).
-  When the sum holds a tag of `CREDIT_LINE_TAGS` (`LineOfCredit`) and no current debt line is on
-  the balance sheet, current debt found only in a note is not added: it is usually the drawn line
-  itself (Manhattan Bridge FY2025: line of credit 17.6 m on the face, short-term borrowings 6.2 m
-  in a note).
+  When the sum holds a non-zero line of `SHORT_TERM_HOLDING_LINE_TAGS` (`LineOfCredit`,
+  `OtherBorrowings`) and no current debt line is on the balance sheet, current debt found only in
+  a note is not added: it is usually inside that line (Manhattan Bridge FY2025: line of credit
+  17.6 m on the face, short-term borrowings 6.2 m in a note; Western Alliance FY2025: borrowings
+  5,240 m on the face, short-term borrowings 3,848 m in a note). The cost: a real separate
+  short-term figure filed only in a note is lost.
 - `interest_expense` keeps the statement order. Ford FY2020: its face line is filed only with a
   dimension, so the plain `InterestExpenseDebt` fact (46 m, a note) answers, flagged `conflict`
   against `InterestExpense` (5,051 m); decided by Marc, 2026-12-22.
@@ -136,8 +138,10 @@ filing, then dictionary order. An entry with `rank: chain_first` (a `first` conc
 are parts of the first one's figure; today only `sga_expense`) puts the dictionary order before
 all that; the default is `statement_first`. A `sum` concept (`long_term_debt_lines`, `debt_components`) adds the
 balance-sheet lines of the latest filing that has a non-zero one: a later filing repeating only an
-undrawn credit line (0) does not replace the earlier sum (Urban Edge FY2025), and a sum of zero
-lines only gives no value. Each result carries:
+undrawn credit line (0) does not replace the earlier sum (Urban Edge FY2025). With no non-zero line
+anywhere, the latest filing's zero sum stands (debt 0, not unknown); zero lines are left out of
+the sum's tags. Known limit: a later filing repeating only a non-zero part of the lines (a drawn
+credit line) still replaces the sum. Each result carries:
 
 | Field | Meaning |
 |---|---|

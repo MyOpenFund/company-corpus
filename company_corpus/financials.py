@@ -437,9 +437,11 @@ def _parts(holds: bool) -> frozenset[str]:
 #: Summed debt lines (``debt_components``) holding one of these tags take no current debt found
 #: only in a note: a credit line on the face is usually the drawn line the note's short-term
 #: borrowings describe (Manhattan Bridge FY2025: line of credit 17.6 m on the face, short-term
-#: borrowings 6.2 m in a note), so adding it would count it twice. Current lines on the face
-#: are still added.
-CREDIT_LINE_TAGS: frozenset[str] = frozenset({"LineOfCredit"})
+#: borrowings 6.2 m in a note), and a bank's other borrowings hold its short-term borrowings
+#: (Western Alliance FY2025: 5,240 m on the face, 3,848 m of short-term borrowings in a note).
+#: Adding the note's figure would count it twice. Current lines on the face are still added, and
+#: a zero sum (an undrawn line only) holds nothing.
+SHORT_TERM_HOLDING_LINE_TAGS: frozenset[str] = frozenset({"LineOfCredit", "OtherBorrowings"})
 
 
 def _total_debt_from_concepts(values: dict[str, dict]) -> tuple[float | int | None, frozenset[str]]:
@@ -473,8 +475,9 @@ def _total_debt_from_concepts(values: dict[str, dict]) -> tuple[float | int | No
         if components is not None and (incl_current is None or components > incl_current):
             incl_current, incl_parts = components, frozenset()   # balance-sheet lines: no leases
             from_components = True
-    if from_components and not _current_on_statement(values) and any(
-            t in CREDIT_LINE_TAGS for t in (_src(values, "debt_components") or "").split("+")):
+    if from_components and incl_current and not _current_on_statement(values) and any(
+            t in SHORT_TERM_HOLDING_LINE_TAGS
+            for t in (_src(values, "debt_components") or "").split("+")):
         beyond = 0
     with_short_term = None if incl_current is None else incl_current + beyond
     if noncurrent and incl_current is not None and abs(incl_current - with_current) <= SAME_DEBT_TOLERANCE * with_current:
