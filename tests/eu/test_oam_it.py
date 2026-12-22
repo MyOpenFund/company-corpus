@@ -8,10 +8,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 
 from company_corpus.eu.documents import DOC_TYPES
 from company_corpus.eu.entities import Entity
-from company_corpus.eu.sources.oam_it import OneInfoIT, _normalise, _year_utc
+from company_corpus.eu.sources.oam_it import OneInfoIT, _core_name, _normalise, _year_utc
 
 FIX = Path(__file__).parent.parent / "fixtures" / "eu"
 
@@ -431,3 +432,81 @@ def test_unknown_categoria_maps_to_other():
     docs = src.discover(Entity(lei="L1", name="CO", country="IT"))
     assert docs
     assert docs[0].doc_type == "other"
+
+
+# -----------------------------------------------------------------------
+# Legal form: CONSOB lists trade names, GLEIF gives the legal name
+# -----------------------------------------------------------------------
+
+class _ListFetcher:
+    """Serves a company list; one document per issuer, whose id carries the ndg asked for."""
+
+    def __init__(self, companies):
+        self._companies = companies
+
+    def get_json(self, url, **_):
+        return self._companies
+
+    def post_json(self, url, body, **_):
+        (ndg,) = body["SearchFilter"]["emittente"]
+        data = [{"pdf": f"NDG{ndg}", "dataStoccaggio": 1774292357}] if "/API/Documenti" in url else []
+        return {"recordsFiltered": len(data), "data": data[body["start"]:]}
+
+
+def _found(companies, name):
+    """(ndg of the documents found, contexts of the errors recorded) for one entity name."""
+    src = OneInfoIT(fetcher=_ListFetcher(companies))
+    docs = src.discover(Entity(lei="L1", name=name, country="IT"))
+    return [int(d.native_meta["pdf"][3:]) for d in docs], [e["context"] for e in src.errors]
+
+
+def test_every_recorded_issuer_is_found_by_its_legal_name():
+    """The recorded CONSOB list: 34 of its 50 names carry no legal form ("A2A"), GLEIF's legal
+    name does ("A2A S.P.A.")."""
+    companies = json.loads((FIX / "it_companies.json").read_text())
+    without_form = [r for r in companies
+                    if _core_name(_normalise(r["descrizione"])) == _normalise(r["descrizione"])]
+    assert len(without_form) >= 34
+    for row in without_form:
+        assert _found(companies, f"{row['descrizione'].strip()} S.P.A.") == ([row["ndg"]], [])
+    for row in companies:  # a name listed with its form still matches itself
+        assert _found(companies, row["descrizione"]) == ([row["ndg"]], [])
+
+
+@pytest.mark.parametrize("listed,legal", [
+    ("A2A", "A2A S.P.A."),
+    ("ANIMA HOLDING SPA", "Anima Holding S.p.A."),
+    ("B.F. S.p.A", "B.F. SOCIETA' PER AZIONI"),
+    ("BANCA ALETTI & C", "BANCA ALETTI & C. S.P.A."),
+    ("ACEA S.p.A.", "ACEA"),
+    ("ASTM", "ASTM - SOCIETÀ PER AZIONI"),
+    ("BANCA POPOLARE DI SONDRIO", "BANCA POPOLARE DI SONDRIO, SOCIETA' COOPERATIVA PER AZIONI"),
+    ("Alba Private Equity", "ALBA PRIVATE EQUITY S.R.L."),
+])
+def test_the_legal_form_does_not_count_on_either_side(listed, legal):
+    assert _found([{"ndg": 9, "descrizione": listed}], legal) == ([9], [])
+
+
+@pytest.mark.parametrize("listed,legal", [
+    ("AEDES S.p.A.", "AEDES SIIQ S.P.A."),   # two issuers of the recorded list
+    ("ANIMA HOLDING SPA", "ANIMA S.P.A."),
+    ("GRUPPO SPA SERVIZI", "GRUPPO"),        # the form counts only at the end
+])
+def test_only_the_legal_form_is_left_out(listed, legal):
+    assert _found([{"ndg": 9, "descrizione": listed}], legal) == ([], ["resolve-no-match"])
+
+
+def test_two_issuers_of_one_name_are_refused():
+    """Never the last one of the list: the name does not say which issuer it is."""
+    pair = [{"ndg": 1, "descrizione": "ALFA"}, {"ndg": 2, "descrizione": "ALFA S.R.L."}]
+    assert _found(pair, "ALFA S.P.A.") == ([], ["resolve-ambiguous"])
+    twins = [{"ndg": 1, "descrizione": "ALFA S.P.A."}, {"ndg": 2, "descrizione": "Alfa  S.p.A."}]
+    assert _found(twins, "ALFA S.P.A.") == ([], ["resolve-ambiguous"])
+
+
+def test_the_full_legal_name_settles_two_issuers_of_one_core_name():
+    pair = [{"ndg": 1, "descrizione": "ALFA S.P.A."}, {"ndg": 2, "descrizione": "ALFA S.R.L."}]
+    assert _found(pair, "Alfa S.p.A.") == ([1], [])
+    # The same issuer listed twice is one issuer.
+    twice = [{"ndg": 1, "descrizione": "ALFA"}, {"ndg": 1, "descrizione": "ALFA S.P.A."}]
+    assert _found(twice, "ALFA S.P.A.") == ([1], [])

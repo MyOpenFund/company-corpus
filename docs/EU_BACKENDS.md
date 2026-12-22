@@ -49,7 +49,8 @@ links are session-bound with no stable URL, so it **captures the bytes at discov
 
 ### 🇮🇹 `OneInfoIT` — CONSOB 1Info
 Unauthenticated JSON REST at `consob.1info.it/PORTALE1INFO`. name → `ndg` via
-`/API/companies/documenti`, then POST `/API/Documenti` + `/API/Comunicati`
+`/API/companies/documenti` (exact name, Italian legal form left out on both sides:
+CONSOB mostly lists trade names; two issuers left with one name are refused), then POST `/API/Documenti` + `/API/Comunicati`
 **paginated to exhaustivity** (`length=200` is silently truncated by the server, so
 walk `start` to `recordsFiltered`). Downloads at the **site ROOT**
 `consob.1info.it/PdfViewer/PdfShow.aspx` (under `/PORTALE1INFO` it 404s); ESEF zip

@@ -47,10 +47,24 @@ _MAX_RECORDS = 50_000
 
 _WS_RE = re.compile(r"\s+")
 
+# A trailing Italian legal form, abbreviated (dots and spaces optional) or in full.
+_LEGAL_FORM_RE = re.compile(
+    r"[\s,\-]+(?:"
+    r"S\.?\s?(?:P\.?\s?A|A\.?\s?P\.?\s?A|C\.?\s?P\.?\s?A|R\.?\s?L|C\.?\s?(?:A\.?\s?)?R\.?\s?L)"
+    r"|SOCIET(?:A['’]?|À) (?:(?:COOPERATIVA |IN ACCOMANDITA )?PER AZIONI"
+    r"|(?:COOPERATIVA )?A RESPONSABILIT(?:A['’]?|À) LIMITATA|COOPERATIVA)"
+    r")\.?$")
+
 
 def _normalise(name: str) -> str:
     """Collapse whitespace and uppercase — matches stray-spaced descrizioni."""
     return _WS_RE.sub(" ", name).strip().upper()
+
+
+def _core_name(normalised: str) -> str:
+    """A normalised name without its trailing legal form: CONSOB lists most issuers under their
+    trade name ("A2A"), GLEIF gives the legal one ("A2A S.P.A.")."""
+    return _LEGAL_FORM_RE.sub("", normalised).rstrip(" .,-") or normalised
 
 
 def _year_utc(epoch_seconds: int | float | None) -> str | None:
@@ -81,7 +95,7 @@ class OneInfoIT(OamSource):
 
     def __init__(self, fetcher=None, config=None):
         super().__init__(fetcher=fetcher, config=config)
-        self._companies: dict[str, int] | None = None  # normalised_name -> ndg
+        self._companies: list[tuple[str, int]] | None = None  # (normalised name, ndg)
 
     # ------------------------------------------------------------------
     # Public API
@@ -158,23 +172,26 @@ class OneInfoIT(OamSource):
     # Internals
     # ------------------------------------------------------------------
 
-    def _load_companies(self) -> dict[str, int] | None:
-        """Load the name->ndg map.  Returns None (not {}) on failure so the caller
+    def _load_companies(self) -> list[tuple[str, int]] | None:
+        """Load the (name, ndg) list.  Returns None (not []) on failure so the caller
         knows not to cache the result — a transient error must not permanently silence
         every subsequent entity."""
         url = BASE + "/API/companies/documenti"
         try:
             rows = self.fetcher.get_json(url)
-            return {
-                _normalise(r["descrizione"]): r["ndg"]
+            return [
+                (_normalise(r["descrizione"]), r["ndg"])
                 for r in rows
                 if r.get("descrizione") and r.get("ndg") is not None
-            }
+            ]
         except Exception as exc:  # noqa: BLE001
             self._record_error("companies", url, exc)
-            return None  # do NOT return {}; caller must not cache this
+            return None  # do NOT return []; caller must not cache this
 
     def _resolve_ndg(self, name: str) -> int | None:
+        """The ndg of the one listed issuer bearing ``name``, legal forms left out on both
+        sides. When several do, only the full legal name can settle it; otherwise none is
+        picked."""
         if self._companies is None:
             loaded = self._load_companies()
             if loaded is None:
@@ -184,17 +201,29 @@ class OneInfoIT(OamSource):
             self._companies = loaded
 
         key = _normalise(name)
-        ndg = self._companies.get(key)
-        if ndg is None:
+        core = _core_name(key)
+        matches = [(n, ndg) for n, ndg in self._companies if _core_name(n) == core]
+        ndgs = {ndg for _, ndg in matches}
+        if len(ndgs) > 1:
+            ndgs = {ndg for n, ndg in matches if n == key}
+        if len(ndgs) == 1:
+            return ndgs.pop()
+        if matches:
+            self._record_error(
+                "resolve-ambiguous",
+                BASE + "/API/companies/documenti",
+                RuntimeError(f"ambiguous company match for {name!r}: {matches}"),
+            )
+        else:
             self._record_error(
                 "resolve-no-match",
                 BASE + "/API/companies/documenti",
                 RuntimeError(
                     f"no company match for {name!r} "
-                    f"(normalised {key!r}) in 1Info company list"
+                    f"(without its legal form: {core!r}) in 1Info company list"
                 ),
             )
-        return ndg
+        return None
 
     def _build_document(
         self,
