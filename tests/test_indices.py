@@ -64,6 +64,8 @@ _REAL_CHANGES = [
     ("October 6, 2026", "", "", "CTVA", "Corteva"),
     ("October 1, 2026", "VYLR", "Vylor", "", ""),
     ("November 1, 2022", "ACGL", "Arch Capital Group", "TWTR", "Twitter"),
+    ("January 10, 2022", "WTW", "Willis Towers Watson", "WLTW", "Willis Towers Watson"),
+    ("June 7, 2019", "BMS", "Bemis", "MAT", "Mattel"),
     ("February 28, 2017", "INCY", "Incyte", "SE", "Spectra Energy"),
     ("July 1, 2016", "ALB", "Albemarle Corporation", "TE", "TECO Energy"),
     ("December 23, 2013", "FB", "Facebook", "TER", "Teradyne"),
@@ -180,6 +182,52 @@ def test_removed_member_takes_the_cik_of_its_ticker_only_under_its_own_name(make
     assert {"SE", "TE", "FB", "TWTR"} <= set(unresolved)
 
 
+@pytest.mark.parametrize("title, cik", [
+    ("MATTEL INC /DE/", "0000063276"),
+    ("MATTEL INC/NEW/", "0000063276"),
+    ("MATTEL INC", "0000063276"),
+    ("Materion Holdings Inc /DE/", ""),   # another company under the same ticker
+    ("MATTEL HOLDINGS INC /DE/", ""),     # the tag goes, the rest of the name still counts
+    ("MATTEL /DE/ FUNDING CORP", ""),     # only a tag at the end is a tag
+    ("/DE/", ""),
+])
+def test_edgar_tag_after_the_name_is_not_part_of_it(make_fetcher, title, cik):
+    fetcher = make_fetcher({
+        "List_of_S": REAL_LIST_HTML, "Historical_components": REAL_CHANGES_HTML,
+        "company_tickers.json": {"0": {"cik_str": 63276, "ticker": "MAT", "title": title}}})
+    issuers, _, _ = issuers_from_sp500(fetcher)
+    assert {i.ticker: i.cik for i in issuers}["MAT"] == cik
+
+
+def test_a_member_that_changed_ticker_is_saved_once_and_current(make_fetcher, config):
+    """FB sorts before META and WLTW before WTW, and the name tier gives each pair one CIK:
+    the row of the older ticker must not push today's member out of the file."""
+    today = [("GOOGL", "Alphabet Inc. (Class A)", "0001652044"),
+             ("GOOG", "Alphabet Inc. (Class C)", "0001652044"),
+             ("META", "Meta Platforms", "0001326801"),
+             ("WTW", "Willis Towers Watson", "0001140536")]
+    rows = "".join(f"<tr><td>{t}</td><td>{n}</td><td></td><td></td><td></td><td></td>"
+                   f"<td>{c}</td><td></td></tr>" for t, n, c in today)
+    page = REAL_LIST_HTML.replace("</tbody>", rows + "</tbody>", 1)
+    fetcher = make_fetcher({"List_of_S": page, "Historical_components": REAL_CHANGES_HTML,
+                            "company_tickers.json": REAL_TICKERS})
+    issuers, changes, _ = issuers_from_sp500(fetcher, name_index={
+        "FACEBOOK": {"0001326801"}, "WILLIS TOWERS WATSON": {"0001140536"}})
+    assert {i.ticker: i.cik for i in issuers}["FB"] == "0001326801"   # the two rows do meet
+
+    uni = Universe(config)
+    uni.save("sp500", issuers)
+    saved = uni.load("sp500")
+    ciks = [i.cik for i in saved if i.cik]
+    assert len(ciks) == len(set(ciks))
+    assert {i.cik for i in saved if i.last_seen == "current"} == {
+        c["cik"] for c in sp500_current(fetcher)}
+    tickers = {i.ticker for i in saved}
+    assert {"META", "WTW", "GOOG"} <= tickers and not {"FB", "WLTW", "GOOGL"} & tickers
+    # What the older ticker's row said is still in the changes written next to the universe.
+    assert "2013-12-23" in {c["date"] for c in changes if c["added"] == "FB"}
+
+
 def test_current_member_without_a_cik_still_resolves_by_ticker(make_fetcher):
     """Membership and the ticker map are both of today, so the symbol is enough."""
     page = LIST_HTML.replace("<td>320193</td>", "<td></td>")
@@ -239,3 +287,14 @@ def test_snapshot_does_not_replace_a_file_that_holds_removed_members(
     for _ in range(2):
         assert _build(monkeypatch, tmp_path, fetcher, "--current-only", "--name", "sp500_now") == 0
     assert [i.ticker for i in uni.load("sp500_now")] == ["MMM", "BRK-B"]
+
+
+@pytest.mark.parametrize("damage", ['{"cik": "0000320193", "tick', "[1, 2]\n", '{"cik": "n/a"}\n'])
+def test_a_damaged_file_is_named_and_not_replaced(
+        monkeypatch, tmp_path, make_fetcher, capsys, damage):
+    path = _old_union(tmp_path).path("sp500")
+    path.write_text(damage, encoding="utf-8")
+    assert _build(monkeypatch, tmp_path, _real_fetcher(make_fetcher), "--since", "2010") != 0
+    assert path.read_text(encoding="utf-8") == damage
+    err = capsys.readouterr().err
+    assert str(path) in err and "cannot be read" in err

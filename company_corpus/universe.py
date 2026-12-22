@@ -12,6 +12,7 @@ JSONL under ``data/universe/<name>.jsonl`` and committed to the repo.
 from __future__ import annotations
 
 import json
+import re
 import warnings
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
@@ -24,6 +25,9 @@ from .naming import canonical_name, name_as_of, parse_former_names
 from .storage import _atomic_write_text
 
 COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+
+#: The state or status tag EDGAR may put at the end of a name: ``/DE/``, ``/NEW/``.
+_EDGAR_TAG = re.compile(r"/[A-Z]{2,3}/\s*\Z")
 
 
 @dataclass(frozen=True)
@@ -648,8 +652,9 @@ def issuers_from_sp500(
             name = canonical_name(m["company"])
             # Spectra Energy left as "SE", which is Sea Ltd today; TECO Energy as "TE", now
             # T1 Energy: the whole name must match, not one word of it (``_names_match``).
-            if holder and (m["last_seen"] == "current"
-                           or (name and name == canonical_name(holder.company))):
+            # Only the tag EDGAR adds after a name goes first ("MATTEL INC /DE/").
+            if holder and (m["last_seen"] == "current" or (
+                    name and name == canonical_name(_EDGAR_TAG.sub("", holder.company)))):
                 m["cik"] = holder.cik
 
     # Capture members still without a CIK before the name tier runs, so that
@@ -688,12 +693,18 @@ class Universe:
 
     def save(self, name: str, issuers: Iterable[Issuer]) -> Path:
         # De-duplicate by CIK when present, else by ticker (unresolved members),
-        # preserving order.
+        # preserving order: the first row of a CIK stays, unless another one is a current
+        # index member. FB sorts before META and has its CIK: META's row is the one kept.
+        # The older ticker then has no row and its dates are not merged into the kept one
+        # (META has no ``first_seen``); for the S&P 500 they stay under that ticker in
+        # ``<name>_changes.jsonl``, written next to this file.
+        issuers = list(issuers)
+        current = {i.cik for i in issuers if i.cik and i.last_seen == "current"}
         seen: set[str] = set()
         rows: list[str] = []
         for issuer in issuers:
             key = issuer.cik or f"ticker:{issuer.ticker}"
-            if key in seen:
+            if key in seen or (issuer.cik in current and issuer.last_seen != "current"):
                 continue
             seen.add(key)
             rows.append(json.dumps(asdict(issuer), ensure_ascii=False) + "\n")

@@ -239,7 +239,8 @@ Current members get CIKs. A removed one gets a CIK only on its name: from the SE
 map when today's holder of the ticker bears the same name (tickers are reused), else from
 the name tier below; the others are kept with `cik=""` and reported. A build without any
 removed member (`--current-only`) does not replace a file that holds some: give it another
-`--name`.
+`--name`. The file has one row per CIK: a member that changed ticker (FB, now META) keeps
+its current row, and the older ticker's dates stay in `<name>_changes.jsonl`.
 Russell 1000 / Nasdaq-100 have no open dated source (unsupported). (`--index` is a
 deprecated alias.)
 
