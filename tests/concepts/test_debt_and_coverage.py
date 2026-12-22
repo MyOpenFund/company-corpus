@@ -354,6 +354,9 @@ def _lines_tagged(on_statement, **kw):
     # the face, 3,848 of short-term borrowings in a note).
     ({"debt_components"}, dict(debt_components=(5240, "OtherBorrowings"),
                                short_term_debt=(3848, "ShortTermBorrowings")), 5240),
+    # A note figure larger than the whole sum cannot be inside it: added.
+    ({"debt_components"}, dict(debt_components=(1005, "SeniorNotes+OtherBorrowings"),
+                               short_term_debt=(3000, "ShortTermBorrowings")), 4005),
     # A zero sum (an undrawn line only) is no drawn line: a note's figure is added.
     ({"debt_components"}, dict(debt_components=(0, "LineOfCredit"),
                                short_term_debt=(40, "ShortTermBorrowings")), 40),
