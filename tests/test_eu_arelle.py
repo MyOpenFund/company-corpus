@@ -126,3 +126,37 @@ def test_tls_cert_check_stays_on_when_verify_tls_true(monkeypatch, tmp_path):
     assert cntlr_off.webCache.noCertificateCheck is True, (
         "noCertificateCheck must be True when verify_tls=False"
     )
+
+
+def test_oim_from_esef_zip_declares_the_namespace_of_each_prefix(monkeypatch, tmp_path):
+    """``flatten_oim_json`` tells the IFRS facts from the issuer's own by the declared namespace:
+    the bridge must declare them as filings.xbrl.org does, whatever prefix the report uses."""
+    import sys
+    import types
+    import zipfile
+    from datetime import datetime
+    from types import SimpleNamespace as NS
+
+    from company_corpus.xbrl import flatten_oim_json
+
+    def fact(prefix, uri, value):
+        ctx = NS(isInstantPeriod=False, isStartEndPeriod=True, qnameDims={},
+                 startDatetime=datetime(2024, 1, 1), endDatetime=datetime(2025, 1, 1))
+        return NS(qname=NS(prefix=prefix, localName="Revenue", namespaceURI=uri), context=ctx,
+                  isNil=False, unit=NS(measures=(["iso4217:EUR"], [])), value=value, decimals="-3")
+
+    model = NS(close=lambda: None, facts=[
+        fact("acme", "http://acme.example/2024", 750),
+        fact("ifrs", "https://xbrl.ifrs.org/taxonomy/2022-03-24/ifrs-full", 10_000)])
+    arelle = types.ModuleType("arelle")
+    arelle.Cntlr = types.ModuleType("arelle.Cntlr")
+    monkeypatch.setitem(sys.modules, "arelle", arelle)
+    monkeypatch.setitem(sys.modules, "arelle.Cntlr", arelle.Cntlr)
+    path = tmp_path / "x.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("issuer/reports/a.xhtml", "<html/>")
+
+    oim = arelle_esef.oim_from_esef_zip(
+        str(path), cntlr=NS(modelManager=NS(load=lambda p: model)))
+    flat = flatten_oim_json(oim, filed="2025-04-01", form="annual_report", accn="d1")
+    assert [p["val"] for p in flat["Revenue"]] == [10_000]

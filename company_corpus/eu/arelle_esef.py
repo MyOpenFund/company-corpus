@@ -51,6 +51,7 @@ def oim_from_esef_zip(zip_path: str, *, cntlr=None, config=None) -> dict:
         if model is None or not getattr(model, "facts", None):
             raise ValueError(f"Arelle parsed no facts from {zip_path}")
         facts: dict[str, dict] = {}
+        namespaces: dict[str, str] = {}
         for i, f in enumerate(model.facts):
             q, ctx = f.qname, f.context
             if q is None or ctx is None or getattr(f, "isNil", False):
@@ -62,6 +63,7 @@ def oim_from_esef_zip(zip_path: str, *, cntlr=None, config=None) -> dict:
             else:
                 continue
             concept = f"{q.prefix}:{q.localName}" if q.prefix else q.localName  # flatten strips the prefix
+            namespaces[q.prefix or ""] = q.namespaceURI  # flatten keeps the ifrs-full facts by it
             dims: dict = {"concept": concept, "period": period}
             if f.unit is not None and f.unit.measures and f.unit.measures[0]:
                 num = str(f.unit.measures[0][0])
@@ -70,7 +72,7 @@ def oim_from_esef_zip(zip_path: str, *, cntlr=None, config=None) -> dict:
             for dq in getattr(ctx, "qnameDims", {}) or {}:          # segment dims -> flatten drops these facts
                 dims[str(dq)] = "segment"
             facts[f"f{i}"] = {"value": str(f.value), "decimals": f.decimals, "dimensions": dims}
-        return {"documentInfo": {"documentType": _OIM_DOCTYPE}, "facts": facts}
+        return {"documentInfo": {"documentType": _OIM_DOCTYPE, "namespaces": namespaces}, "facts": facts}
     finally:
         if model is not None:
             model.close()

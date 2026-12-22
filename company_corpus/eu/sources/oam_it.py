@@ -47,10 +47,33 @@ _MAX_RECORDS = 50_000
 
 _WS_RE = re.compile(r"\s+")
 
+# The Italian legal forms, abbreviated (dots and spaces optional) or in full ("SOCIETA' " aside).
+_LIMITATA = r"A RESPONSABILIT(?:A['’]?|À) LIMITATA"
+_LEGAL_FORMS: tuple[tuple[str, str, str], ...] = (
+    ("SPA", r"S\.?\s?P\.?\s?A", r"PER AZIONI"),
+    ("SRL", r"S\.?\s?R\.?\s?L", _LIMITATA),
+    ("SAPA", r"S\.?\s?A\.?\s?P\.?\s?A", r"IN ACCOMANDITA PER AZIONI"),
+    ("SCPA", r"S\.?\s?C\.?\s?P\.?\s?A", r"COOPERATIVA PER AZIONI"),
+    ("SCRL", r"S\.?\s?C\.?\s?(?:A\.?\s?)?R\.?\s?L", rf"COOPERATIVA(?: {_LIMITATA})?"),
+)
+# One of them at the end of a normalised name; the group that matched names the form.
+_LEGAL_FORM_RE = re.compile(
+    r"[\s,\-]+(?:"
+    + "|".join(rf"(?P<{form}>{short}|SOCIET(?:A['’]?|À) {full})" for form, short, full in _LEGAL_FORMS)
+    + r")\.?$")
+
 
 def _normalise(name: str) -> str:
     """Collapse whitespace and uppercase — matches stray-spaced descrizioni."""
     return _WS_RE.sub(" ", name).strip().upper()
+
+
+def _split_legal_form(normalised: str) -> tuple[str, str | None]:
+    """(name without its trailing legal form, the form or None) of a normalised name: CONSOB
+    lists most issuers under their trade name ("A2A"), GLEIF gives the legal one ("A2A S.P.A.")."""
+    m = _LEGAL_FORM_RE.search(normalised)
+    core = (normalised[:m.start()] if m else normalised).rstrip(" .,-")
+    return core or normalised, m.lastgroup if m else None
 
 
 def _year_utc(epoch_seconds: int | float | None) -> str | None:
@@ -81,7 +104,7 @@ class OneInfoIT(OamSource):
 
     def __init__(self, fetcher=None, config=None):
         super().__init__(fetcher=fetcher, config=config)
-        self._companies: dict[str, int] | None = None  # normalised_name -> ndg
+        self._companies: list[tuple[str, int]] | None = None  # (normalised name, ndg)
 
     # ------------------------------------------------------------------
     # Public API
@@ -143,7 +166,7 @@ class OneInfoIT(OamSource):
                 break
             if start >= _MAX_RECORDS:
                 self._record_error(
-                    "discover",
+                    "truncated",
                     f"{url}?start={start}",
                     RuntimeError(
                         f"pagination hit the {_MAX_RECORDS}-record cap "
@@ -158,23 +181,27 @@ class OneInfoIT(OamSource):
     # Internals
     # ------------------------------------------------------------------
 
-    def _load_companies(self) -> dict[str, int] | None:
-        """Load the name->ndg map.  Returns None (not {}) on failure so the caller
+    def _load_companies(self) -> list[tuple[str, int]] | None:
+        """Load the (name, ndg) list.  Returns None (not []) on failure so the caller
         knows not to cache the result — a transient error must not permanently silence
         every subsequent entity."""
         url = BASE + "/API/companies/documenti"
         try:
             rows = self.fetcher.get_json(url)
-            return {
-                _normalise(r["descrizione"]): r["ndg"]
+            return [
+                (_normalise(r["descrizione"]), r["ndg"])
                 for r in rows
                 if r.get("descrizione") and r.get("ndg") is not None
-            }
+            ]
         except Exception as exc:  # noqa: BLE001
             self._record_error("companies", url, exc)
-            return None  # do NOT return {}; caller must not cache this
+            return None  # do NOT return []; caller must not cache this
 
     def _resolve_ndg(self, name: str) -> int | None:
+        """The ndg of the one listed issuer bearing ``name``, whether or not each side states
+        its legal form. Two different forms are two companies ("ALFA S.R.L." is not the listed
+        "ALFA S.P.A."). When several issuers bear the name, only the same form can settle it;
+        otherwise none is picked."""
         if self._companies is None:
             loaded = self._load_companies()
             if loaded is None:
@@ -183,18 +210,23 @@ class OneInfoIT(OamSource):
                 return None
             self._companies = loaded
 
-        key = _normalise(name)
-        ndg = self._companies.get(key)
-        if ndg is None:
-            self._record_error(
-                "resolve-no-match",
-                BASE + "/API/companies/documenti",
-                RuntimeError(
-                    f"no company match for {name!r} "
-                    f"(normalised {key!r}) in 1Info company list"
-                ),
-            )
-        return ndg
+        core, form = _split_legal_form(_normalise(name))
+        listed = [(n, ndg, _split_legal_form(n)) for n, ndg in self._companies]
+        matches = [(n, ndg, f) for n, ndg, (c, f) in listed if c == core]
+        several = len({ndg for _, ndg, _ in matches}) > 1
+        ndgs = {ndg for _, ndg, f in matches
+                if f == form or (not several and None in (f, form))}
+        if len(ndgs) == 1:
+            return ndgs.pop()
+        self._record_error(
+            "resolve-ambiguous" if several else "resolve-no-match",
+            BASE + "/API/companies/documenti",
+            RuntimeError(
+                f"no single company match for {name!r} in 1Info company list "
+                f"(same name, any legal form: {[(n, ndg) for n, ndg, _ in matches]})"
+            ),
+        )
+        return None
 
     def _build_document(
         self,

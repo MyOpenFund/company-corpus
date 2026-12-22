@@ -20,6 +20,8 @@ Virk/ERST (``distribution.virk.dk`` -> ``regnskaber.virk.dk``):
 """
 from pathlib import Path
 
+import pytest
+
 from company_corpus.registers.dk_fsa_xbrl import parse_fsa_facts
 from company_corpus.registers.concepts_dk import map_fsa_facts
 
@@ -512,6 +514,78 @@ def test_ri2_dk_esef_producer_does_not_emit_unbalanced_as_ok(tmp_path):
     assert jsonl_files == [], (
         f"Expected no JSONL for unbalanced entity, found: {jsonl_files}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Minority interests: the balance closes on TOTAL equity
+# ---------------------------------------------------------------------------
+
+def _esef_balance_xml(*balance, period="2024-12-31") -> bytes:
+    """A Virk ESEF instance with one balance sheet: (ifrs-full name, DKK million) pairs."""
+    facts = "".join(
+        f'<ifrs-full:{name} contextRef="c" decimals="-6" unitRef="DKK">{value}000000</ifrs-full:{name}>'
+        for name, value in balance)
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance"
+    xmlns:ifrs-full="https://xbrl.ifrs.org/taxonomy/2022-03-24/ifrs-full"
+    xmlns:iso4217="http://www.xbrl.org/2003/iso4217">
+  <xbrli:context id="c"><xbrli:entity>
+    <xbrli:identifier scheme="http://standards.iso.org/iso/17442">5299001O0WJQYB5GYZ19</xbrli:identifier>
+  </xbrli:entity><xbrli:period><xbrli:instant>{period}</xbrli:instant></xbrli:period></xbrli:context>
+  <xbrli:context id="d"><xbrli:entity>
+    <xbrli:identifier scheme="http://standards.iso.org/iso/17442">5299001O0WJQYB5GYZ19</xbrli:identifier>
+  </xbrli:entity><xbrli:period><xbrli:startDate>{period[:4]}-01-01</xbrli:startDate>
+    <xbrli:endDate>{period}</xbrli:endDate></xbrli:period></xbrli:context>
+  <xbrli:unit id="DKK"><xbrli:measure>iso4217:DKK</xbrli:measure></xbrli:unit>
+  <ifrs-full:Revenue contextRef="d" decimals="-6" unitRef="DKK">75011000000</ifrs-full:Revenue>
+  {facts}
+</xbrli:xbrl>""".encode()
+
+
+def _build_dk(tmp_path, xml: bytes):
+    """(summary, coverage row, rows written) of ``build_dk_financials_from_files`` on one file."""
+    import warnings
+
+    path = tmp_path / "5299001O0WJQYB5GYZ19-2024-12-31-en.xml"
+    path.write_bytes(xml)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = build_dk_financials_from_files([path], config=Config(data_dir=tmp_path / "data"))
+    (cov,) = map(_json.loads, open(out["coverage_path"]))
+    rows = [_json.loads(x) for p in out["paths"] for x in open(tmp_path / "data" / p)]
+    return out, cov, rows
+
+
+@pytest.mark.parametrize("assets,parent,minority,total,liabilities", [
+    (113_328, 27_771, 2_841, 30_612, 82_716),   # Carlsberg FY2024, as filed
+    (111_831, 23_234, 2_515, 25_749, 86_082),   # and FY2023
+])
+def test_a_balanced_group_with_minority_interests_is_kept(
+        tmp_path, assets, parent, minority, total, liabilities):
+    out, cov, rows = _build_dk(tmp_path, _esef_balance_xml(
+        ("Assets", assets), ("EquityAttributableToOwnersOfParent", parent),
+        ("NoncontrollingInterests", minority), ("Equity", total), ("Liabilities", liabilities)))
+    assert (out["with_financials"], out["unbalanced"], out["no_financials"]) == (1, 0, 0)
+    assert cov["status"] == "ok"
+    reported = {r["concept"]: r["value"] for r in rows if r["kind"] == "reported"}
+    # ``equity`` stays the parent's share: only the check reads the total.
+    assert reported["equity"] == parent * 1e6 and reported["equity_total"] == total * 1e6
+
+
+def test_a_dropped_danish_filing_is_counted_unbalanced(tmp_path):
+    out, cov, rows = _build_dk(tmp_path, _esef_balance_xml(
+        ("Assets", 113_328), ("EquityAttributableToOwnersOfParent", 27_771),
+        ("Equity", 30_612), ("Liabilities", 62_716)))
+    assert (out["with_financials"], out["unbalanced"], out["no_financials"]) == (0, 1, 0)
+    assert cov["status"] == "unbalanced" and rows == []
+
+
+def test_a_danish_filing_without_any_ifrs_fact_is_still_no_financials(tmp_path):
+    xml = _esef_balance_xml(("Assets", 1)).replace(b'contextRef="c"', b'contextRef="none"') \
+                                          .replace(b'contextRef="d"', b'contextRef="none"')
+    out, cov, _ = _build_dk(tmp_path, xml)
+    assert (out["unbalanced"], out["no_financials"]) == (0, 1)
+    assert cov["status"] == "no-financials"
 
 
 # ===========================================================================

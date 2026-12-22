@@ -1664,9 +1664,10 @@ borrowings by instrument; class-C/D confirmation is a deferred fast-follow (see 
 ### Balance gate: `Assets == Equity + Liabilities` (Path A)
 
 For ESEF/IFRS filings the engine verifies the IFRS balance-sheet identity after
-`summaries_from_flat`: `Assets == Equity + Liabilities` within tolerance. On failure the
-summary is retained with a warning rather than discarded (partial financials remain
-useful downstream); callers may apply stricter filtering if needed.
+`summaries_from_flat`: `Assets == Equity + Liabilities` within tolerance, on **total**
+equity (`ifrs-full:Equity`, minority interests included), or the parent's equity when the
+total is not filed. On failure the period is dropped with a warning; a filing whose every
+period is dropped has coverage `status="unbalanced"`.
 
 ## The `basis` field — DK
 

@@ -21,6 +21,8 @@ those reports and exposes each filing's facts as **OIM xBRL-JSON** via a
 
 `facts_for_entity` iterates an issuer's filings, fetches each `json_url`, flattens
 the facts with `flatten_oim_json`, and unions the resulting points across filings.
+Only the facts of the `ifrs-full` namespace are read: an issuer's own tag with the same
+name (`acme:Revenue`) is another figure.
 Because each annual report typically includes the current and prior-year comparative,
 the union yields a multi-year time series; the engine's latest-filed rule resolves
 restatements transparently.

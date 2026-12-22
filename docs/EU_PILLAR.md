@@ -290,8 +290,15 @@ CIK.
 - **Never silently partial.** Where a source caps a page, the backend paginates to
   its backstop and records a `truncated` error; an uncovered issuer shows up as
   `no-documents` in the coverage report, and an issuer whose backend actually FAILED
-  shows up as `source-error` (with the message) instead — a dead OAM is never
-  reported as an issuer that published nothing. Incompleteness is always *visible*.
+  shows up as `source-error` (with the first message) instead — a dead OAM is never
+  reported as an issuer that published nothing. Any error a backend records counts,
+  even next to documents: a dead call, a listing cut short, an issuer not found in the
+  source's list, no ISIN when the only market source is keyed on it (CH, PT and the
+  countries without a backend; next to a national source, Euronext just notes it in
+  the log). Incompleteness is
+  always *visible*, with one known hole: a site that answers 200 with an empty or
+  unexpected body still reads as `no-documents` on some backends (CH, FR, GB, IE, NL,
+  Euronext).
 - **Out of reach (recorded, not hidden):** CMVM Portugal-direct is an opaque,
   auth-gated OutSystems portal (PT is covered via Euronext instead).
 - **Structured ESEF/IFRS extraction (Pillar B) is done** — see

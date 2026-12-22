@@ -211,7 +211,7 @@ def build_ch_financials(
                     Path(tmp_name).unlink(missing_ok=True)
 
                 flat = flatten_oim_json(
-                    oim, filed="", form="accounts", accn=f"ch-{ch_number}")
+                    oim, filed="", form="accounts", accn=f"ch-{ch_number}", ifrs_only=False)
                 mapped = map_ch_facts(flat)
 
                 # C1: None check first, then unbalanced, then empty values — so that
@@ -803,9 +803,16 @@ def _dk_esef_pipeline(
     """
     from .concepts_dk import map_dk_esef
 
-    summaries = map_dk_esef(xml_bytes)
+    dropped: list = []
+    summaries = map_dk_esef(xml_bytes, dropped=dropped)
 
     cov_base: dict = {"cvr": entity_id, "lei": lei}
+
+    if not summaries and dropped:
+        # Every period was rejected by the balance gate: wrong figures, not an empty filing.
+        coverage.append({**cov_base, "status": "unbalanced"})
+        out["unbalanced"] += 1
+        return
 
     if not summaries:
         coverage.append({**cov_base, "status": "no-financials"})

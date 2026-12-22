@@ -42,13 +42,16 @@ first, `order_by`) to `total_count`. Downloads via the record's
 No captcha but a **stateful Wicket** session. The right registers are
 `/pub/de/suche-kapitalmarkt` and `/pub/de/suche-rechnungslegung` (the `/pub/de/nlp`
 one is net-short-positions — wrong). Bootstrap a session → fulltext POST → parse
-`<div class="row">` → **filter rows to the issuer** (fulltext is noisy). Publication
+`<div class="row">` → **filter rows to the issuer** (fulltext is noisy; the rows left
+out are logged as a note, not an error). Publication
 links are session-bound with no stable URL, so it **captures the bytes at discovery**
 (stored inline via the file `content` key); a capture failure degrades to index-only.
 
 ### 🇮🇹 `OneInfoIT` — CONSOB 1Info
 Unauthenticated JSON REST at `consob.1info.it/PORTALE1INFO`. name → `ndg` via
-`/API/companies/documenti`, then POST `/API/Documenti` + `/API/Comunicati`
+`/API/companies/documenti` (exact name; the Italian legal form counts only when both
+sides state one, CONSOB mostly lists trade names; two forms are two companies, and two
+issuers left with one name are refused), then POST `/API/Documenti` + `/API/Comunicati`
 **paginated to exhaustivity** (`length=200` is silently truncated by the server, so
 walk `start` to `recordsFiltered`). Downloads at the **site ROOT**
 `consob.1info.it/PdfViewer/PdfShow.aspx` (under `/PORTALE1INFO` it 404s); ESEF zip
