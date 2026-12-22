@@ -89,7 +89,7 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
     sorted by concept and ``valid_date``.
 
     Inputs pair when they share ``(concept, entity, basis, source_code, unit, period_start)``:
-    the fiscal year's start. A quarter already present for the concept, entity, basis, source and
+    the fiscal year's start; for a ``chain_first`` concept, also ``original_tag``. A quarter already present for the concept, entity, basis, source and
     ``valid_date`` (filed or derived by an earlier pass) is never derived again, so the function
     is idempotent. That check comes before the band: an out-of-band pair whose quarter is
     already there counts nothing in ``quarters:not_a_quarter``.

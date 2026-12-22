@@ -276,6 +276,10 @@ _LEASES = dict(finance_lease_noncurrent=20, finance_lease_current=2,
     (dict(long_term_debt=(100, _LTD_LEASES), lt_debt_current=(10, _CUR_LEASES),
           debt_current_total=(30, "DebtCurrent")), 130, 130 + 332),
     # A zero lease-inclusive line holds nothing.
+    (dict(long_term_debt=(0, _LTD_LEASES), lt_debt_current=(10, "LongTermDebtCurrent")), 10, 10 + 352),
+    (dict(long_term_debt_incl_current=(0, "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities"),
+          short_term_debt=(50, "CommercialPaper")), 50, 50 + 352),
+    (dict(debt_total=(0, "DebtAndCapitalLeaseObligations")), 0, 0 + 352),
     (dict(long_term_debt=(100, "LongTermDebtNoncurrent"), lt_debt_current=(0, _CUR_LEASES)),
      100, 100 + 352),
     # The lines of a sum hold no leases.

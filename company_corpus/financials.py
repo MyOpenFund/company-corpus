@@ -79,6 +79,8 @@ CONCEPTS_BY_KEY = {c.key: c for c in CONCEPTS}
 CONCEPT_LABELS: dict[str, str] = {c.key: c.label for c in CONCEPTS}
 
 # Flow concepts summed over a trailing-twelve-month window for the TTM block.
+#: A ``chain_first`` concept (dictionary ``rank``) must not join these: its TTM Q4 (FY - 9M) would
+#: not check that both come from one tag, as its derived quarters do.
 _TTM_FLOW_KEYS: tuple[str, ...] = (
     "revenue", "net_income", "operating_income", "gross_profit",
     "dep_amort", "cfo", "capex", "interest_expense",
