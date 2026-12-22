@@ -631,6 +631,11 @@ def _feed_universe_report(args: argparse.Namespace, issuers, unresolved) -> None
                  seen=len(issuers) + extra, new=resolved)
 
 
+def _has_removed(issuers) -> bool:
+    """Whether an index universe holds members that left the index."""
+    return any(it.last_seen not in ("", "current") for it in issuers)
+
+
 def _cmd_build_universe(args: argparse.Namespace) -> int:
     cfg = _config(args)
     fetcher = Fetcher(cfg)
@@ -669,6 +674,11 @@ def _cmd_build_universe(args: argparse.Namespace) -> int:
                   f"{' …' if len(unresolved) > 15 else ''}", file=sys.stderr)
         if args.write:
             uni = Universe(cfg)
+            path = uni.path(name)
+            if path.exists() and _has_removed(uni.load(name)) and not _has_removed(issuers):
+                # The file may be the only copy of a historical membership.
+                raise ValueError(f"{path} holds removed members and this build has none: "
+                                 "not replaced. Use another --name.")
             path = uni.save(name, issuers)
             crows = 0
             if changes:

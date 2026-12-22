@@ -624,9 +624,10 @@ def issuers_from_sp500(
     today's members (CIK from the table). Otherwise it's the **historical union**
     over the window from ``start`` (every company that was a member), with dated
     membership (``first_seen``/``last_seen``) and the raw dated ``changes`` for
-    point-in-time reconstruction. CIKs for since-removed members are resolved
-    best-effort via the SEC ticker map; those still unresolved keep ``cik=""`` and
-    are returned in ``unresolved``.
+    point-in-time reconstruction. A since-removed member takes its CIK from the SEC
+    ticker map only when the company name matches too (the map knows today's holder of a
+    symbol), else from the name tier; those still unresolved keep ``cik=""`` and are
+    returned in ``unresolved``.
     """
     from .indices import sp500_current, sp500_membership
 
@@ -637,12 +638,17 @@ def issuers_from_sp500(
         members, changes = sp500_membership(fetcher, start=start)
 
     # Resolve missing CIKs (since-removed members): first the SEC ticker map...
-    need = [m["ticker"] for m in members if not m.get("cik")]
+    need = [m for m in members if not m.get("cik")]
     if need:
         table = load_company_tickers(fetcher)
-        for m in members:
-            if not m.get("cik") and m["ticker"] in table:
-                m["cik"] = table[m["ticker"]].cik
+        for m in need:
+            holder = table.get(m["ticker"])
+            name = canonical_name(m["company"])
+            # Spectra Energy left as "SE", which is Sea Ltd today; TECO Energy as "TE", now
+            # T1 Energy: the whole name must match, not one word of it (``_names_match``).
+            if holder and (m["last_seen"] == "current"
+                           or (name and name == canonical_name(holder.company))):
+                m["cik"] = holder.cik
 
     # Capture members still without a CIK before the name tier runs, so that
     # ticker-resolved members sharing a company string with a name-resolved
