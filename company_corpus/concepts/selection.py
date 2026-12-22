@@ -18,7 +18,8 @@ Several taxonomies (one tag table each) share the selection. A position places a
 the latest filing with a candidate answers (on the same filing: the one on the statement, then table
 order), so a filer that changed taxonomy gets one row, never one per taxonomy. A sum concept's
 candidates are its statement lines (only those can be summed), so only they decide which taxonomy
-answers. A computed total reads the base concept in its own table's taxonomy only.
+answers. A sum reads the latest filing with a non-zero line: a zero line (an undrawn credit line)
+repeated alone by a later filing must not replace the earlier filing's sum. A computed total reads the base concept in its own table's taxonomy only.
 
 A fact filed before its period ended (its ``known_at``, read as a date in the filing zone, before
 its ``valid_date``) is dropped for a concept whose ``filed_before_period_end`` rule is ``drop``,
@@ -241,7 +242,7 @@ summed AS (
          FALSE AS conflict, any_value(review_status) AS review_status, TRUE AS on_statement
   FROM (SELECT *, dense_rank() OVER (PARTITION BY concept, {_PERIOD}
                                      ORDER BY known_at DESC, filing_ref DESC) AS filing_rank
-        FROM cands WHERE on_several = 'sum' AND tier = 0)
+        FROM cands WHERE on_several = 'sum' AND tier = 0 AND value <> 0)
   WHERE filing_rank = 1
   GROUP BY concept, {_PERIOD}, filing_ref, known_at
 ){''.join(extra)}

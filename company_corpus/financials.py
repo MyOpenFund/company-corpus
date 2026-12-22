@@ -383,6 +383,13 @@ def _largest(*amounts: float | int | None) -> float | int | None:
     return max((a for a in amounts if a is not None), default=None)
 
 
+_CURRENT_DEBT_KEYS = ("lt_debt_current", "short_term_debt", "debt_current_total")
+
+
+def _current_on_statement(values: dict[str, dict]) -> bool:
+    return any(values.get(k, {}).get("on_statement") for k in _CURRENT_DEBT_KEYS)
+
+
 def _current_debt(values: dict[str, dict]) -> tuple[float | int | None, float | int, bool]:
     """Current debt, the part of it beyond the current maturities of long-term debt, and whether
     the current maturities line (``lt_debt_current``) is the one counted.
@@ -391,9 +398,9 @@ def _current_debt(values: dict[str, dict]) -> tuple[float | int | None, float | 
     repeats them. Two lines of one value are one line under two tags, as filers change tags between
     filings. ``debt_current_total`` holds the separate lines, unless it is smaller than one of them
     and so cannot be their whole."""
-    keys = ("lt_debt_current", "short_term_debt", "debt_current_total")
+    keys = _CURRENT_DEBT_KEYS
     maturities = _num(values, "lt_debt_current")
-    on_statement = any(values.get(k, {}).get("on_statement") for k in keys)
+    on_statement = _current_on_statement(values)
     cur, st, whole = (_num(values, k) if not on_statement or values.get(k, {}).get("on_statement")
                       else None for k in keys)
     if cur is not None and cur == st:
@@ -427,6 +434,14 @@ def _parts(holds: bool) -> frozenset[str]:
     return _BOTH_LEASE_PARTS if holds else frozenset()
 
 
+#: Summed debt lines (``debt_components``) holding one of these tags take no current debt found
+#: only in a note: a credit line on the face is usually the drawn line the note's short-term
+#: borrowings describe (Manhattan Bridge FY2025: line of credit 17.6 m on the face, short-term
+#: borrowings 6.2 m in a note), so adding it would count it twice. Current lines on the face
+#: are still added.
+CREDIT_LINE_TAGS: frozenset[str] = frozenset({"LineOfCredit"})
+
+
 def _total_debt_from_concepts(values: dict[str, dict]) -> tuple[float | int | None, frozenset[str]]:
     """Total debt where each concept has one meaning (the SEC dictionary): nothing to infer from a
     tag. The largest of the available builds, since a partial chain can only come out low: a
@@ -452,10 +467,15 @@ def _total_debt_from_concepts(values: dict[str, dict]) -> tuple[float | int | No
     incl_current = _num(values, "long_term_debt_incl_current")
     incl_parts = _parts(bool(incl_current)
                         and _src(values, "long_term_debt_incl_current") in LEASE_INCLUSIVE_TOTAL_TAGS)
+    from_components = False
     if not noncurrent:
         components = _num(values, "debt_components")
         if components is not None and (incl_current is None or components > incl_current):
             incl_current, incl_parts = components, frozenset()   # balance-sheet lines: no leases
+            from_components = True
+    if from_components and not _current_on_statement(values) and any(
+            t in CREDIT_LINE_TAGS for t in (_src(values, "debt_components") or "").split("+")):
+        beyond = 0
     with_short_term = None if incl_current is None else incl_current + beyond
     if noncurrent and incl_current is not None and abs(incl_current - with_current) <= SAME_DEBT_TOLERANCE * with_current:
         with_short_term = incl_current
