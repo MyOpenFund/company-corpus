@@ -59,27 +59,18 @@ def test_the_danish_fixture_uses_real_elements_only():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("lines,expected", [
-    # Carlsberg: two lines.
     ({"LongtermBorrowings": 700, "ShorttermBorrowings": 300}, 1000),
-    # AstraZeneca: the current line includes the current portion of long-term borrowings.
-    ({"LongtermBorrowings": 700, "CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings": 400}, 1100),
-    # Two separate current lines, with or without their total.
-    ({"LongtermBorrowings": 700, "ShorttermBorrowings": 300, "CurrentPortionOfLongtermBorrowings": 100}, 1100),
-    ({"LongtermBorrowings": 700, "ShorttermBorrowings": 300, "CurrentPortionOfLongtermBorrowings": 100,
-      "CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings": 400}, 1100),
-    # ``Borrowings`` is everything: never added to a part of itself.
+    # ``Borrowings`` includes the current part: never added to a part of itself.
     ({"Borrowings": 1000}, 1000),
     ({"Borrowings": 1000, "ShorttermBorrowings": 300}, 1000),
     ({"Borrowings": 1000, "LongtermBorrowings": 700, "ShorttermBorrowings": 300}, 1000),
 ])
-def test_total_debt_adds_each_line_once(lines, expected):
+def test_total_debt_counts_the_current_part_once(lines, expected):
     def point(tag, val, **period):
         return [{"val": val, "end": "2024-12-31", "unit": "DKK", "tag": tag, **period}]
 
     flat = {tag: point(tag, val) for tag, val in lines.items()}
     flat["Revenue"] = point("Revenue", 5000, start="2024-01-01")
     (s,) = summaries_from_flat(flat, concepts=IFRS_CONCEPTS, company="X", company_current="X",
-                               sector_known=False, debt_rule="concepts")
+                               sector_known=False)
     assert s.derived["total_debt"]["value"] == expected
-    # A total is not the non-current part.
-    assert s.values.get("long_term_debt", {}).get("value") == lines.get("LongtermBorrowings")

@@ -40,7 +40,7 @@ def _summaries_from_zip(zip_path: str, *, entity_name: str = ""):
     summaries = summaries_from_flat(
         flat, concepts=IFRS_CONCEPTS,
         company=entity_name or "(unknown)", company_current=entity_name or "(unknown)",
-        sic=None, debt_rule="concepts",
+        sic=None,
     )
     attach_ttm_from_flat(flat, summaries, concepts_by_key=IFRS_CONCEPTS_BY_KEY)
     return summaries
@@ -61,7 +61,7 @@ def _summaries_from_tier_a(lei: str, *, fetcher, entity_name: str = ""):
     summaries = summaries_from_flat(
         flat, concepts=IFRS_CONCEPTS,
         company=entity_name or lei, company_current=entity_name or lei,
-        sic=None, debt_rule="concepts",
+        sic=None,
     )
     attach_ttm_from_flat(flat, summaries, concepts_by_key=IFRS_CONCEPTS_BY_KEY)
     return summaries

@@ -76,15 +76,15 @@ curated keys as the SEC pack to `ifrs-full` tags (e.g. `Revenue`,
 `attach_ttm_from_flat`) runs verbatim — the IFRS pack is a drop-in replacement for
 the US-GAAP pack.
 
-Debt has one tag per key, those of the reviewed dictionary
-(`company_corpus/concepts/tags/ifrs_full.json`): `long_term_debt` (`LongtermBorrowings`),
-`short_term_debt` (`ShorttermBorrowings`), `lt_debt_current`
-(`CurrentPortionOfLongtermBorrowings`), `debt_current_total`
-(`CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings`), plus `debt_total` for a
-filer that shows only `Borrowings`, which includes the current part. `total_debt` is
-built from them as on the SEC path ([`FINANCIALS.md`](FINANCIALS.md)), each line
-counted once. A test checks every tag of the pack against the element names of the
-official 2024-03-27 taxonomy.
+`total_debt` is `long_term_debt` (`LongtermBorrowings`) + `short_term_debt`
+(`ShorttermBorrowings`), or `Borrowings` alone when a filer has no `LongtermBorrowings`
+(it includes the current part, so nothing is added to it). **Known limit:** the current
+debt filed as `CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings` or
+`CurrentPortionOfLongtermBorrowings` is not read: for those filers `total_debt`, and every
+ratio built on it, is too low.
+
+A test checks every tag of the pack against the element names of the official 2024-03-27
+taxonomy.
 
 ## Annual-only
 

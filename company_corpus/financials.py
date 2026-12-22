@@ -319,9 +319,11 @@ _ROLLUP_LTD_TAGS: frozenset[str] = frozenset({
     "LongTermDebt", "LongTermDebtAndCapitalLeaseObligations", "Borrowings",
 })
 # The roll-up's OWN current tranche (a total current-debt line the roll-up already
-# subsumes): US-GAAP DebtCurrent, IFRS CurrentBorrowings. When long_term_debt came
+# subsumes): US-GAAP DebtCurrent, IFRS ShorttermBorrowings. When long_term_debt came
 # from a roll-up, a short_term_debt resolving to one of these is NOT added again.
-_ROLLUP_OWN_CURRENT_TAGS: frozenset[str] = frozenset({"DebtCurrent", "CurrentBorrowings"})
+_ROLLUP_OWN_CURRENT_TAGS: frozenset[str] = frozenset({
+    "DebtCurrent", "CurrentBorrowings", "ShorttermBorrowings",
+})
 
 # E-I3 (parent-vs-consolidated equity base). The `equity` and `net_income` concepts
 # are DEFINED on the parent-attributable base (owners of the parent). Both packs
@@ -458,9 +460,9 @@ def compute_derived(
     emitted only for annual periods. (Computing a trailing-twelve-months variant
     would need the prior three quarters, which this single-period view lacks.)
 
-    ``debt_rule`` selects how total debt is built: ``"concepts"`` on the SEC path and for the IFRS
-    pack (EU, Danish ESEF), whose concepts each have one meaning; ``"tags"`` for the other
-    registers, whose chains may mix roll-ups and components and need the tag to tell them apart.
+    ``debt_rule`` selects how total debt is built: ``"concepts"`` on the SEC path, whose concepts
+    each have one meaning; ``"tags"`` for the EU and register packs, whose chains still mix
+    roll-ups and components and need the tag to tell them apart.
     """
     out: dict[str, dict] = {}
 
@@ -1027,14 +1029,13 @@ def summaries_from_flat(
     flat: dict[str, list[dict]], *, concepts: tuple[Concept, ...],
     company: str, company_current: str, name_for_date=None,
     since_year: int | None = None, until_year: int | None = None,
-    sic: str | None = None, sector_known: bool = True, debt_rule: str = "tags",
+    sic: str | None = None, sector_known: bool = True,
 ) -> list[PeriodSummary]:
     """Group curated concepts into one summary per reporting period, from a
     pre-flattened ``{tag: [points]}`` dict and an injectable concept pack.
 
     ``sector_known=False`` marks the issuer's industry as unknown (no SIC/NACE
-    available, e.g. the EU/ESEF pillar) so ``is_financial`` resolves to None.
-    ``debt_rule``: see :func:`compute_derived` (``"concepts"`` for the IFRS pack)."""
+    available, e.g. the EU/ESEF pillar) so ``is_financial`` resolves to None."""
     cbk = {c.key: c for c in concepts}
     currency = reporting_currency(flat)
     duration: dict[tuple[date, str], dict[str, list[dict]]] = {}
@@ -1091,7 +1092,7 @@ def summaries_from_flat(
             sec_form=first.get("form") or "XBRL",
             accession=first.get("accn") or f"XBRL-{end.isoformat()}-{freq}",
             company=pit or company, company_current=company_current, values=values,
-            currency=currency or "USD", sic=sic, sector_known=sector_known, debt_rule=debt_rule,
+            currency=currency or "USD", sic=sic, sector_known=sector_known,
         ))
     summaries.sort(key=lambda s: (s.period_end or date.min, s.frequency), reverse=True)
     return summaries

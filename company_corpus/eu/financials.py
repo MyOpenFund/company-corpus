@@ -209,8 +209,7 @@ def build_eu_financials(specs, *, fetcher, config: Config, write: bool = True, u
         # financial flag from NACE (via GLEIF) is a deferred feature; until then
         # "unknown" is the honest value (mirrors is_financial=None in _eu_base).
         summaries = summaries_from_flat(flat, concepts=IFRS_CONCEPTS, company=ent.name,
-                                        company_current=ent.name, sic=None, sector_known=False,
-                                        debt_rule="concepts")
+                                        company_current=ent.name, sic=None, sector_known=False)
         attach_ttm_from_flat(flat, summaries, concepts_by_key=IFRS_CONCEPTS_BY_KEY)
         if not summaries:
             if own_errors:
