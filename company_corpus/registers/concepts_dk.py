@@ -401,15 +401,18 @@ def parse_virk_esef_xml(xml_bytes: bytes) -> "dict[str, list[dict]]":
     return out
 
 
-def map_dk_esef(xml_bytes: bytes) -> list:
+def map_dk_esef(xml_bytes: bytes, *, dropped: "list | None" = None) -> list:
     """Virk ESEF bare-XBRL → list of :class:`~company_corpus.financials.PeriodSummary`.
 
     Pipeline: ``parse_virk_esef_xml`` → ``summaries_from_flat(IFRS_CONCEPTS)``
     (100 % reuse of the EU IFRS engine — no Arelle, borrowings-based leverage
     via ``LongtermBorrowings`` + the current borrowings lines). The balance gate
-    ``Assets == Equity + Liabilities`` is enforced: summaries that fail the
-    gate are **dropped** and never emitted (parity with all other register
-    engines — an unbalanced ESEF summary must not be propagated downstream).
+    ``Assets == Equity + Liabilities`` is enforced on TOTAL equity (minority
+    interests are neither liabilities nor the parent's equity): summaries that
+    fail the gate are **dropped** and never emitted (parity with all other register
+    engines — an unbalanced ESEF summary must not be propagated downstream). They
+    are appended to ``dropped`` when the caller passes a list, so that it can tell
+    an unbalanced filing from an empty one.
 
     Returns a list of :class:`PeriodSummary` objects (same type that
     ``eu.financials.build_eu_financials`` produces), ready for
@@ -429,14 +432,14 @@ def map_dk_esef(xml_bytes: bytes) -> list:
         company="", company_current="", sic=None, sector_known=False, debt_rule="concepts",
     )
 
-    # Balance gate: Assets == Equity + Liabilities within tolerance.
+    # Balance gate: Assets == total Equity + Liabilities within tolerance.
     # Parity with all other registers: DROP the summary when the gate fails rather
     # than only warning — an unbalanced ESEF filing must NOT be emitted as "ok".
     balanced: list = []
     for s in summaries:
         v = s.values
         assets = (v.get("assets") or {}).get("value")
-        equity_v = (v.get("equity") or v.get("equity_total") or {}).get("value")
+        equity_v = (v.get("equity_total") or v.get("equity") or {}).get("value")
         liabilities = (v.get("liabilities") or {}).get("value")
         if assets is not None and equity_v is not None and liabilities is not None:
             tol = max(2.0, 0.005 * abs(assets))
@@ -448,6 +451,8 @@ def map_dk_esef(xml_bytes: bytes) -> list:
                     f"(diff={diff:.0f}, tol={tol:.0f}) — summary dropped (unbalanced)",
                     stacklevel=2,
                 )
+                if dropped is not None:
+                    dropped.append(s)
                 continue  # DROP: do not emit this period
         balanced.append(s)
 

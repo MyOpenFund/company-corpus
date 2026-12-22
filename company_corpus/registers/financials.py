@@ -803,9 +803,16 @@ def _dk_esef_pipeline(
     """
     from .concepts_dk import map_dk_esef
 
-    summaries = map_dk_esef(xml_bytes)
+    dropped: list = []
+    summaries = map_dk_esef(xml_bytes, dropped=dropped)
 
     cov_base: dict = {"cvr": entity_id, "lei": lei}
+
+    if not summaries and dropped:
+        # Every period was rejected by the balance gate: wrong figures, not an empty filing.
+        coverage.append({**cov_base, "status": "unbalanced"})
+        out["unbalanced"] += 1
+        return
 
     if not summaries:
         coverage.append({**cov_base, "status": "no-financials"})
