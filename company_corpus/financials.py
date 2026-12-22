@@ -435,7 +435,7 @@ def _total_debt_from_concepts(values: dict[str, dict]) -> tuple[float | int | No
     debt-free filer.
 
     Also the finance-lease parts (``noncurrent``, ``current``) the total holds, from the tags of
-    the build that gave it (``LEASE_INCLUSIVE_*_TAGS``). Builds within ``SAME_DEBT_TOLERANCE`` of the
+    the build that gave it (``LEASE_INCLUSIVE_*_TAGS``); a zero line holds nothing. Builds within ``SAME_DEBT_TOLERANCE`` of the
     total are that same debt, so a part held by any of them counts as held: under-counting the
     leases is the safe direction, counting them twice is not."""
     current, beyond, maturities_counted = _current_debt(values)
@@ -443,12 +443,13 @@ def _total_debt_from_concepts(values: dict[str, dict]) -> tuple[float | int | No
     noncurrent = _largest(ltd, _num(values, "long_term_debt_lines"))
     with_current = None if noncurrent is None and current is None else (noncurrent or 0) + (current or 0)
     with_current_parts = frozenset(
-        ({"noncurrent"} if ltd is not None and ltd == noncurrent
+        ({"noncurrent"} if ltd and ltd == noncurrent
          and _src(values, "long_term_debt") in LEASE_INCLUSIVE_NONCURRENT_TAGS else set())
-        | ({"current"} if maturities_counted
+        | ({"current"} if maturities_counted and _num(values, "lt_debt_current")
            and _src(values, "lt_debt_current") in LEASE_INCLUSIVE_CURRENT_TAGS else set()))
     incl_current = _num(values, "long_term_debt_incl_current")
-    incl_parts = _parts(_src(values, "long_term_debt_incl_current") in LEASE_INCLUSIVE_TOTAL_TAGS)
+    incl_parts = _parts(bool(incl_current)
+                        and _src(values, "long_term_debt_incl_current") in LEASE_INCLUSIVE_TOTAL_TAGS)
     if not noncurrent:
         components = _num(values, "debt_components")
         if components is not None and (incl_current is None or components > incl_current):
@@ -458,7 +459,8 @@ def _total_debt_from_concepts(values: dict[str, dict]) -> tuple[float | int | No
         with_short_term = incl_current
     debt_total = _num(values, "debt_total")
     builds = [(with_current, with_current_parts), (with_short_term, incl_parts),
-              (debt_total, _parts(_src(values, "debt_total") in LEASE_INCLUSIVE_TOTAL_TAGS))]
+              (debt_total, _parts(bool(debt_total)
+                                  and _src(values, "debt_total") in LEASE_INCLUSIVE_TOTAL_TAGS))]
     total = _largest(*(amount for amount, _ in builds))
     if total is None:
         return None, frozenset()

@@ -105,12 +105,14 @@ Tag choices that still matter to a reader:
 - `sga_expense` ranks its chain first (`rank: chain_first`): `SellingGeneralAndAdministrativeExpense`
   wherever it is filed, else `GeneralAndAdministrativeExpense`. A filer showing G&A and selling
   lines on the face and the SG&A total only in a note gets the total (Applied Materials FY2025:
-  1,768 m, not the G&A line's 910 m), flagged `conflict` since the G&A line differs.
+  1,768 m, not the G&A line's 910 m), flagged `conflict` since the G&A line differs. Its derived
+  quarters pair a year and a year-to-date of one tag only (`quarters:mixed_tags` counts the others).
 - `debt_components` sums the debt lines of a balance sheet with no noncurrent debt figure (REITs):
   `SeniorNotes`, `UnsecuredDebt`, `SecuredDebt`, `NotesPayable`, `NotesAndLoansPayable`,
-  `ConvertibleNotesPayable`, `LoansPayable`, `ConvertibleDebt`, `LineOfCredit`. `OtherBorrowings`
-  is left out: banks use it on unclassified balance sheets for borrowings whose place in total
-  debt is not settled.
+  `ConvertibleNotesPayable`, `LoansPayable`, `ConvertibleDebt`. `OtherBorrowings` is left out
+  (banks use it on unclassified balance sheets for borrowings whose place in total debt is not
+  settled), and so is `LineOfCredit` (a face line "credit facility and commercial paper" would
+  count the paper a second time when the paper is also tagged in a note).
 - `cash`: `Cash` counts only on the balance sheet. In a note it can be one part of a line that
   bundles cash and short-term investments.
 - `preferred_stock` prefers the carrying value (`PreferredStockIncludingAdditionalPaidInCapital`) over

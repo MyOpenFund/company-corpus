@@ -517,8 +517,7 @@
     "NotesAndLoansPayable",
     "ConvertibleNotesPayable",
     "LoansPayable",
-    "ConvertibleDebt",
-    "LineOfCredit"
+    "ConvertibleDebt"
    ],
    "statement_only_tags": []
   },

@@ -275,6 +275,9 @@ _LEASES = dict(finance_lease_noncurrent=20, finance_lease_current=2,
     # DebtCurrent replaces the lease-inclusive current line: the current lease is still added.
     (dict(long_term_debt=(100, _LTD_LEASES), lt_debt_current=(10, _CUR_LEASES),
           debt_current_total=(30, "DebtCurrent")), 130, 130 + 332),
+    # A zero lease-inclusive line holds nothing.
+    (dict(long_term_debt=(100, "LongTermDebtNoncurrent"), lt_debt_current=(0, _CUR_LEASES)),
+     100, 100 + 352),
     # The lines of a sum hold no leases.
     (dict(long_term_debt_lines=(100, "LongTermNotesPayable+SeniorLongTermNotes"),
           lt_debt_current=(10, _CUR_LEASES)), 110, 110 + 350),
@@ -311,3 +314,4 @@ def test_bxp_total_debt_counts_its_lines_and_its_commercial_paper():
                                                statements=fx["statements"])
              if s.frequency == "annual" and s.period_end.isoformat() == "2025-12-31"]
     assert fy.derived["total_debt"]["value"] == 4280067000 + 9806100000 + 976263000 + 750000000
+    assert "LineOfCredit" not in fy.values["debt_components"]["tag"]

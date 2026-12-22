@@ -42,7 +42,8 @@ def test_the_packaged_dictionary_has_the_decided_shape():
     assert [k for k, e in us.entries.items() if e.on_several == "sum"] == [
         "long_term_debt_lines", "debt_components"]
     assert [k for k, e in us.entries.items() if e.rank == "chain_first"] == ["sga_expense"]
-    assert {"us-gaap:ConvertibleDebt", "us-gaap:LineOfCredit"} <= set(us.entries["debt_components"].tags)
+    assert "us-gaap:ConvertibleDebt" in us.entries["debt_components"].tags
+    assert not {"us-gaap:LineOfCredit", "us-gaap:OtherBorrowings"} & set(us.entries["debt_components"].tags)
     assert us.entries["liabilities"].computed.total_tag == "us-gaap:LiabilitiesAndStockholdersEquity"
     assert "dei:EntityCommonStockSharesOutstanding" in us.entries["shares_outstanding"].tags
     assert d.concepts["eps_basic"].kind == "money/shares" and d.concepts["cash"].kind == "money"

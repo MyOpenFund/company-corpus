@@ -349,10 +349,11 @@ def test_applied_materials_sga_is_the_total_not_its_ga_line():
     assert millions(r) == 1768 and r["conflict"]
 
 
-def test_bxp_debt_lines_include_its_exchangeable_notes_and_credit_line():
-    """FY2025 10-K: mortgage 4,280.1, senior 9,806.1, exchangeable 976.3, line of credit 0 on the
-    face. Its term loans (``OtherBorrowings``, 797.1) are not a debt line here: a bank's other
-    borrowings use that tag too."""
+def test_bxp_debt_lines_include_its_exchangeable_notes():
+    """FY2025 10-K: mortgage 4,280.1, senior 9,806.1, exchangeable 976.3 on the face. Its term
+    loans (``OtherBorrowings``, 797.1) and line of credit (``LineOfCredit``, 0) are not debt lines
+    here: a bank's other borrowings use the first tag, and a credit line shown with commercial
+    paper would count the paper twice."""
     r = pick(selected("bxp"), "debt_components", "2025-12-31")
-    assert r["value"] == 4280067000 + 9806100000 + 976263000 + 0
-    assert r["original_tag"] == "us-gaap:SeniorNotes+us-gaap:SecuredDebt+us-gaap:ConvertibleDebt+us-gaap:LineOfCredit"
+    assert r["value"] == 4280067000 + 9806100000 + 976263000
+    assert r["original_tag"] == "us-gaap:SeniorNotes+us-gaap:SecuredDebt+us-gaap:ConvertibleDebt"

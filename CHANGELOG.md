@@ -10,9 +10,10 @@ Chantier 9 leftovers (dictionary 2.2.0; docs/FINANCIALS.md).
 - **`sga_expense` prefers the SG&A total.** New optional tag-table key `rank` (`statement_first`,
   the default, or `chain_first`, refused on a `sum` entry); `sga_expense` is `chain_first`, so a
   G&A line on the face no longer beats the SG&A total in a note (Applied Materials FY2025: 1,768 m
-  instead of 910 m). `sga_ratio` moves with it.
-- **`debt_components` adds `ConvertibleDebt` and `LineOfCredit`** (BXP FY2025 total debt
-  15,812 m instead of 14,836 m).
+  instead of 910 m). `sga_ratio` moves with it. A derived quarter of a `chain_first` concept pairs
+  inputs of one tag only (counter `quarters:mixed_tags`).
+- **`debt_components` adds `ConvertibleDebt`** (BXP FY2025 total debt 15,812 m instead of
+  14,836 m).
 - The dictionary version is 2.2.0: the `fundamentals_concepts` Recipe label changes with it.
 
 ## 0.6.2
