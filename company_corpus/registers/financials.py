@@ -211,7 +211,7 @@ def build_ch_financials(
                     Path(tmp_name).unlink(missing_ok=True)
 
                 flat = flatten_oim_json(
-                    oim, filed="", form="accounts", accn=f"ch-{ch_number}")
+                    oim, filed="", form="accounts", accn=f"ch-{ch_number}", ifrs_only=False)
                 mapped = map_ch_facts(flat)
 
                 # C1: None check first, then unbalanced, then empty values — so that
