@@ -157,6 +157,27 @@ def test_discover_paginates_beyond_one_page():
     assert not src.errors
 
 
+def test_the_record_cap_is_recorded_as_truncated(monkeypatch):
+    """``acquire`` marks a source's row truncated on an error context ending with "truncated",
+    as for every other backend."""
+    monkeypatch.setattr("company_corpus.eu.sources.oam_it._MAX_RECORDS", 500)
+
+    class _Endless:
+        def get_json(self, url, **_):
+            return [{"ndg": 117, "descrizione": "ENI", "id": 0, "idRow": 0}]
+
+        def post_json(self, url, body, **_):
+            if "/API/Documenti" not in url:
+                return {"recordsFiltered": 0, "data": []}
+            return {"recordsFiltered": 1500, "data": [
+                {"pdf": f"DOC{body['start'] + i:05d}_oneinfo", "categoria": "2.2",
+                 "dataStoccaggio": 1767207557} for i in range(body["length"])]}
+
+    src = OneInfoIT(fetcher=_Endless())
+    assert len(src.discover(Entity(lei="L1", name="ENI", country="IT"))) == 500
+    assert [e["context"] for e in src.errors] == ["truncated"]
+
+
 # -----------------------------------------------------------------------
 # ESEF vs PDF URL construction
 # -----------------------------------------------------------------------

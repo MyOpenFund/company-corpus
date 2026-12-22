@@ -143,7 +143,7 @@ class OneInfoIT(OamSource):
                 break
             if start >= _MAX_RECORDS:
                 self._record_error(
-                    "discover",
+                    "truncated",
                     f"{url}?start={start}",
                     RuntimeError(
                         f"pagination hit the {_MAX_RECORDS}-record cap "

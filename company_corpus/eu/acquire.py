@@ -102,7 +102,9 @@ def acquire(specs, *, fetcher, config: Config, download: bool = True,
     whose EVERY file failed to download is not an acquired document: it is
     dropped from the kept documents and counters (``documents_failed`` counts
     it, its manifest is discarded) and the entity's coverage row becomes a
-    ``source-error`` — a listing with unreachable files is not useful work. Every error item is tagged with the
+    ``source-error`` — a listing with unreachable files is not useful work. So does
+    any error a backend raised or recorded, even next to documents: the listing is
+    known to be short. Every error item is tagged with the
     backend's ``source`` (a raised discovery goes under the backend that died,
     a download failure under the document's source) so the trail names the
     authority, never a generic orchestrator. ``unresolved`` counts the specs
@@ -152,6 +154,10 @@ def acquire(specs, *, fetcher, config: Config, download: bool = True,
         recorded = list(getattr(backend, "errors", []))
         errors.extend(recorded)
         stats["errors"] += len(recorded)
+        if recorded:
+            first = recorded[0]  # the row carries one message, the trail has them all
+            discover_failures.setdefault(
+                e.lei, f"{name}: {first.get('context')}: {first.get('error')}")
         # Every backend records a listing that hit its page cap as an error whose
         # context ends with "truncated" (oam_ch: "six-truncated"/"eqs-truncated").
         # Lift it onto the row so the run report degrades a partial listing
@@ -161,16 +167,19 @@ def acquire(specs, *, fetcher, config: Config, download: bool = True,
             stats["truncated"] = True
         # A backend's notes are observations, not failures: "not indexed here"
         # (the aggregator's 404) is counted on its row and never degrades a run.
-        stats["not_indexed"] += sum(
-            1 for n in getattr(backend, "notes", []) if n.get("context") == "not-indexed")
+        notes = getattr(backend, "notes", [])
+        stats["not_indexed"] += sum(1 for n in notes if n.get("context") == "not-indexed")
+        for n in notes:
+            log.info("%s note for %s: %s: %s", name, e.lei, n.get("context"), n.get("note"))
         return docs
 
     unresolved = 0
     unresolved_specs: list[dict] = []
-    # LEI -> the backend failure that killed its discovery. Only *raised* backend
-    # errors land here (a backend's own recorded errors can be partial — a
-    # truncated page next to real documents), and they turn the entity's
-    # coverage row into a `source-error` instead of a look-alike `no-documents`.
+    # LEI -> the first failure of its discovery, raised by a backend or recorded by
+    # one that went on (the national backends record every failure and never raise: a
+    # dead call, a listing cut short, an issuer not found in the source's list). It
+    # turns the entity's coverage row into a `source-error` instead of a look-alike
+    # `no-documents`, or a `none` over a listing known to be short.
     discover_failures: dict[str, str] = {}
 
     def _collision_sink(e):

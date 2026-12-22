@@ -1,4 +1,5 @@
 import json
+import sys
 import pytest
 from dataclasses import replace
 from datetime import date
@@ -551,3 +552,81 @@ def test_a_partly_failed_document_is_not_byte_deduped_and_its_error_is_recorded(
             if e.get("context") == "download"] == [(c.doc_id, "extra.pdf", "HTTP 503")]
     assert (cfg.data_dir / "manifest" / "L1" / f"{c.doc_id}.json").exists()
     assert (cfg.data_dir / f"raw/L1/{c.doc_id}/terms.pdf").exists()
+
+
+# ---------------------------------------------------------------------------
+# Errors a backend RECORDS (it never raises) reach the coverage row
+# ---------------------------------------------------------------------------
+
+_REAL_LEI = "5493001KJTIIGC8Y1R12"
+
+
+class _DeadFetcher:
+    """The site is down: every call fails."""
+
+    def _fail(self, *a, **k):
+        raise ConnectionError("site down")
+
+    get_json = get_text = post_json = post_text = _fail
+
+
+def _coverage_row(monkeypatch, tmp_path, country, fetcher, *, name="Example Issuer"):
+    """Run the REAL backends of ``country`` over ``fetcher``: (summary, coverage row)."""
+    monkeypatch.setitem(sys.modules, "curl_cffi", None)  # BE: never its own HTTP client
+    ent = Entity(_REAL_LEI, name, country, isins=("XX0000000001",), resolution="lei")
+    monkeypatch.setattr(acq, "resolve_entities", lambda specs, *, fetcher: [ent])
+    cfg = Config(data_dir=tmp_path / "data", contact="t@e.com")
+    summary = acq.acquire([{"lei": _REAL_LEI}], fetcher=fetcher, config=cfg,
+                          download=False, write=True)
+    (row,) = (cfg.data_dir / "reports" / "eu_coverage.jsonl").read_text().splitlines()
+    return summary, json.loads(row)
+
+
+@pytest.mark.parametrize("country", [*sorted(acq.COUNTRY_BACKENDS), "PT", "LU"])
+def test_a_dead_source_is_a_source_error_on_every_real_backend(monkeypatch, tmp_path, country):
+    """No real backend raises: each records its failure and returns an empty list. That is a
+    dead source, not an issuer that published nothing."""
+    summary, row = _coverage_row(monkeypatch, tmp_path, country, _DeadFetcher())
+    assert row["doc_count"] == 0
+    assert row["gap"] == "source-error"
+    first = summary["errors"][0]  # the national source is asked first
+    assert row["error"] == f"{first['source']}: {first['context']}: {first['error']}"
+
+
+def test_a_listing_cut_short_is_a_source_error_next_to_its_documents(monkeypatch, tmp_path):
+    """The AMF announces 1,500 records and dies after the first 100: the 100 documents are kept,
+    the row does not say "no gap"."""
+
+    class _HalfReadFR:
+        def get_json(self, url, **_):
+            if "filings.xbrl.org" in url:
+                return {"data": []}
+            if "offset=0" not in url:
+                raise ConnectionError("503 from the OAM")
+            return {"total_count": 1500, "results": [
+                {"uin_idt_uin": f"U{i}", "url_de_recuperation": f"https://x/{i}.pdf",
+                 "subtype_of_information": "Annual financial report",
+                 "informationdeposee_inf_dat_emt": "2024-03-01"} for i in range(100)]}
+
+        def get_text(self, url, **_):
+            return ""
+
+    summary, row = _coverage_row(monkeypatch, tmp_path, "FR", _HalfReadFR())
+    assert summary["documents"] == row["doc_count"] == 100
+    assert row["gap"] == "source-error" and "503 from the OAM" in row["error"]
+
+
+def test_a_german_register_with_only_third_party_rows_is_not_an_error(monkeypatch, tmp_path):
+    """The full-text search returns rows of other publishers that mention the issuer. Leaving
+    them out is what the filter is for: the source is healthy, the issuer published nothing."""
+    from .test_oam_de import _SYNTH_RESULTS, _SynthFetcher
+
+    class _HealthyDE(_SynthFetcher):
+        def get_json(self, url, **_):
+            return {"data": []}
+
+    only_others = _SYNTH_RESULTS.replace("SAP SE<br/>Walldorf", "Another Fund LP<br/>London")
+    summary, row = _coverage_row(monkeypatch, tmp_path, "DE", _HealthyDE(only_others),
+                                 name="SAP SE")
+    assert row["gap"] == "no-documents" and "error" not in row
+    assert summary["errors"] == [] and summary["sources"]["oam-de"]["errors"] == 0

@@ -84,8 +84,9 @@ def test_parses_and_filters_to_target_issuer():
     assert all(len(d.files) == 1 and d.files[0]["kind"] == "html" for d in docs)
     # The real fixture contains noise rows (e.g. Bridgewater) that the filter drops;
     # assert that drop is RECORDED so the filter path is exercised and never silent.
-    assert any(e["context"] == "issuer-filter" for e in src.errors), \
+    assert any(n["context"] == "issuer-filter" for n in src.notes), \
         "dropped noise rows must be recorded (never silently partial)"
+    assert src.errors == [], "normal filtering is a note, not an error"
 
 
 def test_inline_content_captured():
@@ -167,7 +168,7 @@ def test_issuer_filter_drops_other_entities():
     assert len(docs) == 1, "only the SAP row survives; Bridgewater is dropped"
     assert docs[0].native_meta["publishing_entity"].startswith("SAP SE")
     # The drop must be recorded, never silent.
-    assert any(e["context"] == "issuer-filter" for e in src.errors)
+    assert any(n["context"] == "issuer-filter" for n in src.notes)
 
 
 def test_issuer_filter_requires_a_word_boundary_after_the_name():
@@ -181,7 +182,7 @@ def test_issuer_filter_requires_a_word_boundary_after_the_name():
     docs = src.discover(Entity(lei="L1", name="Bayer", country="DE"))
 
     assert [d.native_meta["publishing_entity"].split()[0] for d in docs] == ["Bayer"]
-    assert any(e["context"] == "issuer-filter" for e in src.errors)
+    assert any(n["context"] == "issuer-filter" for n in src.notes)
 
 
 def test_unparseable_or_empty_name_returns_empty():

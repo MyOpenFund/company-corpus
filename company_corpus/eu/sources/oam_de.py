@@ -16,7 +16,7 @@ So the flow is, per register:
 4. **Filter to the target issuer**: full-text search is noisy (e.g. ``SAP SE``
    surfaces Bridgewater short-position notices that merely mention SAP). Keep only
    rows whose normalised ``.first`` STARTS WITH the normalised ``entity.name``;
-   record how many rows were dropped — never silently.
+   note how many rows were dropped (a note, not an error: the register is healthy).
 5. **Capture-at-discovery**: there is no re-fetchable URL, so for each kept row GET
    its detail link IN THE SAME SESSION and store the returned HTML inline via the
    file ``content`` key (download.py writes inline content directly, no re-fetch).
@@ -206,12 +206,11 @@ class BundesanzeigerDE(OamSource):
                 break
 
         if dropped:
-            self._record_error(
+            # A note: the search is full-text, so other publishers' rows are expected.
+            self._record_note(
                 "issuer-filter", action,
-                RuntimeError(
-                    f"dropped {dropped} row(s) whose publishing entity did not match "
-                    f"'{entity.name}' ({register})"
-                ),
+                f"dropped {dropped} row(s) whose publishing entity did not match "
+                f"'{entity.name}' ({register})",
             )
         return docs
 
