@@ -618,10 +618,13 @@ def compute_derived(
         total_debt = ltd + cur + st
     put("total_debt", total_debt)
 
+    lease_keys = ("finance_lease_current", "finance_lease_noncurrent",
+                  "operating_lease_current", "operating_lease_noncurrent")
     leases = ((0 if "current" in leases_held else opt("finance_lease_current"))
               + (0 if "noncurrent" in leases_held else opt("finance_lease_noncurrent"))
               + opt("operating_lease_current") + opt("operating_lease_noncurrent"))
-    if total_debt is not None and leases:
+    # Emitted whenever a lease line is reported, even one total debt already holds.
+    if total_debt is not None and any(opt(k) for k in lease_keys):
         put("total_debt_incl_leases", total_debt + leases)
 
     net_debt = None

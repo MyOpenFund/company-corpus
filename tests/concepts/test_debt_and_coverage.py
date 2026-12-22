@@ -319,3 +319,16 @@ def test_bxp_total_debt_counts_its_lines_and_its_commercial_paper():
              if s.frequency == "annual" and s.period_end.isoformat() == "2025-12-31"]
     assert fy.derived["total_debt"]["value"] == 4280067000 + 9806100000 + 976263000 + 750000000
     assert "LineOfCredit" not in fy.values["debt_components"]["tag"]
+
+
+def test_debt_holding_every_lease_still_has_a_total_with_leases():
+    """Boardwalk Pipeline FY2025: finance leases only, all inside the debt lines."""
+    out = compute_derived(_tagged(long_term_debt=(100, _LTD_LEASES), lt_debt_current=(10, _CUR_LEASES),
+                                  finance_lease_noncurrent=20, finance_lease_current=2),
+                          debt_rule="concepts")
+    assert out["total_debt_incl_leases"]["value"] == 110
+
+
+def test_no_lease_line_no_total_with_leases():
+    out = compute_derived(_tagged(long_term_debt=(100, _LTD_LEASES)), debt_rule="concepts")
+    assert "total_debt_incl_leases" not in out
