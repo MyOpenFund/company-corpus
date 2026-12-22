@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from ..config import Config, normalize_lei
 from ..financials import attach_ttm_from_flat, make_row_base, rows_from_base, summaries_from_flat
 from ..storage import ShrinkGuardError, Storage
-from ..xbrl import IFRS_CONCEPTS, IFRS_CONCEPTS_BY_KEY, flatten_oim_json
+from ..xbrl import IFRS_CONCEPTS, IFRS_CONCEPTS_BY_KEY, drop_partial_debt, flatten_oim_json
 from .arelle_esef import oim_from_esef_zip
 from .entities import Entity, resolve_entities
 from .sources.filings_org import FilingsXbrlOrg
@@ -202,6 +202,7 @@ def build_eu_financials(specs, *, fetcher, config: Config, write: bool = True, u
         arelle_flat = arelle_facts_for_entity(ent, config=config) if use_arelle else {}
         for tag, pts in arelle_flat.items():
             flat.setdefault(tag, []).extend(pts)
+        flat = drop_partial_debt(flat)
         # E-I4: the ESEF pillar has no industry classification, so the issuer's
         # sector is UNKNOWN -- pass sector_known=False so is_financial resolves to
         # None and the engine does NOT falsely assert sector-relevance on the

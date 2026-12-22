@@ -80,8 +80,9 @@ the US-GAAP pack.
 (`ShorttermBorrowings`), or `Borrowings` alone when a filer has no `LongtermBorrowings`
 (it includes the current part, so nothing is added to it). **Known limit:** the current
 debt filed as `CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings` or
-`CurrentPortionOfLongtermBorrowings` is not read: for those filers `total_debt`, and every
-ratio built on it, is too low.
+`CurrentPortionOfLongtermBorrowings` is not read. A filing that carries one of them, without
+a `Borrowings` total, has no debt line, no `total_debt` and nothing derived from it, rather
+than figures that are too low (`xbrl.drop_partial_debt`).
 
 A test checks every tag of the pack against the element names of the official 2024-03-27
 taxonomy.

@@ -419,10 +419,10 @@ def map_dk_esef(xml_bytes: bytes, *, dropped: "list | None" = None) -> list:
     :func:`~company_corpus.financials.rows_from_base`.
     """
     from ..financials import summaries_from_flat
-    from ..xbrl import IFRS_CONCEPTS
+    from ..xbrl import IFRS_CONCEPTS, drop_partial_debt
     import warnings
 
-    flat = parse_virk_esef_xml(xml_bytes)
+    flat = drop_partial_debt(parse_virk_esef_xml(xml_bytes))
     # E-I4 (sector honesty): a DK-ESEF filer is identified by LEI only — no SIC/NACE,
     # so its sector is UNKNOWN. Pass sector_known=False (mirroring the EU pillar in
     # eu/financials.py) so is_financial resolves to None and the bank/insurer-sensitive

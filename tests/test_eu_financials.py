@@ -229,3 +229,67 @@ def test_build_eu_financials_dry_run_writes_nothing(tmp_path, monkeypatch):
     assert rep["with_financials"] == 1 and rep["coverage_path"] is None
     assert not (tmp_path / "financials_eu").exists()
     assert not (tmp_path / "reports").exists()
+
+
+def _dk_esef_xml(facts: dict) -> bytes:
+    """A Virk ESEF instance: FY2024 revenue and the balance-sheet ``facts``, in DKK."""
+    lines = "".join(f'<ifrs-full:{tag} contextRef="i" unitRef="u" decimals="0">{val}</ifrs-full:{tag}>'
+                    for tag, val in facts.items())
+    entity = ('<xbrli:entity><xbrli:identifier scheme="http://standards.iso.org/iso/17442">'
+              '5299001O0WJQYB5GYZ19</xbrli:identifier></xbrli:entity>')
+    return f"""<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance"
+ xmlns:ifrs-full="https://xbrl.ifrs.org/taxonomy/2022-03-24/ifrs-full"
+ xmlns:iso4217="http://www.xbrl.org/2003/iso4217">
+<xbrli:context id="i">{entity}<xbrli:period><xbrli:instant>2024-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:context id="d">{entity}<xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate>
+<xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:unit id="u"><xbrli:measure>iso4217:DKK</xbrli:measure></xbrli:unit>
+<ifrs-full:Revenue contextRef="d" unitRef="u" decimals="0">5000</ifrs-full:Revenue>{lines}
+</xbrli:xbrl>""".encode()
+
+
+_FROM_DEBT = {"total_debt", "net_debt", "net_cash", "debt_to_equity", "debt_to_assets", "invested_capital"}
+
+
+@pytest.mark.parametrize("lines,total_debt", [
+    ({"LongtermBorrowings": 700, "ShorttermBorrowings": 300}, 1000),
+    # The current part, or some of it, is filed under a tag the pack does not read: no total.
+    ({"LongtermBorrowings": 700, "CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings": 400}, None),
+    ({"LongtermBorrowings": 700, "ShorttermBorrowings": 300, "CurrentPortionOfLongtermBorrowings": 100}, None),
+    # ``Borrowings`` includes it: the total is whole.
+    ({"Borrowings": 1100, "LongtermBorrowings": 700,
+      "CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings": 400}, 1100),
+])
+def test_no_total_debt_when_a_current_line_is_not_read(tmp_path, monkeypatch, lines, total_debt):
+    from company_corpus.registers.concepts_dk import map_dk_esef
+
+    lines = {**lines, "Assets": 5000, "Equity": 2000, "Liabilities": 3000, "CashAndCashEquivalents": 50}
+
+    def fact(tag, value, period):
+        return {"value": str(value), "dimensions": {"concept": f"ifrs-full:{tag}", "entity": "x",
+                                                    "unit": "iso4217:DKK", "period": period}}
+
+    report = {"facts": {tag: fact(tag, val, "2025-01-01T00:00:00") for tag, val in lines.items()}}
+    report["facts"]["r"] = fact("Revenue", 5000, "2024-01-01T00:00:00/2025-01-01T00:00:00")
+    esef = {concept: v for (_, concept), v in _carlsberg_rows(tmp_path, monkeypatch, report).items()}
+    (summary,) = map_dk_esef(_dk_esef_xml(lines))
+    danish = {concept: v["value"] for concept, v in summary.derived.items()}
+    for derived in (esef, danish):
+        assert derived.get("total_debt") == total_debt
+        assert _FROM_DEBT & set(derived) == (_FROM_DEBT if total_debt else set())
+    assert esef["assets"] == 5000
+
+
+def test_an_older_filing_with_an_unread_line_does_not_hide_a_newer_whole_one():
+    """Per filing: FY2023 as re-filed a year later, with both lines, is whole."""
+    from company_corpus.xbrl import drop_partial_debt
+
+    def point(val, accn):
+        return {"val": val, "end": "2023-12-31", "unit": "DKK", "accn": accn}
+
+    flat = {"LongtermBorrowings": [point(700, "fy23"), point(700, "fy24")],
+            "ShorttermBorrowings": [point(400, "fy24")],
+            "CurrentPortionOfLongtermBorrowings": [point(400, "fy23")]}
+    kept = drop_partial_debt(flat)
+    assert [p["accn"] for p in kept["LongtermBorrowings"]] == ["fy24"]
+    assert kept["ShorttermBorrowings"] == flat["ShorttermBorrowings"]

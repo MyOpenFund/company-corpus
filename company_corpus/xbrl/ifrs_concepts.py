@@ -5,9 +5,7 @@ verbatim and US/EU issuers are comparable), mapped to ``ifrs-full`` tags. ``unit
 is a kind marker only; the real currency is detected from the data per issuer.
 
 Every tag is an element of the official taxonomy (tests check it against the 2024-03-27 schema).
-Known limit: ``CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings`` and
-``CurrentPortionOfLongtermBorrowings`` are not read, so total debt lacks the current part of a
-filer that uses them.
+Two current-debt tags are not read: see :func:`drop_partial_debt`.
 """
 from __future__ import annotations
 
@@ -64,3 +62,16 @@ IFRS_CONCEPTS: tuple[Concept, ...] = (
 )
 
 IFRS_CONCEPTS_BY_KEY = {c.key: c for c in IFRS_CONCEPTS}
+
+_UNREAD_CURRENT_DEBT = ("CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings",
+                        "CurrentPortionOfLongtermBorrowings")
+
+
+def drop_partial_debt(flat: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """``flat`` without the long-term and short-term borrowings of the filings that show current
+    debt under a tag the pack does not read: total debt would be too low, a gap is better. A
+    ``Borrowings`` total includes that part and stays."""
+    partial = {p["accn"] for tag in _UNREAD_CURRENT_DEBT for p in flat.get(tag, ())}
+    return {tag: [p for p in points if p["accn"] not in partial]
+            if tag in ("LongtermBorrowings", "ShorttermBorrowings") else points
+            for tag, points in flat.items()}
