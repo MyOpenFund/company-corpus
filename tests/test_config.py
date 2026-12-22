@@ -71,15 +71,25 @@ def test_reference_paths():
         ("320193", "0000320193"),
         ("0000320193", "0000320193"),
         ("CIK0000320193", "0000320193"),
+        # A column with one blank cell, read by pandas or saved by a spreadsheet.
+        (320193.0, "0000320193"),
+        ("320193.0", "0000320193"),
+        (" 320193.00 ", "0000320193"),
+        (1018724.0, "0001018724"),
     ],
 )
 def test_normalize_cik(raw, expected):
     assert normalize_cik(raw) == expected
 
 
-def test_normalize_cik_rejects_empty():
-    with pytest.raises(ValueError):
-        normalize_cik("abc")
+@pytest.mark.parametrize("bad", [
+    "abc", "", "0.0", float("nan"),
+    "320193.5", "320.193", "3.20193E+05",   # any other decimal is not an identifier
+    "00000320193", "0000320193-26-000010",  # more than ten digits: an accession number, say
+])
+def test_normalize_cik_refuses_what_is_not_a_cik(bad):
+    with pytest.raises(ValueError, match="not a valid CIK"):
+        normalize_cik(bad)
 
 
 @pytest.mark.parametrize("raw, expected", [

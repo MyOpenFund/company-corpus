@@ -223,6 +223,13 @@ def test_read_identifier_csv_autodetects_cik_ticker_cusip(tmp_path):
     assert by_ticker["AFL"]["cusip6"] == "001055"
 
 
+def test_decimal_ciks_of_a_spreadsheet_resolve_to_their_own_issuer(tmp_path):
+    csv_path = tmp_path / "u.csv"
+    csv_path.write_text("CIK,Company\n320193.0,Apple Inc.\n789019.0,Microsoft\n", encoding="utf-8")
+    issuers, _, _ = reconcile_identifiers(read_identifier_csv(csv_path), {}, {})
+    assert [i.cik for i in issuers] == ["0000320193", "0000789019"]
+
+
 def test_read_identifier_csv_derives_cusip6_from_isin(tmp_path):
     csv_path = tmp_path / "u.csv"
     csv_path.write_text("Ticker,ISIN\nABBV,US00287YAD56\n", encoding="utf-8")

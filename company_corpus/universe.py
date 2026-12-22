@@ -311,8 +311,7 @@ def load_cusip_crosswalk(path: Path | str) -> dict[str, set[str]]:
 
     Expects a ``cik,cusip6,cusip8`` schema. The common public feed serializes the
     CIK as a float string (e.g. ``"320193.0"``), so we drop any fractional part
-    before normalizing -- otherwise ``normalize_cik`` would fold the trailing
-    ``.0`` into a spurious digit. Offline: no network.
+    before normalizing. Offline: no network.
     """
     import csv
 

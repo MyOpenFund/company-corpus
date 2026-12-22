@@ -189,6 +189,13 @@ def test_current_member_without_a_cik_still_resolves_by_ticker(make_fetcher):
     assert {i.ticker: i.cik for i in issuers}["AAPL"] == "0000320193"
 
 
+def test_one_blank_cik_cell_does_not_change_the_other_ciks(make_fetcher):
+    """The blank cell turns the whole CIK column into decimals (1067983.0)."""
+    page = LIST_HTML.replace("<td>320193</td>", "<td></td>")
+    cik = {c["ticker"]: c["cik"] for c in sp500_current(make_fetcher({"List_of_S": page}))}
+    assert cik == {"AAPL": "", "MSFT": "0000789019", "BRK-B": "0001067983"}
+
+
 def _build(monkeypatch, tmp_path, fetcher, *args) -> int:
     monkeypatch.setattr("company_corpus.cli.Fetcher", lambda cfg: fetcher)
     return main(["--data-dir", str(tmp_path / "data"), "build-universe", "--equity-index",

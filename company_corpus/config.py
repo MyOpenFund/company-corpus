@@ -454,10 +454,12 @@ class Config:
         return self.manifest_dir / f"{normalize_cik(cik)}.jsonl"
 
 
-def normalize_cik(cik: str | int) -> str:
+def normalize_cik(cik: str | int | float) -> str:
     """Return a CIK as a zero-padded 10-digit string (EDGAR canonical form).
 
-    Tolerates inputs like ``320193``, ``"0000320193"``, or ``"CIK0000320193"``.
+    Tolerates inputs like ``320193``, ``"0000320193"``, or ``"CIK0000320193"``, and a CIK
+    that went through a decimal column (``"320193.0"``). Any other decimal and anything
+    longer than ten digits is refused: keeping its digits would name another issuer.
 
     An all-zero input is REFUSED rather than padded. EDGAR assigns no CIK 0, so
     ``"0"`` / ``"0000000000"`` is always a placeholder a feed put where an
@@ -465,8 +467,9 @@ def normalize_cik(cik: str | int) -> str:
     degenerate row in a run then shared, so they overwrote each other's manifest
     and financials table (DI-I4 / DI-M4).
     """
-    digits = "".join(ch for ch in str(cik) if ch.isdigit())
-    if not digits or not digits.strip("0"):
+    text = re.sub(r"\.0+\Z", "", str(cik).strip())
+    digits = "".join(ch for ch in text if ch.isdigit())
+    if not digits.strip("0") or "." in text or len(digits) > 10:
         raise ValueError(f"not a valid CIK: {cik!r}")
     return digits.zfill(10)
 
