@@ -317,8 +317,8 @@ def test_parse_virk_esef_xml_returns_flat_shape():
     assert "Equity" in flat
     assert "Revenue" in flat
     assert "ProfitLoss" in flat
-    assert "NoncurrentBorrowings" in flat
-    assert "CurrentBorrowings" in flat
+    assert "LongtermBorrowings" in flat
+    assert "ShorttermBorrowings" in flat
     assert "CashAndCashEquivalents" in flat
 
     # Instant fact: no 'start'; unit = DKK; correct value
@@ -356,7 +356,7 @@ def test_parse_virk_esef_xml_skips_dimension_contexts():
 
 def test_summaries_from_flat_yields_borrowings_debt_to_equity():
     """summaries_from_flat + IFRS_CONCEPTS yields assets/equity/revenue + borrowings-based
-    debt_to_equity: (NoncurrentBorrowings + CurrentBorrowings) / Equity."""
+    debt_to_equity: (LongtermBorrowings + ShorttermBorrowings) / Equity."""
     from company_corpus.registers.concepts_dk import parse_virk_esef_xml
     from company_corpus.xbrl import IFRS_CONCEPTS
     from company_corpus.financials import summaries_from_flat
@@ -1033,7 +1033,7 @@ def test_build_dk_financials_from_files_esef_source_and_dkk(tmp_path):
     assert "debt_to_equity" in derived_concepts, (
         f"borrowings-based debt_to_equity missing; derived: {derived_concepts}"
     )
-    # C1: DK-ESEF reuses the IFRS engine (NoncurrentBorrowings + CurrentBorrowings)
+    # C1: DK-ESEF reuses the IFRS engine (LongtermBorrowings + ShorttermBorrowings)
     # -> borrowings-based leverage, stamped on the leverage-derived rows.
     dte = next(r for r in rows
                if r["kind"] == "derived" and r["concept"] == "debt_to_equity")

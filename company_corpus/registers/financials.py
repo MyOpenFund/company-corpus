@@ -831,7 +831,7 @@ def _dk_esef_pipeline(
         n += 1
 
     cov = dict(cov_base)
-    # DK-ESEF reuses the IFRS engine: NoncurrentBorrowings + CurrentBorrowings ->
+    # DK-ESEF reuses the IFRS engine: LongtermBorrowings + the current borrowings ->
     # real borrowings-based leverage (same as the EU pillar).
     _emit_entity_rows(entity_id, rows, n, cov, storage, out, coverage, write=write,
                       leverage_basis=_BASIS_BORROWINGS)

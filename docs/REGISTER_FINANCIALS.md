@@ -1514,8 +1514,8 @@ only — no Arelle, no taxonomy bundle**. It:
   EU IFRS engine with no new infrastructure.
 
 Because the IFRS engine is reused without modification, Path A automatically gets
-**borrowings-based leverage** via `ifrs-full:NoncurrentBorrowings` +
-`ifrs-full:CurrentBorrowings`, the same formula applied by the EU ESEF pillar.
+**borrowings-based leverage** via `ifrs-full:LongtermBorrowings` + the current
+borrowings (`ifrs-full:ShorttermBorrowings`, …), the same formula applied by the EU ESEF pillar.
 
 #### Path B — private DK-GAAP/FSA (`source="erst-fsa"`)
 
@@ -1753,8 +1753,8 @@ can be extended under the existing maturity-split gate without schema changes.
 
 ### Path A is borrowings-based — never blend with Path B
 
-Path A (`source="erst-ifrs"`) uses the IFRS `NoncurrentBorrowings` / `CurrentBorrowings`
-concepts — pure financial borrowings, the same basis as the BE and LU registers. Path B
+Path A (`source="erst-ifrs"`) uses the IFRS borrowings concepts (`LongtermBorrowings`,
+`ShorttermBorrowings`, …) — pure financial borrowings, the same basis as the BE and LU registers. Path B
 (`source="erst-fsa"`) is liabilities-based. **Never compare `debt_to_equity` from an
 `erst-ifrs` row to one from an `erst-fsa` row without first confirming that both rest on
 the same debt basis.** The `source` field is the guard.

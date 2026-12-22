@@ -406,7 +406,7 @@ def map_dk_esef(xml_bytes: bytes) -> list:
 
     Pipeline: ``parse_virk_esef_xml`` → ``summaries_from_flat(IFRS_CONCEPTS)``
     (100 % reuse of the EU IFRS engine — no Arelle, borrowings-based leverage
-    via ``NoncurrentBorrowings`` + ``CurrentBorrowings``). The balance gate
+    via ``LongtermBorrowings`` + the current borrowings lines). The balance gate
     ``Assets == Equity + Liabilities`` is enforced: summaries that fail the
     gate are **dropped** and never emitted (parity with all other register
     engines — an unbalanced ESEF summary must not be propagated downstream).
@@ -426,7 +426,7 @@ def map_dk_esef(xml_bytes: bytes) -> list:
     # derived metrics are stamped sector_relevant=None instead of a false True.
     summaries = summaries_from_flat(
         flat, concepts=IFRS_CONCEPTS,
-        company="", company_current="", sic=None, sector_known=False,
+        company="", company_current="", sic=None, sector_known=False, debt_rule="concepts",
     )
 
     # Balance gate: Assets == Equity + Liabilities within tolerance.

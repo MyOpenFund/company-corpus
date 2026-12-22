@@ -3,6 +3,11 @@
 Same curated keys as the SEC pack (so the shared engine + derived metrics apply
 verbatim and US/EU issuers are comparable), mapped to ``ifrs-full`` tags. ``unit``
 is a kind marker only; the real currency is detected from the data per issuer.
+
+Every tag is an element of the official taxonomy (tests check it against the 2024-03-27 schema).
+The debt keys are those of the reviewed dictionary (``concepts/tags/ifrs_full.json``), one meaning
+each, so total debt needs ``debt_rule="concepts"``; ``debt_total`` is ours: ``Borrowings`` includes
+the current part, so it is not a non-current amount.
 """
 from __future__ import annotations
 
@@ -47,9 +52,14 @@ IFRS_CONCEPTS: tuple[Concept, ...] = (
     Concept("liabilities", "Total liabilities", ("Liabilities",), True, "EUR"),
     Concept("liabilities_current", "Current liabilities", ("CurrentLiabilities",), True, "EUR"),
     Concept("payables", "Trade payables",
-            ("CurrentTradePayables", "TradeAndOtherCurrentPayables"), True, "EUR"),
-    Concept("long_term_debt", "Non-current borrowings", ("NoncurrentBorrowings", "Borrowings"), True, "EUR"),
-    Concept("short_term_debt", "Current borrowings", ("CurrentBorrowings",), True, "EUR"),
+            ("TradeAndOtherCurrentPayablesToTradeSuppliers", "TradeAndOtherCurrentPayables"), True, "EUR"),
+    Concept("long_term_debt", "Non-current borrowings", ("LongtermBorrowings",), True, "EUR"),
+    Concept("lt_debt_current", "Current portion of non-current borrowings",
+            ("CurrentPortionOfLongtermBorrowings",), True, "EUR"),
+    Concept("short_term_debt", "Current borrowings", ("ShorttermBorrowings",), True, "EUR"),
+    Concept("debt_current_total", "Current borrowings incl. current portion of non-current borrowings",
+            ("CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings",), True, "EUR"),
+    Concept("debt_total", "Total borrowings", ("Borrowings",), True, "EUR"),
     Concept("equity", "Equity (owners of parent)", ("EquityAttributableToOwnersOfParent", "Equity"), True, "EUR"),
     Concept("equity_total", "Total equity (incl. NCI)", ("Equity",), True, "EUR"),
     Concept("noncontrolling_interest", "Non-controlling interests", ("NoncontrollingInterests",), True, "EUR"),

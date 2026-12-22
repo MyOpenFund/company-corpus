@@ -182,7 +182,7 @@ ratios are `%` or `x`.
 
 | Metric | Definition |
 |---|---|
-| `total_debt` | SEC: the largest of three builds, since a partial chain can only come out low. Noncurrent + current; a total with current maturities + the short-term debt beyond them; `debt_total`. Noncurrent is the larger of `long_term_debt` and `long_term_debt_lines`. Current counts only the current debt lines on the balance sheet when there are some, two lines of one value counting once; it is `debt_current_total`, or `lt_debt_current` + `short_term_debt` when it is absent, or the larger of the two when it is smaller than one of them. The total with current maturities is `long_term_debt_incl_current`, or with no noncurrent figure the larger of it and `debt_components`. When it is within 2% (`SAME_DEBT_TOLERANCE`) of noncurrent + current it is that same debt, and the short-term debt is not added again. The cost: a gross total within 2% of a build net of issuance costs hides a real short-term line of that size. EU and registers: `long_term_debt` + `lt_debt_current` + `short_term_debt`, with roll-up tags not double-counted |
+| `total_debt` | SEC and IFRS (EU, Danish ESEF): the largest of three builds, since a partial chain can only come out low. Noncurrent + current; a total with current maturities + the short-term debt beyond them; `debt_total`. Noncurrent is the larger of `long_term_debt` and `long_term_debt_lines`. Current counts only the current debt lines on the balance sheet when there are some, two lines of one value counting once; it is `debt_current_total`, or `lt_debt_current` + `short_term_debt` when it is absent, or the larger of the two when it is smaller than one of them. The total with current maturities is `long_term_debt_incl_current`, or with no noncurrent figure the larger of it and `debt_components`. When it is within 2% (`SAME_DEBT_TOLERANCE`) of noncurrent + current it is that same debt, and the short-term debt is not added again. The cost: a gross total within 2% of a build net of issuance costs hides a real short-term line of that size. Other registers: `long_term_debt` + `lt_debt_current` + `short_term_debt`, with roll-up tags not double-counted |
 | `total_debt_incl_leases` | total debt + finance & operating lease liabilities |
 | `net_debt` | total debt − cash − short-term investments − **long-term investments** |
 | `net_cash` | −`net_debt` (positive = net cash; offsets ST **and** LT investments) |
@@ -222,15 +222,16 @@ preferred), matching the per-share book values banks report (verified vs BofA / 
 
 ### Overlap-aware aggregation (no double counting)
 
-The first two overlaps apply only to the EU and register path (`debt_rule="tags"`), whose chains
-mix roll-ups and components, so the resolved source tag decides. On the SEC path each concept has one
-meaning: `LongTermDebt` is in `long_term_debt_incl_current` and `DebtCurrent` in `debt_current_total`, and
-`total_debt` is built from the concepts (see the table above). Three FASB-confirmed overlaps:
+The first two overlaps apply only to `debt_rule="tags"` (the registers other than the Danish ESEF
+path), whose chains may mix roll-ups and components, so the resolved source tag decides. On the SEC
+path and in the IFRS pack each concept has one meaning: `LongTermDebt` is in
+`long_term_debt_incl_current`, `DebtCurrent` in `debt_current_total`, IFRS `Borrowings` in `debt_total`,
+and `total_debt` is built from the concepts (see the table above). Three FASB-confirmed overlaps:
 
 - **`LongTermDebt`** is the roll-up (`= LongTermDebtCurrent + LongTermDebtNoncurrent`).
-  When it is the resolved tag, the current portion is *not* added again (EU and registers).
+  When it is the resolved tag, the current portion is *not* added again (registers).
 - **`DebtCurrent`** already includes current maturities of long-term debt; when it
-  backs `short_term_debt`, the separate current portion is *not* added again (EU and registers).
+  backs `short_term_debt`, the separate current portion is *not* added again (registers).
 - **`CashCashEquivalentsAndShortTermInvestments`** already includes short-term
   investments; when it backs `cash` (on the SEC path, when `cash_and_st_investments` stands in for
   `cash`), STI is *not* subtracted/added again in `net_debt` / `cash_ratio`.

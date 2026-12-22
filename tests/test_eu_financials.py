@@ -187,6 +187,36 @@ def test_real_esef_fsecure_end_to_end(tmp_path, monkeypatch):
     assert wc["value"] == 20577000                              # derived monetary, to the cent
 
 
+def _carlsberg_rows(tmp_path, monkeypatch, report):
+    """The rows written for Carlsberg A/S from one report: {(period_end, concept): value}."""
+    lei = "5299001O0WJQYB5GYZ19"
+    path = f"/{lei}/2024-12-31/ESEF/DK/0/Carlsberg-2024-12-31-en.json"
+    filings = [{"fxo_id": f"{lei}-2024-12-31-ESEF-DK-0", "country": "DK", "period_end": "2024-12-31",
+                "date_added": "2025-03-18 17:37:08.861303", "json_url": path}]
+    monkeypatch.setattr("company_corpus.eu.financials.resolve_entities",
+                        lambda specs, **kw: [Entity(lei=lei, name="CARLSBERG A/S", country="DK")])
+    rep = build_eu_financials([{"lei": lei}], fetcher=FakeFetcher(filings, {path: report}),
+                              config=Config(data_dir=tmp_path), write=True)
+    assert rep["with_financials"] == 1 and rep["errors"] == 0
+    rows = map(json.loads, (tmp_path / "financials_eu" / f"{lei}.jsonl").read_text().splitlines())
+    return {(r["period_end"], r["concept"]): r["value"] for r in rows if r["kind"] != "derived_ttm"}
+
+
+def test_real_esef_carlsberg_shows_its_debt(tmp_path, monkeypatch):
+    """Carlsberg files 27.4bn of long-term and 10.7bn of short-term borrowings (DKK): the output
+    had no debt at all, because the pack's debt tags do not exist in the taxonomy."""
+    rows = _carlsberg_rows(tmp_path, monkeypatch,
+                           json.loads((FIX / "carlsberg_esef_2024.json").read_text()))
+    fy24 = {c: v for (end, c), v in rows.items() if end == "2024-12-31"}
+    assert fy24["long_term_debt"] == 27_392_000_000
+    assert fy24["short_term_debt"] == 10_748_000_000
+    assert fy24["payables"] == 23_317_000_000
+    assert fy24["total_debt"] == 38_140_000_000
+    assert fy24["net_debt"] == 38_140_000_000 - 11_542_000_000
+    assert fy24["debt_to_equity"] == pytest.approx(38_140 / 27_771)
+    assert rows["2023-12-31", "total_debt"] == 30_763_000_000 + 8_338_000_000
+
+
 def test_build_eu_financials_dry_run_writes_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr("company_corpus.eu.financials.resolve_entities",
                         lambda specs, **kw: [Entity(lei="5493001KJTIIGC8Y1R12", name="X", country="FR")])
