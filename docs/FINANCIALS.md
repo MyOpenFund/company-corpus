@@ -107,7 +107,13 @@ Tag choices that still matter to a reader:
   in for the latest one. `ProfitLoss` alone is never used: measured on 757 filers it was wrong for
   36% of periods when NCI is tagged in other periods and 13.5% when it never is. Residual error on
   periods that do report `NetIncomeLoss`: 2 of 1,384 (0.14%); on the periods it fills (no
-  `NetIncomeLoss`), not measurable: the 757-filer sample has none that passes.
+  `NetIncomeLoss`), not measurable: the 757-filer sample has none that passes. The 2 misses are
+  Ares Commercial RE 2015–16, whose own `NetIncomeLoss` equals its `ProfitLoss` (43.3 m) while its
+  line to common shareholders equals the fallback (34.3 m). Bound: a published value sits within
+  about 0.011 × shares of the truth (the EPS rounding twice). Left possible, by coincidence only:
+  a parent line filed under `ProfitLoss` with untagged preferred or participating allocations
+  about the size of NCI. A fallback year is never an input of a derived quarter
+  (`quarters:fallback_input`).
 - `pretax_income` leaves out the domestic-only subtotal: for a multinational it would make the tax
   rate use domestic pretax income. Some filers tag only the domestic and foreign parts
   (`pretax_domestic`, `pretax_foreign`); their sum stands in for pretax income.

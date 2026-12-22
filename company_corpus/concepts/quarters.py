@@ -68,6 +68,12 @@ def _utc(at: datetime) -> datetime:
     return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
+#: A concept fallback's value (dictionary ``fallback``, ``original_tag`` ``fallback:...``) is checked on
+#: its own period only, so it is never an input of a derived quarter (counter
+#: ``quarters:fallback_input``).
+_FALLBACK_PREFIX = "fallback:"
+
+
 def _eligible(d: Dictionary) -> set[str]:
     return {k for k, c in d.concepts.items() if c.kind == "money" and not c.instant}
 
@@ -255,6 +261,10 @@ def _candidates(rows: list[dict], d: Dictionary,
                     if later["concept"] in one_tag and later.get("original_tag") != earlier.get(
                             "original_tag"):
                         counters["quarters:mixed_tags"] += 1
+                        continue
+                    if any(str(x.get("original_tag") or "").startswith(_FALLBACK_PREFIX)
+                           for x in (later, earlier)):
+                        counters["quarters:fallback_input"] += 1
                         continue
                     if later_f == "semiannual" and _second_half(later, within):
                         counters["quarters:not_year_to_date"] += 1

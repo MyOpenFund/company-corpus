@@ -1125,3 +1125,15 @@ def test_a_statement_first_concept_still_pairs_across_tags():
     rows = ytd_year()
     rows[-1] = {**rows[-1], "original_tag": "us-gaap:OtherCapexTag"}
     assert len(derived(with_derived_quarters(rows, load_dictionary()))) == 3
+
+
+def test_a_fallback_year_is_no_input_of_a_derived_quarter():
+    """A net_income fallback (ProfitLoss - NCI, EPS-checked on the year only) less a reported
+    9-month NetIncomeLoss would put an unchecked difference in Q4."""
+    rows = ytd_year("net_income", original_tag="us-gaap:NetIncomeLoss")
+    rows[-1] = {**rows[-1], "original_tag": "fallback:us-gaap:ProfitLoss-us-gaap:"
+                "NetIncomeLossAttributableToNoncontrollingInterest", "location": "derived"}
+    counters = Counter()
+    out = derived(with_derived_quarters(rows, load_dictionary(), counters=counters))
+    assert [r["valid_date"].isoformat() for r in out] == ["2024-06-30", "2024-09-30"]  # no Q4
+    assert counters["quarters:fallback_input"] == 1
