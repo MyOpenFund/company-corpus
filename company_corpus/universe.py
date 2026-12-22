@@ -155,9 +155,10 @@ def read_identifier_csv(
     Auto-detects a CIK column (``CIK``), a ticker column (``Ticker``), and a
     CUSIP/ISIN column (``CUSIP`` preferred, else ``ISIN``) unless overridden; a
     name column (``Issuer``/``Company``/``Name``) is used for humans. Rows are
-    grouped by ticker if present, else by CIK, else by CUSIP6; within a group the
-    most common CIK and CUSIP6 are kept (a bond file has many rows per issuer).
-    Returns ``[{cik, ticker, cusip6, name}, ...]``.
+    grouped by ticker if present, else by CIK, else by CUSIP6, else by ISIN (one that
+    embeds no CUSIP); within a group the most common CIK and CUSIP6 are kept (a bond
+    file has many rows per issuer). Returns ``[{cik, ticker, cusip6, cusip, isin, name}, ...]``,
+    ``isin`` only for an ISIN without a CUSIP.
     """
     import csv
     from collections import Counter
@@ -182,12 +183,13 @@ def read_identifier_csv(
         c6 = to_cusip6(raw_id) if raw_id else ""
         full = to_cusip_full(raw_id) if raw_id else ""
         name = (row.get(ncol, "") if ncol else "").strip()
-        key = ticker or cik or c6
+        isin = raw_id.upper() if not c6 else ""
+        key = ticker or cik or c6 or isin
         if not key:
             continue
         g = groups.setdefault(key, {"ticker": ticker, "cik_votes": Counter(),
                                     "cusip6_votes": Counter(), "cusip_votes": Counter(),
-                                    "name": ""})
+                                    "isin": isin, "name": ""})
         if cik:
             g["cik_votes"][cik] += 1
         if c6:
@@ -207,6 +209,7 @@ def read_identifier_csv(
             "ticker": g["ticker"],
             "cusip6": c6_votes.most_common(1)[0][0] if c6_votes else "",
             "cusip": full_votes.most_common(1)[0][0] if full_votes else "",
+            "isin": g["isin"],
             "name": g["name"],
         })
     return out
@@ -302,7 +305,7 @@ def reconcile_identifiers(
                 issuers.append(Issuer(cik=hit_cik, ticker=ticker, company=name,
                                       cusip6=c6, resolution=f"fts:{kind}"))
             else:
-                unresolved.append(name or ticker or c6)
+                unresolved.append(name or ticker or c6 or row.get("isin") or "")
     return issuers, collisions, unresolved
 
 

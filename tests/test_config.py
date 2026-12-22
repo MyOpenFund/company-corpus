@@ -127,6 +127,33 @@ def test_cusip_full(raw, expected):
     assert cusip_full(raw) == expected
 
 
+@pytest.mark.parametrize("isin, cusip", [
+    ("US0378331005", "037833100"),   # Apple
+    ("CA7800871021", "780087102"),   # Royal Bank of Canada
+    ("PR7331747001", "733174700"),   # Popular
+    ("AN8068571086", "806857108"),   # Schlumberger, Curacao: led by a digit
+    ("PA1436583006", "143658300"),   # Carnival, Panama: led by a digit
+    ("PAP310761054", "P31076105"),   # Copa, Panama
+    ("BMG0450A1053", "G0450A105"),   # Arch Capital, Bermuda
+    ("KYG4412G1010", "G4412G101"),   # Herbalife, Cayman Islands
+    ("VGG1890L1076", "G1890L107"),   # Capri, British Virgin Islands
+    ("MHY7542C1306", "Y7542C130"),   # Scorpio Tankers, Marshall Islands
+    ("BSP736841136", "P73684113"),   # OneSpaWorld, Bahamas
+])
+def test_isin_of_a_country_that_embeds_the_cusip(isin, cusip):
+    assert cusip_full(isin) == cusip and cusip6(isin) == cusip[:6]
+
+
+@pytest.mark.parametrize("isin", [
+    "XS0378331005",   # Euroclear common code, with the digits of Apple's CUSIP
+    "FR0000120271", "DE0007164600", "IE00B4BNMY34", "JE00B783TY65", "NL0010273215",
+    "PTEDP0AM0009", "PLPKN0000018", "GRS260333000",  # led by a letter, as an offshore CUSIP is
+    "LR0008862868",   # Royal Caribbean, whose CUSIP is V7780T103
+])
+def test_other_isins_hold_no_cusip(isin):
+    assert cusip6(isin) == "" and cusip_full(isin) == ""
+
+
 def test_store_defaults_are_the_fiscal_week_bands():
     c = Config()
     assert c.store_duration_bands == DEFAULT_DURATION_BANDS == (

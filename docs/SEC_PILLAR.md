@@ -245,8 +245,10 @@ deprecated alias.)
 
 **Credit indices** are proprietary → bring constituents via `--from-file`. The
 `CIK` column is authoritative; otherwise each row resolves by CUSIP6→CIK (needs
-`--crosswalk`, a `cik,cusip6,cusip8` CSV) and/or ticker→CIK. When the two derived
-sources disagree (a recycled ticker pointing elsewhere than the bond's CUSIP6) the
+`--crosswalk`, a `cik,cusip6,cusip8` CSV) and/or ticker→CIK. An ISIN counts as a CUSIP
+only for the countries whose ISINs embed one (US, Canada, Puerto Rico and some offshore
+domiciles: `config.CUSIP_ISIN_COUNTRIES`); a European ISIN goes to the name tier.
+When the two derived sources disagree (a recycled ticker pointing elsewhere than the bond's CUSIP6) the
 row is a **collision** (`name_match`/`name_mismatch`, written to
 `data/universe/<name>_collisions.jsonl`) — kept resolved to `--prefer` (default
 `cusip`), or excluded with `--drop-collisions`.

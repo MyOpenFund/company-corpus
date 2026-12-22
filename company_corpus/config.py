@@ -509,28 +509,41 @@ def normalize_cusip(cusip: str) -> str:
     return value
 
 
-def cusip6(value: str) -> str:
-    """Return the 6-character issuer prefix (CUSIP6) from a CUSIP or US ISIN.
+#: ISIN country codes whose national number is a CUSIP: the United States, Canada, Puerto
+#: Rico, and the offshore domiciles numbered by the same agency (Bahamas, Bermuda, Cayman
+#: Islands, Curacao under its old code AN, Marshall Islands, Panama, British Virgin Islands).
+#: Each was checked on a listed SEC registrant, down to the CUSIP check digit (the pairs are
+#: in tests/test_config.py).
+#: Any other code holds a local number that only looks like one (XS a common code, DE a WKN,
+#: GB, IE and JE a SEDOL), and the shape cannot tell: Portugal's and Poland's start with a
+#: letter as offshore CUSIPs do. Liberia is out: Royal Caribbean's ISIN is not on its CUSIP.
+CUSIP_ISIN_COUNTRIES: frozenset[str] = frozenset(
+    {"US", "CA", "PR", "AN", "BM", "BS", "KY", "MH", "PA", "VG"})
 
-    A US ISIN is ``"US"`` + the 9-char CUSIP + a check digit (12 chars total);
-    its embedded CUSIP6 is characters 2..8. Anything else is treated as a CUSIP
-    and truncated to its first 6 characters.
+
+def cusip6(value: str) -> str:
+    """Return the 6-character issuer prefix (CUSIP6) from a CUSIP or an ISIN that embeds one.
+
+    Such an ISIN is a country code of :data:`CUSIP_ISIN_COUNTRIES` + the 9-char CUSIP +
+    a check digit (12 chars total); its embedded CUSIP6 is characters 2..8. Any other
+    ISIN gives ``""``. Anything else is treated as a CUSIP and truncated to its first 6
+    characters.
     """
     s = str(value).strip().upper()
     if len(s) == 12 and s[:2].isalpha():
-        return s[2:8]
+        return s[2:8] if s[:2] in CUSIP_ISIN_COUNTRIES else ""
     return s[:6]
 
 
 def cusip_full(value: str) -> str:
-    """Return the full CUSIP (8-9 chars) from a CUSIP or US ISIN; ``""`` if neither.
+    """Return the full CUSIP (8-9 chars) from a CUSIP or an ISIN that embeds one, else ``""``.
 
-    A US ISIN is ``"US"`` + the 9-char CUSIP + a check digit; its embedded CUSIP is
-    characters 2..11. A bare 8/9-char alphanumeric token is returned as-is.
+    The embedded CUSIP is characters 2..11 (see :func:`cusip6` for which ISINs have one).
+    A bare 8/9-char alphanumeric token is returned as-is.
     """
     s = str(value).strip().upper()
     if len(s) == 12 and s[:2].isalpha():
-        return s[2:11]
+        return s[2:11] if s[:2] in CUSIP_ISIN_COUNTRIES else ""
     if len(s) in (8, 9) and s.isalnum():
         return s
     return ""
