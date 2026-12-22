@@ -570,10 +570,11 @@ class _DeadFetcher:
     get_json = get_text = post_json = post_text = _fail
 
 
-def _coverage_row(monkeypatch, tmp_path, country, fetcher, *, name="Example Issuer"):
+def _coverage_row(monkeypatch, tmp_path, country, fetcher, *, name="Example Issuer",
+                  isins=("XX0000000001",)):
     """Run the REAL backends of ``country`` over ``fetcher``: (summary, coverage row)."""
     monkeypatch.setitem(sys.modules, "curl_cffi", None)  # BE: never its own HTTP client
-    ent = Entity(_REAL_LEI, name, country, isins=("XX0000000001",), resolution="lei")
+    ent = Entity(_REAL_LEI, name, country, isins=isins, resolution="lei")
     monkeypatch.setattr(acq, "resolve_entities", lambda specs, *, fetcher: [ent])
     cfg = Config(data_dir=tmp_path / "data", contact="t@e.com")
     summary = acq.acquire([{"lei": _REAL_LEI}], fetcher=fetcher, config=cfg,
@@ -630,3 +631,36 @@ def test_a_german_register_with_only_third_party_rows_is_not_an_error(monkeypatc
                                  name="SAP SE")
     assert row["gap"] == "no-documents" and "error" not in row
     assert summary["errors"] == [] and summary["sources"]["oam-de"]["errors"] == 0
+
+
+class _FrenchListing:
+    """A healthy AMF listing of one document; Euronext must not be called without an ISIN."""
+
+    def get_json(self, url, **_):
+        if "filings.xbrl.org" in url:
+            return {"data": []}
+        return {"total_count": 1, "results": [
+            {"uin_idt_uin": "U1", "url_de_recuperation": "https://x/1.pdf",
+             "subtype_of_information": "Annual financial report",
+             "informationdeposee_inf_dat_emt": "2024-03-01"}]}
+
+    def get_text(self, url, **_):
+        raise AssertionError(url)
+
+
+def test_no_isin_for_the_euronext_complement_is_a_note(monkeypatch, tmp_path, caplog):
+    """The French register is asked by LEI and its listing is complete. Euronext, a complement
+    keyed on the ISIN, was never asked: it did not fail, now or on any later run."""
+    with caplog.at_level("INFO", logger=acq.log.name):
+        summary, row = _coverage_row(monkeypatch, tmp_path, "FR", _FrenchListing(), isins=())
+    assert row["gap"] == "none" and row["doc_count"] == 1
+    assert summary["errors"] == [] and summary["sources"]["euronext"]["errors"] == 0
+    assert "euronext note" in caplog.text and "no-isin" in caplog.text
+
+
+@pytest.mark.parametrize("country", ["PT", "LU"])
+def test_no_isin_stays_an_error_where_euronext_is_the_only_market_source(
+        monkeypatch, tmp_path, country):
+    """No national source: nothing was asked, so "no-documents" would be a guess."""
+    _, row = _coverage_row(monkeypatch, tmp_path, country, _FrenchListing(), isins=())
+    assert row["gap"] == "source-error" and "euronext: no-isin" in row["error"]

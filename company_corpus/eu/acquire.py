@@ -223,7 +223,8 @@ def acquire(specs, *, fetcher, config: Config, download: bool = True,
         # listed AFTER the national backend so that on any genuine overlap the
         # more-complete national document wins the first-occurrence dedup.
         if e.country in EURONEXT_MICS:
-            backends.append(EuronextSource(fetcher=fetcher, config=config))
+            backends.append(EuronextSource(fetcher=fetcher, config=config,
+                                           complement=cls is not None))
         elif COUNTRY_BACKENDS.get(e.country) is None:
             # The home country has no backend, but the issuer may be LISTED on a
             # Euronext venue (e.g. a Bermuda/Luxembourg issuer on Oslo/Amsterdam).

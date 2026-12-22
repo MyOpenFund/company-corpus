@@ -151,15 +151,20 @@ class EuronextSource(OamSource):
     name = "euronext"
     country = "EU"  # multi-market; each Document carries the entity's own country.
 
-    def __init__(self, fetcher=None, config=None, *, force_mic: str | None = None):
+    def __init__(self, fetcher=None, config=None, *, force_mic: str | None = None,
+                 complement: bool = False):
         """``force_mic`` enables *listing* mode: the entity's home country has no
         backend, but it may be LISTED on a Euronext venue. The notices feed is
         ISIN-keyed (the MIC in the URL is ignored — any value works), so we query
         by the entity's ISINs and **verify each notice's issuer name** matches the
         entity, rejecting the market-wide "Multiple" notices the feed returns for
-        ISINs it does not actually list (no-guess)."""
+        ISINs it does not actually list (no-guess).
+
+        ``complement``: a national source is asked too, so an entity without an ISIN
+        is a note. Alone, it is an error: no market source could be asked."""
         super().__init__(fetcher, config)
         self._force_mic = force_mic
+        self._complement = complement
 
     def discover(self, entity: Entity) -> list[Document]:
         """Return the issuer's Euronext notices.
@@ -175,13 +180,12 @@ class EuronextSource(OamSource):
             return []
         isins = [i for i in (entity.isins or ()) if i]
         if not isins:
-            self._record_error(
+            record = self._record_note if self._complement else self._record_error
+            record(
                 "no-isin",
                 _FEED_URL,
-                RuntimeError(
-                    f"entity {entity.name!r} has no ISIN; the Euronext notices feed "
-                    "is ISIN-keyed and cannot be queried without one"
-                ),
+                f"entity {entity.name!r} has no ISIN; the Euronext notices feed "
+                "is ISIN-keyed and cannot be queried without one",
             )
             return []
 
