@@ -26,7 +26,7 @@ contract test.
 | `live.resolver` | `resolver_rows(sec, *, max_age_s)` (tickers file), `former_name_rows(archive)` | 1 |
 | `live.filings` | `fetch_submissions(cik, sec, *, max_age_s, now)`, `list_filings(archive, *, forms, period_from, period_to)` -> `FilingRef` | 1 + pages |
 | `live.issuer` | `issuer_tables(cik, sec, *, config, now, positions_from, positions_to, facts_max_age_s, submissions_max_age_s, positions_forms=POSITIONS_FORMS)` -> `IssuerTables` (`entity_observations`, `fundamentals`, `filings`, `filing_statements` as Arrow tables typed by the contracts, `latest_filing`, `counters`) | 2 + pages + 3 per filing |
-| `live.issuer` | `statement_positions(archive, sec, *, config, now, accessions=None, period_from=None, period_to=None, forms=POSITIONS_FORMS, on_sec_down="raise", max_schemas=4)` -> `StatementPositions` (`table`: `filing_statements` typed by the contract, `counters`, `selected` accessions, `blind`: accession -> reason): the positions of chosen filings, the same rows and order as `issuer_tables` | 3 per filing |
+| `live.issuer` | `statement_positions(archive, sec, *, config, now, accessions=None, period_from=None, period_to=None, forms=POSITIONS_FORMS, on_sec_down="raise", max_schemas=4)` -> `StatementPositions` (`table`: `filing_statements` typed by the contract, `counters`, `selected` accessions, `blind`: accession -> reason): the positions of chosen filings, the same rows and order as `issuer_tables`; `select_filings(archive, *, accessions, period_from, period_to, forms)` gives its selection without a request (to size progress first) | 3 per filing |
 | `live.positions` | `filing_positions(ref, sec, *, counters=None, max_schemas=4)`: the FSDS-shaped statement rows of one filing | 3 (+ schemas) |
 | `live.documents` | `filing_document(ref, sec, *, max_html_bytes=20_000_000)` -> `FilingDocument` (Markdown + Item `sections`), `html_to_markdown`, `find_sections`, `priority_sections` | 1 or 2 |
 
@@ -68,7 +68,8 @@ Every error is a `SecError`, and each keeps a built-in base:
 `live.sec.is_sec_down(exc)` is that rule: true for `SecUnavailable`, `SecRefused` and a
 `SecHttpError` other than 410 (a rate-limit page is a 403 without the "undeclared" words).
 `statement_positions` reports every selected filing left without positions in `blind`
-(accession -> reason).
+(accession -> reason): a fetch failure, a missing positions file (`positions:no_index`...), or
+rows that `statement_rows` drops entirely (`statements_dropped:bad_period`...).
 
 `filing_positions` never raises on a missing or malformed file: it returns `[]` and counts one
 `positions:<reason>` (see its module docstring). `filing_document` raises

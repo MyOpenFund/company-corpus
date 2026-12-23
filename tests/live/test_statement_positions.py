@@ -195,3 +195,46 @@ def test_max_schemas_reaches_filing_positions(config, monkeypatch):
     archive, sec = _archive(config)
     statement_positions(archive, sec, config=config, now=NOW, max_schemas=7)
     assert seen and set(seen) == {7}
+
+
+# ---- fix wave (code review of #52) ----
+def test_a_filing_whose_rows_are_all_dropped_is_reported_blind(config, monkeypatch):
+    def positions(ref, sec, *, counters=None, max_schemas=4):
+        rows = [dict(r) for r in POSITIONS.get(ref.accession, [])]
+        if ref.accession == Q24:
+            for r in rows:
+                r["period"] = ""  # no report date: statement_rows drops every row
+        return rows
+    monkeypatch.setattr(live_issuer, "filing_positions", positions)
+    from company_corpus.live.issuer import statement_positions
+    archive, sec = _archive(config)
+    res = statement_positions(archive, sec, config=config, now=NOW)
+    assert Q24 in res.selected and Q24 not in set(res.table.column("filing_ref").to_pylist())
+    assert res.blind == {Q24: "statements_dropped:bad_period"}
+
+
+def test_select_filings_is_the_selection_statement_positions_makes(config, monkeypatch):
+    from company_corpus.live.issuer import select_filings
+    archive, _ = _archive(config)
+    refs = select_filings(archive, accessions=[K24, K24, K23, "0000000042-99-999999"])
+    assert [r.accession for r in refs] == [K24, K23]
+    res = _sp(config, monkeypatch, accessions=[K24, K24, K23])
+    assert res.selected == [K24, K23]
+    assert [r.accession for r in select_filings(archive)] == [K24, Q24, K23]
+    assert select_filings(archive, forms=()) == []
+
+
+def test_a_bare_string_or_none_forms_is_refused(config, monkeypatch):
+    with pytest.raises(TypeError, match="accessions"):
+        _sp(config, monkeypatch, accessions=K24)
+    with pytest.raises(TypeError, match="forms"):
+        _sp(config, monkeypatch, forms=None)
+
+
+def test_the_window_equals_issuer_tables_on_the_same_bytes(config, monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(live_issuer, "filing_positions", _positions_with({}))
+    lo, hi = date(2024, 1, 1), date(2024, 12, 31)
+    t = _live(config, FakeSec(_corpus(config)), positions_from=lo, positions_to=hi)
+    res = _sp(config, monkeypatch, period_from=lo, period_to=hi, on_sec_down="blind")
+    assert res.table.equals(t.filing_statements) and res.selected == [K24, Q24]
