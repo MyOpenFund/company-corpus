@@ -12,7 +12,8 @@ Statement positions are rebuilt per filing (``filing_positions``) for the report
 (``SecUnavailable``) or get an HTTP error other than 404 (``SecHttpError``) counts
 ``positions:fetch_failed`` and has no positions of its own: the selection borrows those of an
 earlier filing. A missing positions file (404) counts ``positions:no_index``,
-``positions:no_filing_summary``... (``filing_positions`` reads it as "no file"). ``SecRefused`` and ``SecContactMissing`` concern every request and propagate.
+``positions:no_filing_summary``... (``filing_positions`` reads it as "no file").
+``SecRefused`` and ``SecContactMissing`` concern every request and propagate.
 
 ``statement_positions`` is the one entry point for the positions of chosen filings (a window, or
 named accessions) as a typed ``filing_statements`` table; it fails by default when the SEC is down

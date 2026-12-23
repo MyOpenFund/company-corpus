@@ -67,7 +67,10 @@ Other changes:
   (`live.sec.is_sec_down`: unavailable, refused, or an HTTP error other than 410) instead of
   leaving the filing blind; `on_sec_down="blind"` is `issuer_tables`' behaviour. The MCP can
   drop its own chain of `filing_positions`, `acceptance_times` and `statement_rows`, which are
-  deprecated once it has. `issuer_tables` is unchanged (output frozen by a golden test).
+  deprecated once it has; `select_filings` gives the same selection without a request, to size
+  progress before the fetch. `blind` also lists a filing whose rows `statement_rows` drops
+  entirely (`statements_dropped:bad_period`...). `issuer_tables` is unchanged (output frozen by
+  a golden test).
 
 - **A 13F without a filing date no longer stops the ownership run** (TASK-52.3). Comparing the
   missing date with the 2023-01-03 cutover raised, and the issuer's parsed rows and every issuer
