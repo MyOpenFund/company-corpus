@@ -13,8 +13,10 @@ row per identifier, and ``entity_attributes`` collapses them.
 JSON gives the issuer's CURRENT SIC code only, so it is stated as of the archive's fetch day and
 never on an earlier row. When the current name dates from before the fetch (an issuer with former
 names), one more CIK row at the fetch day carries it (or its absence, so a code that disappears
-ends), with the same name and country. ``sic`` NULL means "not stated": before the first fetch day,
-no code (funds, trusts), or a malformed one; only the counters tell them apart. A code that
+ends), with the same name and country. Only a CIK row dated at its own fetch day (``valid_date`` =
+the date of ``known_at``) states ``sic``, a code or its absence (no code: funds, trusts; or a
+malformed one, which only the counters tell apart). NULL on any other row (former names, a current
+name dated before the fetch, tickers) means "not stated", never "no code". A code that
 is not four digits, or ``0000``, is no code (``sic_malformed``); an empty one is ``sic_missing``
 (funds and trusts); with a current name dated after the fetch (bad data) no row can carry it
 (``sic_undatable``). A SIC change shows as a new observation at the next fetch.

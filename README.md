@@ -295,8 +295,10 @@ today's 1.0.0 the batches are unchanged. The submissions JSON gives the current 
 name dates from before the fetch gets one more CIK row at the fetch day carrying it. An empty
 code (funds, trusts) counts `sic_missing`; one that is not four digits, or `0000`, counts
 `sic_malformed`; a SIC change, or a code that disappears, shows as a new observation at the
-next refresh. `sic` NULL means "not stated": before the first fetch day, no code, or a malformed
-one. Once the store's contract has the column, the first publish must re-fetch the archives
+next refresh. Only a CIK row dated at its own fetch day (`valid_date` = the date of `known_at`)
+states `sic`, a code or its absence (no code or a malformed one); NULL on any other row means
+"not stated", so a reader must not read a NULL on a row dated before its fetch as the code
+ending. Once the store's contract has the column, the first publish must re-fetch the archives
 (`store-batches --refresh-submissions --write`): replaying archives already published puts the
 code on fetch-day rows the store already holds, and it does not fill a column a MINOR added on
 an existing row, so issuers without former names would silently get none.
