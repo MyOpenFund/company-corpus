@@ -27,15 +27,17 @@ before a period end can be early in the store yet on time in F1 (never the rever
 not only the publication date, can then differ between F1 and the store. When the producer caps ``known_at`` at its
 run time (``now``), the New York date can also fall before the filing date.
 
-Currency: per period, the first ISO-4217 (3-letter) unit among the period's values in dictionary
-order, else ``"USD"``; a mixed-currency period takes the dictionary-first concept's ISO unit. It
-equals F1's issuer-wide ``reporting_currency`` on every concept fixture; the producer already
-keeps one currency per issuer filing (its currency anchor tags).
+Currency (TASK-62, dictionary 3.0.0): the selection holds one row per unit. As in F1 (the same
+functions in :mod:`~company_corpus.concepts.currency`), each period is in its first-published
+currency (first filing carrying its flows, by ``known_at``; without ``vintages`` the selected rows
+decide), values only filed in another currency are listed in ``currency_dropped``, and a period
+first published in another currency than the issuer's latest one carries the filer's restated
+figures in ``restated``. TTM and averages run one currency at a time.
 
-Two known differences from F1 that no fixture exercises: the first filing is picked by
+One known difference from F1 that no fixture exercises: the first filing is picked by
 ``(known_at, filing_ref)`` where F1 takes point order, so two filings the same day (a 10-K and its
-10-K/A) can give another accession with the same date; and publication-date candidates are not
-filtered to the reporting currency, where F1 drops points in another currency.
+10-K/A) can give another accession with the same date (publication-date candidates are not
+filtered by currency on either path).
 """
 from __future__ import annotations
 

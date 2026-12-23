@@ -85,9 +85,13 @@ Special cases: **F1** (financials) has no submission — instead
 submission, then replace the primary/text with a structured summary.
 
 F1 reads the facts of every taxonomy namespace loaded by the concept dictionary (`us-gaap` and
-`ifrs-full`) plus `dei`; a foreign filer's IFRS facts are kept as filed, in its reporting currency.
+`ifrs-full`) plus `dei`; a foreign filer's IFRS facts are kept as filed, in each filing's reporting
+currency. A filer that changed presentation currency gets each period in its first-published
+currency and, for the older periods, a `restated` block with its own restated figures in the
+new one (never converted): see
+[`FINANCIALS.md`](FINANCIALS.md#currency-per-period-and-the-restated-block-sec-dictionary-300).
 The dictionary is two-level (`concepts/concepts.json` for meanings, `concepts/tags/<table>.json` for
-each taxonomy's tags, version 2.3.0) and a concept and period is answered by one taxonomy only: see
+each taxonomy's tags, version 3.0.0) and a concept and period is answered by one taxonomy only: see
 [`FINANCIALS.md`](FINANCIALS.md#curated-concepts).
 
 Facts filed before their period ended: a fact whose filing day (read in New York) is before its

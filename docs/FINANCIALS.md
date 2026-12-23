@@ -37,13 +37,51 @@ Alphabet's revenue `RevenueFromContractWithCustomerExcludingAssessedTax` â†’ `Re
 a first-tag-wins lookup would return the stale tag and silently drop the recent
 period, so every path resolves per period.
 
-Monetary facts are filtered to the issuer's dominant reporting currency, so a
-convenience translation (e.g. a USD value alongside a primary EUR one) never gets
-summed or divided as if it were the functional currency.
+Each filing's monetary facts keep only that filing's reporting currency (the vote over its
+money facts, checked by its balance-sheet totals), so a convenience translation (e.g. a USD value
+alongside a primary EUR one) never gets summed or divided as if it were the functional currency.
+On the EU and register paths the issuer's dominant currency still filters the facts.
+
+### Currency per period, and the restated block (SEC, dictionary 3.0.0)
+
+A filer that changes presentation currency (Diageo: GBP 20-Fs to FY2023, USD from the FY2024
+20-F) files its older periods again in the new currency, as comparatives. Both are kept, never
+mixed, and nothing is converted:
+
+- **Published currency of a period**: the currency of the first filing, in dating order, that
+  carries the period's flows in a settled currency (its balances when no flow carries money).
+  Each period's `values` are in it: every concept takes its latest vintage *in that currency*. A
+  restatement in the same currency still wins; a translation into the new presentation currency
+  does not. A concept with a value only in another currency is left out and listed in
+  `currency_dropped`. Share counts belong to every currency.
+- **Latest currency of the issuer**: the published currency of its most recent period.
+- **`restated`**: a period first published in another currency than the latest one carries a
+  second summary, the same period in the latest currency, built only from the filer's own
+  restated figures (usually the comparatives of later reports). Its `publication_date` and
+  `accession` are those of the first filing with those figures (USD comparatives known in 2024
+  never sit under a 2023 date). A period the filer never restated has none; a value the filer
+  did not restate is absent from it.
+- **Ratios and TTM** are computed inside one currency: TTM windows, sums, differences and
+  prior-year averages read only that currency's rows. The first year after a change averages
+  with the filer's own same-currency comparative of the prior year (the prior-year balances the
+  dating filing reports in its currency); without one, the average-based ratios are empty.
+- **Derived quarters** pair inputs of one unit, and a quarter in each currency is derived from
+  inputs in that currency; a quarter first published in another currency than a half-year ending
+  the same day never hides that half-year.
+- **Guard**: a filing whose currency differs from the filings before and after it (EUR, USD,
+  EUR) is taken for a convenience translation that won its own vote: its currency is not used to
+  publish a period (`hold_back_isolated` in `concepts/currency.py`).
+
+The selection SQL keeps one row per concept, period **and unit** (the restatement flag compares
+vintages of one unit only), so the `fundamentals_concepts` Recipe may return several rows for one
+concept and period, one per currency: a reader taking Recipe rows directly must pick one, or go
+through `summaries_from_rows` and `fundamentals_rows` (published series; `include_restated=True`
+adds the restated rows, kinds `restated_concept` and `restated_metric`). Migration:
+`docs/MIGRATION_CURRENCY_PER_PERIOD.md`.
 
 ## Curated concepts
 
-The curated line items are data, in two levels (dictionary version 2.3.0):
+The curated line items are data, in two levels (dictionary version 3.0.0):
 `company_corpus/concepts/concepts.json` holds the meaning of each concept (label, statement,
 instant, `kind` = `money`, `money/shares` or `shares`, `filed_before_period_end`, and the global
 tolerances), and one table per
@@ -748,7 +786,9 @@ BofA/JPMorgan common BVPS & tangible BVPS to the dollar; Costco/Walmart CCC ~2â€
 
 `normalized_rows(entity_id, summary)` flattens a period into queryable rows for
 `data/financials/<cik>.jsonl`, emitting `kind="reported"` (raw concepts, with their
-source `tag`), `kind="derived"`, and `kind="derived_ttm"` rows. Every row carries
+source `tag`), `kind="derived"`, and `kind="derived_ttm"` rows; a period with a `restated`
+block adds `kind="restated"`, `"restated_derived"` and `"restated_ttm"` rows, whose `currency`,
+`accession` and `publication_date` are the restated block's. Every row carries
 the 15-key unified identity/provenance base shared across all three pillars:
 `entity_id` (CIK value), `id_scheme` (`"cik"`), `lei` (null), `country` (`"US"`),
 `currency`, `period_end`, `fy`, `frequency`, `publication_date`, `source` (`"sec"`),
