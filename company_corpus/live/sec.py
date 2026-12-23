@@ -64,6 +64,16 @@ class SecHttpError(SecError, RuntimeError):
         self.status = status
 
 
+def is_sec_down(exc: BaseException) -> bool:
+    """True when the SEC refused or could not answer, so a filing left without its positions
+    could change a figure: ``SecUnavailable``, ``SecRefused``, or a ``SecHttpError`` other than
+    410 (a rate-limit page is a 403 without the "undeclared" words). False for a file that is
+    gone (``SecNotFound``, ``SecHttpError`` 410) and for anything that is not an SEC error."""
+    if isinstance(exc, (SecUnavailable, SecRefused)):
+        return True
+    return isinstance(exc, SecHttpError) and exc.status != 410
+
+
 class SecGet(Protocol):
     """Fetch the raw bytes of an SEC URL.
 

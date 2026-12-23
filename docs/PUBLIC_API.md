@@ -19,9 +19,12 @@ both.
 
 **Flag `frozen (Marc, 2026-12-01)`.** These names look like implementation details (the concept
 selection, the statement and positions builders, the id helpers the MCP uses to rebuild what the
-producer writes). Marc froze them for 0.x on 2026-12-01. The four live builders (`issuer_tables`,
-`filing_positions`, `statement_rows`, `acceptance_times`) are to be wrapped later in one live
-entry point, then deprecated.
+producer writes). Marc froze them for 0.x on 2026-12-01. The positions step the MCP chains by hand
+(`filing_positions`, `acceptance_times`, `statement_rows`) now has one live entry point,
+`live.issuer.statement_positions` (TASK-66), with `live.sec.is_sec_down` as the one rule for
+"the SEC is down". `issuer_tables` stays public, the one-shot form. The three others get a
+`DeprecationWarning` in the first minor after the MCP release that adopts `statement_positions`,
+and are removed one minor later.
 
 | module | name | kind | why the MCP uses it | flag |
 |---|---|---|---|---|
@@ -51,6 +54,10 @@ entry point, then deprecated.
 | `company_corpus.live.sec` | `SecUnavailable` | exception | mapped to `SEC_UNAVAILABLE` | |
 | `company_corpus.live.sec` | `SecHttpError` | exception | mapped to `BACKEND_UNAVAILABLE`; its `status` is read by the filings indexer | |
 | `company_corpus.live.sec` | `SecNotFound` | exception | a 404: unknown CIK, or one filing left blind | |
+| `company_corpus.live.sec` | `is_sec_down` | function | the one rule for "the SEC is down, a blind filing could change a figure" (not called by the MCP yet) | |
+| `company_corpus.live.issuer` | `statement_positions` | function | the `filing_statements` table of chosen filings (a window or accessions), failing when the SEC is down (not called by the MCP yet) | |
+| `company_corpus.live.issuer` | `StatementPositions` | class | its result: `table`, `counters`, `selected`, `blind` | |
+| `company_corpus.live.issuer` | `select_filings` | function | the filings `statement_positions` takes, without a request: sizes the MCP's progress before the fetch (not called by the MCP yet) | |
 | `company_corpus.live.issuer` | `issuer_tables` | function | the issuer's tables built live from SEC (`IssuerTables`: `fundamentals`, `filing_statements`...) | frozen (Marc, 2026-12-01) |
 | `company_corpus.live.issuer` | `POSITIONS_FORMS` | constant | the forms that carry statement positions | |
 | `company_corpus.live.filings` | `fetch_submissions` | function | the issuer's submissions archive | |

@@ -51,6 +51,12 @@ PUBLIC: list[tuple[str, str, list | None]] = [
     ("company_corpus.live.sec", "SecUnavailable", None),
     ("company_corpus.live.sec", "SecHttpError", None),
     ("company_corpus.live.sec", "SecNotFound", None),
+    # not called by the MCP yet: the calls its adoption of the live entry point makes (TASK-66)
+    ("company_corpus.live.sec", "is_sec_down", [call(1)]),
+    ("company_corpus.live.issuer", "statement_positions",
+     [call(2, "config", "now", "accessions", "on_sec_down")]),
+    ("company_corpus.live.issuer", "StatementPositions", None),
+    ("company_corpus.live.issuer", "select_filings", [call(1, "accessions")]),
     ("company_corpus.live.issuer", "issuer_tables",
      [call(2, "config", "now", "positions_from", "positions_to", "facts_max_age_s",
            "submissions_max_age_s", "positions_forms")]),
