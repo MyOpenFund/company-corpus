@@ -569,6 +569,7 @@ takes **no corpus lock**, so it is safe to run beside a nightly crawl.
 | `markdown-hash-mismatch` / `sections-hash-mismatch` | `--hash` only: the filing Markdown (`markdown_path`) or its sections sidecar (`sections_path`) no longer hashes to `markdown_sha256` / `sections_sha256` (`filings-markdown --write` redoes it) |
 | `hash-mismatch` | `--hash` only: an EU file no longer hashes to its manifest's `sha256` |
 | `unreadable-row` / `unreadable-file` | a line or a file that could not be parsed or read — reported, never a crash |
+| `quarantined-lines` | a `<file>.corrupt` sidecar next to a manifest, F1 index, table or coverage file: lines that did not parse when that file was rewritten (a save, a merge, an F1 prune), set aside instead of dropped (one JSON object per line: `at`, `file`, `lineno`, `line` as found, surrounding whitespace stripped). `--ciks` reports only those issuers' sidecars. The row is no longer in the corpus; restoring or discarding it is the operator's call |
 
 Exit codes follow the doctrine: `0` clean, `3` findings, `1` the data
 directory itself cannot be read. The default pass is metadata-only — every

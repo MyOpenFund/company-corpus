@@ -41,7 +41,7 @@ from .config import Config, normalize_cik, normalize_lei
 from .eu.documents import Document
 from .models import FilingRecord, ManifestNeedsMigration
 from .paths import UnsafeIdentifier, safe_component
-from .storage import primary_document, read_submission, text_sha256
+from .storage import CORRUPT_SUFFIX, primary_document, read_submission, text_sha256
 from .taxonomy import FormType, code_article
 
 #: The manifest pointers that name bytes on disk, in the order a reader falls
@@ -193,6 +193,7 @@ class _Scan:
         if self.ciks is None:
             self._check_eu_manifests()
         self._check_tables()
+        self._check_quarantine()
         self._check_orphans()
         self._note_what_is_absent()
 
@@ -230,6 +231,36 @@ class _Scan:
             self.result.notes.append(
                 "no financials/ownership tables at all: the queryable layer has "
                 "never been built here")
+
+    # ---- lines a rewrite set aside (storage.set_aside) ----
+    def _check_quarantine(self) -> None:
+        """One finding per ``<file>.corrupt`` sidecar: lines that were unparseable when
+        their file was rewritten, kept there instead of being dropped. Each is a row the
+        corpus no longer holds; whether to restore or discard it is the operator's call."""
+        cik_keyed = (self.config.manifest_dir, self.config.f1_index_dir,
+                     self.config.financials_dir, self.config.ownership_dir)
+        # LEI / register tables and the coverage files belong to no SEC issuer: a
+        # ``--ciks`` pass skips them, as ``_table_files`` does.
+        other = (self.config.financials_eu_dir, self.config.financials_register_dir,
+                 self.config.reports_dir)
+        for d in cik_keyed + (other if self.ciks is None else ()):
+            if not d.is_dir():
+                continue
+            if self.ciks is not None:
+                sidecars = [d / f"{cik}.jsonl{CORRUPT_SUFFIX}" for cik in self.ciks]
+                sidecars = [p for p in sidecars if p.is_file()]
+            else:
+                sidecars = sorted(p for p in d.glob(f"*{CORRUPT_SUFFIX}") if p.is_file())
+            for path in sidecars:
+                try:
+                    count = sum(1 for line in path.read_text(encoding="utf-8").splitlines()
+                                if line.strip())
+                except (OSError, UnicodeDecodeError) as exc:
+                    self._add("quarantined-lines", self._rel(path), f"unreadable ({exc})")
+                    continue
+                self._add("quarantined-lines", self._rel(path),
+                          f"{count} line{'s' if count != 1 else ''} set aside when "
+                          f"{path.name[:-len(CORRUPT_SUFFIX)]} was rewritten")
 
     # ---- raw listing ----
     def _index_raw(self) -> None:

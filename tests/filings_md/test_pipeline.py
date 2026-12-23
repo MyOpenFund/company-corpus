@@ -894,8 +894,8 @@ def test_filings_markdown_saves_manifests_durably(corpus, monkeypatch):
     assert manifest_writes and all(manifest_writes)
     seen.clear()
     storage.save_records([_record("0000320193-05-000001", date(2005, 1, 1), date(2004, 9, 30))],
-                         dry_run=False)  # other commands: unchanged
-    assert [d for name, d in seen if name == f"{CIK}.jsonl"] == [False]
+                         dry_run=False)  # other commands: durable too (Config.durable_records)
+    assert [d for name, d in seen if name == f"{CIK}.jsonl"] == [True]
 
 
 OTHER = "0000789019"

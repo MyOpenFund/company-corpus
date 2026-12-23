@@ -123,6 +123,46 @@ def _atomic_write_text(path: Path, data: str, *, durable: bool = False) -> None:
         raise
 
 
+#: Suffix of the sidecar that keeps the lines a rewrite would drop: ``<file>.corrupt``.
+CORRUPT_SUFFIX = ".corrupt"
+
+
+def corrupt_sidecar(path: Path) -> Path:
+    """Where :func:`set_aside` keeps the unparseable lines of ``path``."""
+    return path.with_name(path.name + CORRUPT_SUFFIX)
+
+
+def set_aside(path: Path, bad: Sequence[tuple[int, str]], *, rel: str) -> int:
+    """Append ``bad`` lines of ``path`` to its ``.corrupt`` sidecar, durably; return the count.
+
+    Called just before ``path`` is rewritten without them (DI-M2): the readers skip an
+    unparseable line so that one torn line cannot take down an issuer, and the rewrite
+    used to erase it for good. One JSON object per line: ``at`` (UTC), ``file`` (``rel``),
+    ``lineno``, ``line`` (as found, surrounding whitespace stripped). The sidecar is only appended to, and only ``verify``
+    reads it (finding ``quarantined-lines``); what to do with a line is the operator's call.
+    A crash between this and the rewrite leaves the line in both places: the next run sets
+    it aside again, a duplicate entry rather than a loss.
+    """
+    if not bad:
+        return 0
+    sidecar = corrupt_sidecar(path)
+    new = not sidecar.exists()
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    text = "".join(json.dumps({"at": at, "file": rel, "lineno": n, "line": line},
+                              ensure_ascii=False) + "\n" for n, line in bad)
+    with open(sidecar, "a", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        _full_fsync(fh.fileno())
+    if new:
+        dir_fd = os.open(sidecar.parent, os.O_RDONLY)
+        try:
+            _full_fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    return len(bad)
+
+
 def text_sha256(text: str) -> str:
     """The sha256 of ``text`` as :func:`_atomic_write_text` stores it (UTF-8)."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -338,12 +378,15 @@ class SaveStats:
     added: int = 0
     updated: int = 0
     unchanged: int = 0
+    #: Unparseable lines the write set aside in ``<file>.corrupt`` (or would, dry run).
+    quarantined: int = 0
 
     def __iadd__(self, other: "SaveStats") -> "SaveStats":
         self.seen += other.seen
         self.added += other.added
         self.updated += other.updated
         self.unchanged += other.unchanged
+        self.quarantined += other.quarantined
         return self
 
 
@@ -396,14 +439,15 @@ class Storage:
         """Return ``{doc_id: FilingRecord}`` of an issuer's F1 index (``derived/f1/<cik>.jsonl``)."""
         return self._read_records(self.config.f1_index_file(cik), f1=True)
 
-    def _read_records(self, path: Path, *, f1: bool,
-                      strict: bool = False) -> dict[str, FilingRecord]:
+    def _read_records(self, path: Path, *, f1: bool, strict: bool = False,
+                      bad: list[tuple[int, str]] | None = None) -> dict[str, FilingRecord]:
         """``{doc_id: record}`` of one JSONL file: the F1 index (``f1``) or a manifest.
 
         A row of the other kind raises :class:`MisplacedRecord`, a pre-contract row (``form_type``,
         no ``doc_type``) :class:`ManifestNeedsMigration`: both name the line. Only a line that
         is not a record is skipped (with a warning): unparseable JSON, or a row missing a
-        required field -- a row with neither ``doc_type`` nor ``form_type`` among them."""
+        required field -- a row with neither ``doc_type`` nor ``form_type`` among them.
+        ``bad`` collects each skipped line as ``(lineno, line)``, for :func:`set_aside`."""
         records: dict[str, FilingRecord] = {}
         if not path.exists():
             return records
@@ -433,6 +477,8 @@ class Storage:
                 # take down the whole issuer's manifest -- skip it and warn.
                 warnings.warn(f"{path}:{lineno}: skipping unparseable manifest row ({exc})",
                               stacklevel=3)
+                if bad is not None:
+                    bad.append((lineno, line))
                 continue
             if (rec.form_type is FormType.F1) != f1:
                 where = "the F1 index; its place is manifest/" if f1 else \
@@ -516,7 +562,8 @@ class Storage:
         durable: bool = False,
     ) -> SaveStats:
         path = self.config.f1_index_file(cik) if f1 else self.config.manifest_file(cik)
-        existing = self._read_records(path, f1=f1, strict=durable)
+        bad: list[tuple[int, str]] = []
+        existing = self._read_records(path, f1=f1, strict=durable, bad=bad)
         stats = SaveStats(seen=len(records))
         changed = False
         for rec in records:
@@ -537,7 +584,11 @@ class Storage:
             else:
                 stats.unchanged += 1
 
+        if changed:
+            # The rewrite below drops every line the read skipped: keep them first.
+            stats.quarantined = len(bad)
         if changed and not dry_run:
+            self._set_aside(path, bad)
             if f1:
                 self._write_f1(cik, existing.values())
             else:
@@ -553,7 +604,8 @@ class Storage:
         )
         preference = self.config.vault_artifact_preference
         _atomic_write_text(path, _jsonl(rec.to_row(artifact_preference=preference)
-                                        for rec in ordered), durable=durable)
+                                        for rec in ordered),
+                           durable=durable or self.config.durable_records)
 
     def _write_manifest(self, cik: str, records: Iterable[FilingRecord], *,
                         durable: bool = False) -> None:
@@ -571,6 +623,16 @@ class Storage:
 
     def _rel(self, path: Path) -> str:
         return str(path.relative_to(self.config.data_dir))
+
+    def _set_aside(self, path: Path, bad: Sequence[tuple[int, str]]) -> int:
+        """:func:`set_aside` with ``file`` relative to the data dir (absolute outside it)."""
+        if not bad:
+            return 0
+        try:
+            rel = self._rel(path)
+        except ValueError:
+            rel = str(path)
+        return set_aside(path, bad, rel=rel)
 
     def _needs_repair(self, record: FilingRecord) -> bool:
         """Is a stored submission only half-processed?
@@ -768,10 +830,12 @@ class Storage:
         return self._rel(path), hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
     # ---- the read-merge-write table core ----
-    def _read_table(self, path: Path) -> list[dict]:
+    def _read_table(self, path: Path,
+                    bad: list[tuple[int, str]] | None = None) -> list[dict]:
         """Read a JSONL table. An unparseable line is skipped with a warning --
         the same tolerance ``load_manifest`` has -- rather than aborting a merge
-        and thereby turning one bad line into a full-table replacement."""
+        and thereby turning one bad line into a full-table replacement. ``bad``
+        collects each skipped line as ``(lineno, line)``, for :func:`set_aside`."""
         if not path.exists():
             return []
         rows: list[dict] = []
@@ -784,6 +848,8 @@ class Storage:
             except json.JSONDecodeError as exc:
                 warnings.warn(f"{path}:{lineno}: skipping unparseable table row ({exc})",
                               stacklevel=2)
+                if bad is not None:
+                    bad.append((lineno, line))
         return rows
 
     def _write_table(self, path: Path, rows: Iterable[dict], *, key) -> Path:
@@ -803,12 +869,14 @@ class Storage:
         one year of the years the run had just produced.
         """
         rows = list(rows)
-        existing = self._read_table(path)
+        bad: list[tuple[int, str]] = []
+        existing = self._read_table(path, bad)
         replace = self.config.replace_tables and path not in self._replaced
         merged = rows if replace else merge_rows(existing, rows, key=key)
         _check_no_shrink(path, {key(r) for r in existing}, {key(r) for r in merged},
                          fraction=self.config.no_shrink_fraction)
-        _atomic_write_text(path, _jsonl(merged))
+        self._set_aside(path, bad)
+        _atomic_write_text(path, _jsonl(merged), durable=self.config.durable_records)
         # Marked only once the bytes are down: a write the guard refused replaced
         # nothing, so it must not spend this table's one replacement.
         if self.config.replace_tables:
@@ -1011,7 +1079,9 @@ class Storage:
         """
         cik = normalize_cik(cik)
         result = F1PruneResult()
-        manifest = self.load_f1(cik)
+        index = self.config.f1_index_file(cik)
+        index_bad: list[tuple[int, str]] = []  # set aside before the index is rewritten
+        manifest = self._read_records(index, f1=True, bad=index_bad)
         kept_ids = {r.doc_id for r in kept}
         doomed: list[tuple[FilingRecord, list[Path]]] = []
         for rec in stale:
@@ -1065,17 +1135,22 @@ class Storage:
                         "sha256": rec.primary_sha256, "deleted_files": deleted})
         if not result.records:
             return result
-        rows, drop = self._f1_groups_to_drop(table, manifest, result.records, kept)
+        table_bad: list[tuple[int, str]] = []
+        rows, drop = self._f1_groups_to_drop(table, manifest, result.records, kept,
+                                             bad=table_bad)
         result.table_groups = len(drop)
         if drop:
             remaining = [r for r in rows
                          if not (r.get("source") == "sec"
                                  and _row_f1_group(r) in drop)]
+            self._set_aside(table, table_bad)
             if remaining:
-                _atomic_write_text(table, _jsonl(remaining))
+                _atomic_write_text(table, _jsonl(remaining),
+                                   durable=self.config.durable_records)
             else:
                 table.unlink()
         pruned = {r.doc_id for r in result.records}
+        self._set_aside(index, index_bad)
         self._write_f1(cik, [r for i, r in manifest.items() if i not in pruned])
         try:
             self._log_pruned(log, run_id=run_id)
@@ -1089,7 +1164,8 @@ class Storage:
         return result
 
     def _f1_groups_to_drop(self, table: Path, manifest: dict[str, FilingRecord],
-                           pruned: Sequence[FilingRecord], kept: Sequence[FilingRecord]
+                           pruned: Sequence[FilingRecord], kept: Sequence[FilingRecord],
+                           *, bad: list[tuple[int, str]] | None = None
                            ) -> tuple[list[dict], set[tuple]]:
         """The table's rows, and the ``sec`` groups of ``pruned`` that the table holds and no
         F1 record staying in the F1 index (``manifest``, nor a ``kept`` one) still holds."""
@@ -1098,7 +1174,7 @@ class Storage:
                 if r.form_type is FormType.F1 and r.doc_id not in gone}
         held |= {_f1_group(r) for r in kept}
         candidates = {_f1_group(r) for r in pruned} - held
-        rows = self._read_table(table)
+        rows = self._read_table(table, bad)
         present = {_row_f1_group(r) for r in rows if r.get("source") == "sec"}
         return rows, candidates & present
 
