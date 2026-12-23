@@ -53,16 +53,27 @@ def test_an_extension_position_never_places_a_dictionary_tag():
 
 
 def test_a_filer_that_switched_gets_one_row_from_the_latest_filing():
-    facts = [_fact("ifrs-full:Assets", 50, "A", OLD),
+    facts = [_fact("ifrs-full:Assets", 50, "A", OLD, unit="USD"),
              _fact("us-gaap:Assets", 52, "B", NEW, unit="USD")]
     positions = [_pos("Assets", "A", OLD, "ifrs/2022"), _pos("Assets", "B", NEW, "us-gaap/2023")]
     r = _concept(_run(facts, positions), "assets")
     assert r["original_tag"] == "us-gaap:Assets" and r["value"] == 52
 
 
+def test_a_taxonomy_and_currency_change_in_one_filing_gives_one_row_per_unit():
+    """TASK-62: the selection works per unit, so each currency keeps its own taxonomy's row
+    (which one is published is decided after the selection, per period)."""
+    facts = [_fact("ifrs-full:Assets", 50, "A", OLD),
+             _fact("us-gaap:Assets", 52, "B", NEW, unit="USD")]
+    positions = [_pos("Assets", "A", OLD, "ifrs/2022"), _pos("Assets", "B", NEW, "us-gaap/2023")]
+    rows = sorted((r["unit"], r["original_tag"], r["value"]) for r in _run(facts, positions)
+                  if r["concept"] == "assets")
+    assert rows == [("EUR", "ifrs-full:Assets", 50), ("USD", "us-gaap:Assets", 52)]
+
+
 def test_first_in_one_taxonomy_and_sum_in_the_other_still_give_one_row():
     # debt_components is "sum" in the us-gaap table and "first" in the test IFRS table.
-    facts = [_fact("ifrs-full:Borrowings", 30, "A", OLD),
+    facts = [_fact("ifrs-full:Borrowings", 30, "A", OLD, unit="USD"),
              _fact("us-gaap:UnsecuredDebt", 10, "B", NEW, unit="USD"),
              _fact("us-gaap:SecuredDebt", 15, "B", NEW, unit="USD")]
     positions = [_pos("Borrowings", "A", OLD, "ifrs/2022"),
