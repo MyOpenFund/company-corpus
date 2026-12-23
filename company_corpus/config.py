@@ -196,6 +196,12 @@ class Config:
     #: True: an issuer whose statement positions are missing is not pruned (positions decide
     #: values, so missing ones degrade the selection and must not delete history).
     f1_prune_requires_statements: bool = True
+    #: F1 takes each period's SIC as of the filing that dates it (sub.txt in the statements
+    #: archive), else as of the issuer's latest earlier bulk filing (TASK-178). With neither (a
+    #: filing older than the bulk files, no statements file): ``current`` uses today's code from
+    #: the submissions JSON (the earlier behaviour, a look-ahead, counted ``sic:current_fallback``);
+    #: ``unknown`` leaves the period's sector unknown (``sic`` None, sector flags None).
+    f1_sic_fallback: str = "current"
     #: The zone ``accepted_at`` is written in. The instant itself is EDGAR's UTC value
     #: (submissions JSON ``acceptanceDateTime``); only its written form uses this zone.
     accepted_at_zone: str = "America/New_York"
@@ -295,6 +301,9 @@ class Config:
                         and all(t.split(":", 1)) for t in tags)):
             raise ValueError(
                 "store_currency_anchor_tags must be a non-empty tuple of full tags 'ns:Tag'")
+        if self.f1_sic_fallback not in ("current", "unknown"):
+            raise ValueError(f"f1_sic_fallback must be 'current' or 'unknown', "
+                             f"got {self.f1_sic_fallback!r}")
         if self.statements_publish_grace_days < 0:
             raise ValueError("statements_publish_grace_days must be >= 0")
         if self.store_stale_filed_max_days_ahead < 0:

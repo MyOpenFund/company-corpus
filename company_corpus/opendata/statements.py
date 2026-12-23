@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import zipfile
 import zlib
 from collections import Counter, defaultdict
@@ -36,6 +37,9 @@ FIRST_QUARTER = (2009, 1)
 #: any dictionary concept, and a parenthetical row (``inpth`` = 1) is not the statement itself.
 KEPT_STATEMENTS = ("BS", "IS", "CF")
 _SUB_COLUMNS = ("adsh", "cik", "form", "period", "filed", "accepted")
+#: sub.txt columns read when present: ``sic`` is the SIC code the SEC held for the filer when it
+#: processed that filing (TASK-178); a file without it gives "".
+_SUB_OPTIONAL = ("sic",)
 _PRE_COLUMNS = ("adsh", "report", "line", "stmt", "inpth", "tag", "version", "plabel")
 _CHUNK = 1024 * 1024
 
@@ -130,8 +134,10 @@ def _fetch_quarter(config: Config, fetcher, quarter: str, now: datetime) -> bool
     return True
 
 
-def _rows(zf: zipfile.ZipFile, name: str, columns: tuple[str, ...]) -> Iterable[dict]:
-    """Rows of a tab-separated member, without quoting, as the SEC publishes them."""
+def _rows(zf: zipfile.ZipFile, name: str, columns: tuple[str, ...],
+          optional: tuple[str, ...] = ()) -> Iterable[dict]:
+    """Rows of a tab-separated member, without quoting, as the SEC publishes them. An
+    ``optional`` column the member lacks reads as ""."""
     with zf.open(name) as fh:
         text = io.TextIOWrapper(fh, encoding="utf-8", errors="replace", newline="")
         header = text.readline().rstrip("\r\n").split("\t")
@@ -139,11 +145,14 @@ def _rows(zf: zipfile.ZipFile, name: str, columns: tuple[str, ...]) -> Iterable[
         if missing:
             raise StatementsSourceError(f"{name}: columns {missing} missing")
         at = {c: header.index(c) for c in columns}
-        width = max(at.values())
+        extra = {c: header.index(c) for c in optional if c in header}
+        width = max((*at.values(), *extra.values()))
         for line in text:
             f = line.rstrip("\r\n").split("\t")
             if len(f) > width:
-                yield {c: f[i] for c, i in at.items()}
+                row = {c: f[i] for c, i in at.items()}
+                row.update({c: f[extra[c]] if c in extra else "" for c in optional})
+                yield row
 
 
 def _read_quarter(path: Path, wanted: Mapping[str, str]) -> dict[str, list[dict]]:
@@ -151,14 +160,16 @@ def _read_quarter(path: Path, wanted: Mapping[str, str]) -> dict[str, list[dict]
     out: dict[str, list[dict]] = defaultdict(list)
     try:
         with zipfile.ZipFile(path) as zf:
-            filings = {r["adsh"]: r for r in _rows(zf, "sub.txt", _SUB_COLUMNS) if r["cik"] in wanted}
+            filings = {r["adsh"]: r for r in _rows(zf, "sub.txt", _SUB_COLUMNS, _SUB_OPTIONAL)
+                       if r["cik"] in wanted}
             for r in _rows(zf, "pre.txt", _PRE_COLUMNS):
                 sub = filings.get(r["adsh"])
                 if sub is None or r["inpth"] != "0" or r["stmt"] not in KEPT_STATEMENTS:
                     continue
                 out[wanted[sub["cik"]]].append({
                     "accn": r["adsh"], "form": sub["form"], "period": sub["period"],
-                    "filed": sub["filed"], "accepted": sub["accepted"], "statement": r["stmt"],
+                    "filed": sub["filed"], "accepted": sub["accepted"], "sic": sub["sic"].strip(),
+                    "statement": r["stmt"],
                     "tag": r["tag"], "version": r["version"], "plabel": r["plabel"],
                     "report": int(r["report"]), "line": int(r["line"])})
     except (zipfile.BadZipFile, KeyError, ValueError, OSError, EOFError) as exc:
@@ -272,6 +283,36 @@ def refresh_statements(ciks: Collection[str], *, config: Config, fetcher,
             report.errors.append(str(exc) if isinstance(exc, StatementsSourceError)
                                  else f"{type(exc).__name__}: {exc}")
     return report
+
+
+_SIC_CODE = re.compile(r"\d{4}")
+
+
+def filing_sics(statements: Iterable[dict]) -> dict[str, tuple[date, str]]:
+    """``{accession: (filing date, SIC)}`` from one issuer's statement rows: the code the SEC held
+    for the filer when it processed each filing (sub.txt). Rows written before the ``sic`` column
+    was kept, an empty code, or one that is not four digits (or ``0000``) give nothing."""
+    out: dict[str, tuple[date, str]] = {}
+    for r in statements:
+        code, day = str(r.get("sic") or "").strip(), _day(r.get("filed") or "")
+        if day is None or not _SIC_CODE.fullmatch(code) or code == "0000":
+            continue
+        out.setdefault(r["accn"], (day, code))
+    return out
+
+
+def sic_as_of(sics: Mapping[str, tuple[date, str]], accession: str | None,
+              day: date | None) -> tuple[str | None, str]:
+    """The SIC as of a filing, point in time, and where it came from: that filing's own code
+    (``filing``); else the code of the latest of the issuer's bulk filings filed on or before
+    ``day`` (``earlier``); else ``(None, "none")``: a later code is never used."""
+    if accession in sics:
+        return sics[accession][1], "filing"
+    if day is not None:
+        known = [(d, accn, code) for accn, (d, code) in sics.items() if d <= day]
+        if known:
+            return max(known)[2], "earlier"
+    return None, "none"
 
 
 def load_statements(config: Config, cik: str) -> list[dict] | None:

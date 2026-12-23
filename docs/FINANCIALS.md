@@ -331,6 +331,20 @@ and consistent (a metric's presence never depends on whether the SIC was fetched
 a consumer that wants to exclude bank EBITDA can filter `sector_relevant == False`.
 `sic` and `is_financial` are surfaced on every output row.
 
+**The SIC is point in time (TASK-178).** Each F1 period takes the SIC the SEC held for the
+filer when it processed the filing that dates the period (`sub.txt` of the Financial Statement
+Data Sets, kept on every row of the issuer's statements file), else the code of the issuer's
+latest bulk filing filed on or before the period's publication date; a later code is never used.
+With neither (a filing older than the bulk files, no statements file), `Config.f1_sic_fallback`
+decides: `current` (default, the earlier behaviour: today's code from the submissions JSON, a
+look-ahead) or `unknown` (`sic` and the sector flags null). The `xbrl` coverage counts
+`sic:filing`, `sic:earlier`, `sic:current_fallback` and `sic:unknown`. Measured on the SEC
+datasets of 2010, 2014, 2018, 2022 and 2026 Q1: 457 of 5,054 annual filers present in two or
+more of them changed SIC (9%), and 55 moved in or out of 6000–6499 (Jefferies 2400 → 2011 →
+6211, Bread Financial 7389 → 6141). Statements files written before this change have no `sic`:
+run `statements --write` once (it rebuilds every issuer's file from the archived quarters, no
+download when they are all present), then regenerate F1.
+
 ## Derived quarters
 
 Since 0.3.0. Many issuers file their cash-flow statements **year to date**: 3, 6 and 9 months in
