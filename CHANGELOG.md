@@ -63,9 +63,10 @@ Other changes:
 - **A torn line is set aside, not erased** (TASK-52.3, deep review DI-M2). The readers skip a
   line of a manifest, F1 index or table that does not parse, so one torn line cannot take down
   an issuer; the next rewrite of that file then dropped it for good. It is now appended, as
-  found, to `<file>.corrupt` (durably) just before the rewrite, counted in
-  `SaveStats.quarantined`, and reported by `verify` as `quarantined-lines`. A read alone, a
-  dry run or a save that changes nothing moves nothing.
+  found, to `<file>.corrupt` (durably) just before the rewrite (a save, a table merge, an F1
+  prune), counted in `SaveStats.quarantined` (printed as `quarantined=N` when not zero), and
+  reported by `verify` as `quarantined-lines`. A read alone, a dry run or a save that changes
+  nothing moves nothing.
 - **Manifests, F1 indexes and tables are written durably by default** (DI-M3): file then
   directory flushed to stable storage around the atomic rename, as `filings-markdown` already
   did. `Config.durable_records=False` turns it off; artefacts rebuilt from a stored

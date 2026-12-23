@@ -237,14 +237,16 @@ class _Scan:
         """One finding per ``<file>.corrupt`` sidecar: lines that were unparseable when
         their file was rewritten, kept there instead of being dropped. Each is a row the
         corpus no longer holds; whether to restore or discard it is the operator's call."""
-        dirs = (self.config.manifest_dir, self.config.f1_index_dir,
-                self.config.financials_dir, self.config.financials_eu_dir,
-                self.config.financials_register_dir, self.config.ownership_dir)
-        for d in dirs:
+        cik_keyed = (self.config.manifest_dir, self.config.f1_index_dir,
+                     self.config.financials_dir, self.config.ownership_dir)
+        # LEI / register tables and the coverage files belong to no SEC issuer: a
+        # ``--ciks`` pass skips them, as ``_table_files`` does.
+        other = (self.config.financials_eu_dir, self.config.financials_register_dir,
+                 self.config.reports_dir)
+        for d in cik_keyed + (other if self.ciks is None else ()):
             if not d.is_dir():
                 continue
-            if self.ciks is not None and d in (self.config.manifest_dir,
-                                               self.config.f1_index_dir):
+            if self.ciks is not None:
                 sidecars = [d / f"{cik}.jsonl{CORRUPT_SUFFIX}" for cik in self.ciks]
                 sidecars = [p for p in sidecars if p.is_file()]
             else:

@@ -855,7 +855,8 @@ def _cmd_discover(args: argparse.Namespace) -> int:
     mode = "DRY-RUN (nothing written)" if dry_run else "WROTE manifests"
     s = report.stats
     print(f"discover [{mode}] — {report.issuers} issuers, {report.rounds} round(s)")
-    print(f"  seen={s.seen} added={s.added} updated={s.updated} unchanged={s.unchanged}")
+    print(f"  seen={s.seen} added={s.added} updated={s.updated} unchanged={s.unchanged}"
+          + (f" quarantined={q}" if (q := getattr(s, "quarantined", 0)) else ""))
     if report.errors:
         print(f"  discovery errors: {len(report.errors)} (see discovery_errors.jsonl)")
     _feed_report(getattr(args, "report", None), "sec", seen=s.seen, new=s.added,
@@ -1044,7 +1045,8 @@ def _cmd_xbrl(args: argparse.Namespace) -> int:
     mode = "DRY-RUN (nothing written)" if dry_run else "WROTE"
     s = rep.stats
     print(f"xbrl [{mode}] — {rep.issuers} issuers, {rep.periods} period summaries (F1)")
-    print(f"  seen={s.seen} added={s.added} updated={s.updated} unchanged={s.unchanged}")
+    print(f"  seen={s.seen} added={s.added} updated={s.updated} unchanged={s.unchanged}"
+          + (f" quarantined={q}" if (q := getattr(s, "quarantined", 0)) else ""))
     prune = None if args.no_prune else getattr(rep, "prune_summary", None)
     if prune:
         print(f"  prune: pruned={prune['pruned']} would-prune={prune['would_prune']} "
@@ -1576,7 +1578,8 @@ def _cmd_discover_index(args: argparse.Namespace) -> int:
     span = f"{years[0]}-{years[-1]}" if years else "(none)"
     scope_note = "ALL filers" if cik_filter is None else f"{len(cik_filter)} CIKs"
     print(f"discover-index [{mode}] — years={span}, {scope_note}")
-    print(f"  seen={stats.seen} added={stats.added} updated={stats.updated} unchanged={stats.unchanged}")
+    print(f"  seen={stats.seen} added={stats.added} updated={stats.updated} unchanged={stats.unchanged}"
+          + (f" quarantined={q}" if (q := getattr(stats, "quarantined", 0)) else ""))
     if src.errors:
         print(f"  index errors: {len(src.errors)} (see discovery_errors.jsonl)")
     _feed_report(getattr(args, "report", None), "sec", seen=stats.seen,
