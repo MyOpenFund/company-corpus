@@ -148,7 +148,7 @@ def test_a_padded_current_sic_is_normalised(xbrl_fetcher, config, monkeypatch):
     assert {(s.sic, s.is_financial) for s in by.values()} == {("6022", True)}
 
 
-@pytest.mark.parametrize("sic, expected", [("6022", True), ("3571", False), ("６０２２", False),
+@pytest.mark.parametrize("sic, expected", [("6022", True), (" 6022 ", True), ("3571", False), ("６０２２", False),
                                            ("+6022", False), ("6_022", False), (None, False)])
 def test_is_financial_reads_ascii_digits_only(sic, expected):
     from company_corpus.financials import _is_financial
