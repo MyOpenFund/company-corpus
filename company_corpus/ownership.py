@@ -337,12 +337,16 @@ def thirteenf_value_unit(filing_date: date | None, period_of_report: date | None
     return "unknown"
 
 
-_FILED_AS_OF = re.compile(r"^FILED AS OF DATE:\s*(\d{8})\s*$", re.MULTILINE)
+_FILED_AS_OF = re.compile(r"^FILED AS OF DATE:[ \t]*(\d{8})[ \t]*\r?$", re.MULTILINE)
 
 
 def submission_filed_date(raw: str) -> date | None:
-    """The ``FILED AS OF DATE`` of a complete submission's SEC header, or None."""
-    m = _FILED_AS_OF.search(raw[:20000])
+    """The ``FILED AS OF DATE`` of a complete submission's SEC header, or None.
+
+    Only the header is searched (up to ``</SEC-HEADER>``, else the first 20000 characters),
+    so a line of a filed document can never date the submission."""
+    end = raw.find("</SEC-HEADER>")
+    m = _FILED_AS_OF.search(raw[:end] if end >= 0 else raw[:20000])
     if not m:
         return None
     try:
@@ -354,10 +358,9 @@ def submission_filed_date(raw: str) -> date | None:
 def thirteenf_rows(filer_cik: str, accession: str, holdings: list[Holding], *,
                    value_unit: str) -> list[dict]:
     """One row per holding; ``value_unit`` from :func:`thirteenf_value_unit`."""
-    unit = value_unit
     return [{
         "cik": filer_cik, "accession": accession, "doc_type": "E2",
         "name_of_issuer": h.issuer, "cusip": h.cusip, "title_of_class": h.title_of_class,
         "value": h.value, "shares": h.shares, "share_type": h.share_type,
-        "value_unit": unit,
+        "value_unit": value_unit,
     } for h in holdings]

@@ -351,7 +351,7 @@ def test_a_13f_without_a_filing_date_keeps_its_issuer_and_the_next(make_fetcher,
     assert _13f_units(config, "789019") == {"acc-next": "unknown"}
     rec = next(r for r in st.load_manifest("320193").values() if r.accession == "acc-new")
     summary = (config.data_dir / rec.text_path).read_text()
-    assert "unit USD" in summary, "the text a reader sees names the unit"
+    assert "(unit USD)" in summary, "the text a reader sees names the unit"
 
 
 def test_the_submission_header_dates_an_undated_13f(make_fetcher, config):
@@ -374,3 +374,7 @@ def test_submission_filed_date():
         == date(2023, 2, 15)
     assert submission_filed_date("<SEC-HEADER></SEC-HEADER>") is None
     assert submission_filed_date("FILED AS OF DATE: 20231399") is None
+    assert submission_filed_date("FILED AS OF DATE:\r\n20230215\n") is None
+    # A body line after the header never dates the submission.
+    assert submission_filed_date("<SEC-HEADER>\n</SEC-HEADER>\nFILED AS OF DATE: 20220512\n") \
+        is None
