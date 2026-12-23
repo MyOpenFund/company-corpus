@@ -93,7 +93,7 @@ adds the restated rows, kinds `restated_concept` and `restated_metric`). Migrati
 
 ## Curated concepts
 
-The curated line items are data, in two levels (dictionary version 3.0.0):
+The curated line items are data, in two levels (dictionary version 3.1.0):
 `company_corpus/concepts/concepts.json` holds the meaning of each concept (label, statement,
 instant, `kind` = `money`, `money/shares` or `shares`, `filed_before_period_end`, and the global
 tolerances), and one table per
@@ -115,6 +115,24 @@ Figures of different meanings are different concepts: `payables` and `payables_a
 `long_term_debt_incl_current` and `debt_total`. `equity` is **parent-only**; the
 NCI-inclusive figure lives in `equity_total`, so ROE and book value never divide parent income by
 parent+NCI equity.
+
+**IFRS same-meaning tags (TASK-63, dictionary 3.1.0).** Two IFRS tags whose US-GAAP twins the
+US table already takes:
+- `capex` takes
+  `PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets`
+  after the PP&E-only line (like `PaymentsToAcquireProductiveAssets`);
+- `cfo` takes `CashFlowsFromUsedInOperatingActivitiesContinuingOperations` after the total (like
+  `NetCashProvidedByUsedInOperatingActivitiesContinuingOperations`).
+
+ On the chantier 10 blind set (47 STOXX 600 issuers, truth read in the
+filings), 25 empty values become right within 1%, 2 differ from the reader (Telefónica capex: the
+reader took a net line under a company tag; the standard tag carries the gross payments), nothing
+else moves, no summary is re-dated. Held back for Marc, as they change a concept's meaning or its
+dating: `ProfitLoss` for `net_income`, `Equity` for `equity` (both include NCI),
+`RevenueFromSaleOfGoods` (goods only), continuing-operations EPS, Shell's other-long-term-assets
+capex tag, and `RevenueFromContractsWithCustomers` (same meaning as the US twin, but a chain tag
+dates a period wherever it is filed: JBS FY2024 would be dated by a 6-K figure the selection never
+uses, four months before the 20-F).
 
 Of the 48 concepts reviewed for US GAAP, 41 are reviewed in the `ifrs_full` table (as reviewed on
 NatWest, AstraZeneca and JBS) and 7 are absent from it or `not_reviewed` there (`short_term_debt` is

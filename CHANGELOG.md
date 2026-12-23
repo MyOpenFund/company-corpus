@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **IFRS same-meaning tags** (TASK-63, dictionary 3.1.0): `capex` takes the combined PP&E and
+  intangibles purchase line, `cfo` the continuing-operations total, each after the tag it already
+  had; the US-GAAP table takes their twins. On the chantier 10 blind set: 25 empty values filled
+  right, 2 differing from the reader (Telefónica, net line vs gross payments), no summary re-dated.
 - **F1 SIC point in time** (TASK-178): each period's `sic` (and `is_financial`, the sector flags)
   is the SIC of the filing that dates it, from `sub.txt` (kept on every statements row as `sic`),
   else of the issuer's latest earlier bulk filing; never a later code.
