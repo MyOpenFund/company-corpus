@@ -25,6 +25,11 @@ def test_filing_sics_keeps_one_valid_code_per_filing():
                                  "d": (date(2023, 7, 1), "2023-07-01 17:00:00.0", "0062")}
 
 
+def test_non_ascii_digits_are_no_code():
+    """str.isdigit and \\d accept full-width and other Unicode digits; a SIC is four ASCII digits."""
+    assert filing_sics([_row("a", "20230101", "３５７１"), _row("b", "20230101", "٣٥")]) == {}
+
+
 def test_a_short_code_is_padded():
     """Agriculture codes start with 0 (0100): a code written as a number loses it."""
     assert filing_sics([_row("a", "20230101", "100")])["a"][2] == "0100"
@@ -117,3 +122,35 @@ def test_a_restated_block_takes_the_sic_of_its_own_first_filing(config):
     out = normalized_rows("320193", s)
     assert {(r["kind"], r["sic"], r["is_financial"]) for r in out} >= {
         ("reported", "3571", False), ("restated", "6022", True)}
+
+
+@pytest.mark.parametrize("current", ["３５７１", "", "0000", 3571, None])
+def test_an_invalid_current_sic_leaves_the_sector_unknown(xbrl_fetcher, config, current, monkeypatch):
+    """The fallback code from the submissions JSON is checked like a bulk one: no valid four ASCII
+    digits, no code, and the sector is unknown rather than 'not financial'."""
+    from company_corpus.sources import edgar_xbrl as mod
+
+    real = mod.EdgarXBRL._former_names
+    monkeypatch.setattr(mod.EdgarXBRL, "_former_names",
+                        lambda self, cik: {**real(self, cik), "sic": current})
+    by, coverage = _summaries(xbrl_fetcher, config)
+    assert all(s.sic is None and s.is_financial is None for s in by.values())
+    assert coverage["sic:unknown"] == 2
+
+
+def test_a_padded_current_sic_is_normalised(xbrl_fetcher, config, monkeypatch):
+    from company_corpus.sources import edgar_xbrl as mod
+
+    real = mod.EdgarXBRL._former_names
+    monkeypatch.setattr(mod.EdgarXBRL, "_former_names",
+                        lambda self, cik: {**real(self, cik), "sic": " 6022 "})
+    by, _ = _summaries(xbrl_fetcher, config)
+    assert {(s.sic, s.is_financial) for s in by.values()} == {("6022", True)}
+
+
+@pytest.mark.parametrize("sic, expected", [("6022", True), (" 6022 ", True), ("3571", False), ("６０２２", False),
+                                           ("+6022", False), ("6_022", False), (None, False)])
+def test_is_financial_reads_ascii_digits_only(sic, expected):
+    from company_corpus.financials import _is_financial
+
+    assert _is_financial(sic) is expected

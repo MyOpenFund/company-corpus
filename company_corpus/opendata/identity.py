@@ -33,7 +33,7 @@ from .submissions import SubmissionsArchive
 
 SOURCE_CODE = "sec"
 #: A SIC code as EDGAR assigns it: four digits; ``0000`` is no code.
-_SIC = re.compile(r"\d{4}")
+_SIC = re.compile(r"[0-9]{4}")  # ASCII only: \d also matches full-width and other digits
 
 
 @dataclass

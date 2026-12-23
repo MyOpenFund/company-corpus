@@ -339,7 +339,8 @@ before the period's publication date (same-day filings by acceptance time); a la
 used. A restated block (TASK-62) takes the code as of its own first filing, and its rows carry it.
 With neither (a filing older than the bulk files, no statements file), `Config.f1_sic_fallback`
 decides: `current` (default, the earlier behaviour: today's code from the submissions JSON, a
-look-ahead) or `unknown` (`sic` and the sector flags null). The `xbrl` coverage counts
+look-ahead) or `unknown` (`sic` and the sector flags null). A code is four ASCII digits
+(`normalize_sic`); with no valid code from the submissions JSON either, the sector is unknown. The `xbrl` coverage counts
 `sic:filing`, `sic:earlier`, `sic:current_fallback` and `sic:unknown`. Measured on the SEC
 datasets of 2010, 2014, 2018, 2022 and 2026 Q1: 457 of 5,054 annual filers present in two or
 more of them changed SIC (9%), and 55 moved in or out of 6000–6499 (Jefferies 2400 → 2011 →

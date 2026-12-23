@@ -15,7 +15,7 @@ from ..config import normalize_cik
 from ..concepts.summaries import f1_coverage
 from ..financials import PeriodSummary, attach_ttm_metrics, build_period_summaries
 from ..naming import name_as_of, parse_former_names
-from ..opendata.statements import filing_sics, load_statements, sic_as_of
+from ..opendata.statements import filing_sics, load_statements, normalize_sic, sic_as_of
 from .base import Source
 from .edgar_submissions import SUBMISSIONS_URL
 
@@ -87,11 +87,11 @@ class EdgarXBRL(Source):
         the TTM and the sector flags read it; else ``Config.f1_sic_fallback``. A restated block
         (TASK-62) takes the code as of its own first filing. Counted per block: ``sic:filing``,
         ``sic:earlier``, ``sic:current_fallback``, ``sic:unknown``."""
-        sics = filing_sics(statements)
+        sics, current = filing_sics(statements), normalize_sic(current)
         blocks = [x for s in summaries for x in (s, s.restated) if x is not None]
         for s in blocks:   # a restated block (TASK-62) has its own first filing and date
             code, how = sic_as_of(sics, s.accession, s.publication_date)
-            if code is None and self.config.f1_sic_fallback == "current":
+            if code is None and self.config.f1_sic_fallback == "current" and current is not None:
                 code, how = current, "current_fallback"
             elif code is None:
                 s.sector_known, how = False, "unknown"
