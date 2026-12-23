@@ -301,3 +301,48 @@ def test_an_ownership_summary_keeps_the_hash_of_the_filed_primary(make_fetcher, 
     assert e1.primary_path.endswith(".primary.html")
     summary = (config.data_dir / e1.primary_path).read_bytes()
     assert hashlib.sha256(summary).hexdigest() != e1.primary_sha256
+
+
+# ---- 13F value unit: the SEC rule keys on the filing date (TASK-52.3) ----
+# Form 13F FAQ Q62: every report filed on or after 2023-01-03, amendments of earlier
+# quarters included, uses the amended form, whose values are whole dollars (Q36).
+def test_value_unit_keys_on_the_filing_date_not_the_quarter():
+    from company_corpus.ownership import thirteenf_value_unit
+
+    # A 13F-HR/A for 2022 Q1 filed in 2023 is in dollars, not thousands.
+    assert thirteenf_value_unit(date(2023, 2, 1), date(2022, 3, 31)) == "USD"
+    assert thirteenf_value_unit(date(2022, 11, 14), date(2022, 9, 30)) == "USD_thousands"
+    assert thirteenf_value_unit(date(2023, 1, 2), date(2022, 9, 30)) == "USD_thousands"
+    assert thirteenf_value_unit(date(2023, 1, 3), date(2022, 9, 30)) == "USD"
+
+
+def test_value_unit_without_a_filing_date_never_guesses_thousands():
+    from company_corpus.ownership import thirteenf_value_unit
+
+    # A quarter ending 2022-12-31 or later can only be filed from 2023-01-03 on.
+    assert thirteenf_value_unit(None, date(2022, 12, 31)) == "USD"
+    assert thirteenf_value_unit(None, date(2024, 6, 30)) == "USD"
+    # An earlier quarter may be an original (thousands) or a later amendment (dollars).
+    assert thirteenf_value_unit(None, date(2022, 9, 30)) == "unknown"
+    assert thirteenf_value_unit(None, None) == "unknown"
+
+
+def test_a_13f_without_a_filing_date_keeps_the_issuers_other_rows(make_fetcher, config):
+    st = Storage(config)
+    _seed(st, cik="320193", form_type=FormType.E1, sec_form="4", accession="acc-f4",
+          company="Apple Inc.", primary_doc_url="https://x/form4.xml",
+          submission_url="https://sec/form4sub.txt")
+    undated = FilingRecord(cik="320193", form_type=FormType.E2, sec_form="13F-HR",
+                           accession="acc-13f", company="Berkshire",
+                           submission_url="https://sec/13fsub.txt")
+    st.save_records([undated], dry_run=False)
+
+    fetcher = make_fetcher({"form4sub.txt": FORM4_SUBMISSION, "13fsub.txt": THIRTEENF_SUBMISSION})
+    rep = process_ownership(["320193"], dry_run=False, config=config, fetcher=fetcher, storage=st)
+
+    assert rep.parsed_insider == 1 and rep.parsed_13f == 1
+    import json
+    rows = [json.loads(x) for x in
+            (config.ownership_dir / "0000320193.jsonl").read_text().splitlines()]
+    assert len(rows) == 3
+    assert {r["value_unit"] for r in rows if r.get("doc_type") == "E2"} == {"unknown"}

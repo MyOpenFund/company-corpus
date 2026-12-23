@@ -291,7 +291,9 @@ def render_13f_html(holdings: list[Holding], agg: dict, *, filer: str, report: s
         f"<body><h1>{html.escape(title)}</h1>"
         f"<p>Filer: {html.escape(filer)}<br>Report: {html.escape(report)}<br>"
         f"Positions: {agg['num_positions']:,}<br>Total reported value: {agg['total_value']:,}<br>"
-        f"Data: SEC 13F information table (value as reported — $thousands pre-2023, $ from 2023)</p>"
+        f"Data: SEC 13F information table (value as reported, unit "
+        f"{html.escape(str(agg.get('value_unit') or 'unknown'))}: $thousands in reports filed "
+        f"before 2023-01-03, $ from then on, amendments of earlier quarters included)</p>"
         f"<h2>Largest positions</h2>"
         f"<table border='1' cellpadding='4' cellspacing='0'><thead><tr>"
         f"<th>Issuer</th><th>CUSIP</th><th>Value</th><th>Shares</th></tr></thead>"
@@ -308,8 +310,35 @@ def thirteenf_text(holdings: list[Holding], agg: dict, *, filer: str, report: st
     return "\n".join(lines)
 
 
-def thirteenf_rows(filer_cik: str, accession: str, holdings: list[Holding], filing_date: date) -> list[dict]:
-    unit = "USD" if filing_date >= date(2023, 1, 3) else "USD_thousands"
+#: The amended Form 13F (whole dollars, not thousands) is required for every report
+#: FILED on or after this date, amendments of earlier quarters included: SEC Form 13F
+#: FAQ Q62 and Q36; Release 34-95148 (87 FR 38943), form amendments effective 2023-01-03.
+THIRTEENF_DOLLARS_FROM = date(2023, 1, 3)
+#: A quarter ending on or after this date can only be reported from 2023-01-03 on (a
+#: 13F is filed after its quarter ends, and EDGAR was closed on 2023-01-01 and -02),
+#: so its unit is known even when the filing date is missing.
+_DOLLARS_QUARTER_FROM = date(2022, 12, 31)
+
+
+def thirteenf_value_unit(filing_date: date | None, period_of_report: date | None) -> str:
+    """``USD`` or ``USD_thousands`` for a 13F's values, by the SEC rule's filing date.
+
+    Without a filing date the reporting quarter decides only when it settles the
+    question (a quarter from 2022-12-31 on is in dollars); an earlier quarter could be
+    an original in thousands or a later amendment in dollars, so the unit is
+    ``unknown`` rather than a guess that may be 1000x off.
+    """
+    if filing_date is not None:
+        return "USD" if filing_date >= THIRTEENF_DOLLARS_FROM else "USD_thousands"
+    if period_of_report is not None and period_of_report >= _DOLLARS_QUARTER_FROM:
+        return "USD"
+    return "unknown"
+
+
+def thirteenf_rows(filer_cik: str, accession: str, holdings: list[Holding],
+                   filing_date: date | None,
+                   period_of_report: date | None = None) -> list[dict]:
+    unit = thirteenf_value_unit(filing_date, period_of_report)
     return [{
         "cik": filer_cik, "accession": accession, "doc_type": "E2",
         "name_of_issuer": h.issuer, "cusip": h.cusip, "title_of_class": h.title_of_class,

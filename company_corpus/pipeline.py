@@ -28,6 +28,7 @@ from .ownership import (
     render_form345_html,
     thirteenf_rows,
     thirteenf_text,
+    thirteenf_value_unit,
 )
 from .sources.edgar_submissions import EdgarSubmissions
 from .opendata.statements import refresh_statements
@@ -722,14 +723,15 @@ def process_ownership(
                 xml = find_ownership_doc(raw, "E2")
                 if xml:
                     holdings, agg = parse_13f(xml)
-                    agg["value_unit"] = "USD" if rec.filing_date >= date(2023, 1, 3) else "USD_thousands"
+                    agg["value_unit"] = thirteenf_value_unit(rec.filing_date, rec.period_of_report)
                     rep = (rec.period_of_report or rec.filing_date)
                     rep_str = rep.isoformat() if rep else ""
                     storage.write_ownership_summary(
                         rec,
                         render_13f_html(holdings, agg, filer=rec.company or rec.cik, report=rep_str),
                         thirteenf_text(holdings, agg, filer=rec.company or rec.cik, report=rep_str))
-                    rows.extend(thirteenf_rows(rec.cik, rec.accession, holdings, rec.filing_date))
+                    rows.extend(thirteenf_rows(rec.cik, rec.accession, holdings, rec.filing_date,
+                                                rec.period_of_report))
                     report.parsed_13f += 1
             else:  # E3 narrative — generic text from fetch_and_store is kept
                 report.passthrough += 1
