@@ -168,12 +168,19 @@ def compare(name: str) -> Counter:
     return counts
 
 
-def test_fixtures_are_the_26_concept_fixtures():
+def test_fixtures_are_the_27_concept_fixtures():
     # 23 + general_motors (chantier 13 task 5) + applied_materials and bxp (chantier 9 leftovers)
-    assert len(FIXTURE_NAMES) == 26
+    # + diageo (TASK-62, a filer that changed presentation currency)
+    assert len(FIXTURE_NAMES) == 27
 
 
-@pytest.mark.parametrize("name", FIXTURE_NAMES)
+#: TASK-62: the view outputs only the published series (each period in its first-published
+#: currency); the MCP assembly copied above predates it and outputs every unit's row, so a filer
+#: that changed currency differs from it on purpose (see test_currency_summaries).
+CHANGED_CURRENCY = frozenset({"diageo"})
+
+
+@pytest.mark.parametrize("name", [n for n in FIXTURE_NAMES if n not in CHANGED_CURRENCY])
 def test_parity_with_mcp_assembly_on_fixtures(name):
     counts = compare(name)
     print(f"parity {name}: (a) {counts['a']} (b) {counts['b']} (c) {counts['c']}")

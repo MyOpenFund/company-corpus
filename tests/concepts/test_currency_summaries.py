@@ -241,3 +241,70 @@ def test_a_single_currency_issuer_has_no_restated_rows():
     for s in both(facts).values():
         assert s.restated is None and s.currency_dropped == ()
         assert not any(r["kind"].startswith("restated") for r in rows_from_base({}, s))
+
+
+# --- Diageo: GBP 20-Fs to FY2023, USD from the FY2024 20-F (trimmed real data, diageo.json) ---
+
+def _diageo():
+    from .support import fixture
+
+    fx = fixture("diageo")
+    out = build_summaries(fx["facts"], company="D", company_current="D", statements=fx["statements"])
+    attach_ttm(fx["facts"], out, statements=fx["statements"])
+    return {s.period_end.year: s for s in out if s.frequency == "annual"}
+
+
+def test_diageo_each_year_in_its_first_published_currency():
+    y = _diageo()
+    for fy, assets, revenue, net in ((2025, 49322, 27964, 2354), (2024, 45474, 27891, 3870)):
+        s = y[fy]
+        assert s.currency == "USD" and s.restated is None
+        assert (money(s, "assets"), money(s, "revenue"), money(s, "net_income")) == (
+            (assets * 10**6, "USD"), (revenue * 10**6, "USD"), (net * 10**6, "USD"))
+    fy23 = y[2023]
+    assert fy23.currency == "GBP" and money(fy23, "assets") == (35621 * 10**6, "GBP")
+    assert {v["unit"] for v in fy23.values.values()} <= {"GBP", "GBP/shares", "shares"}
+    # per-share values stay in GBP too (before TASK-62 the USD comparative's EPS was published)
+    assert money(fy23, "eps_basic") == (1.649, "GBP/shares")
+
+
+def test_diageo_restated_years_hold_only_what_the_filer_restated():
+    y = _diageo()
+    r23 = y[2023].restated
+    assert r23.currency == "USD" and money(r23, "assets") == (44883 * 10**6, "USD")
+    assert r23.publication_date.year == 2024     # the first filing with USD figures, not 2023
+    r21 = y[2021].restated
+    assert {k for k, v in r21.values.items() if v["unit"] == "USD"} == {"equity_total"}
+    assert y[2020].restated is None
+
+
+def test_diageo_ttm_never_crosses_the_change():
+    y = _diageo()
+    # FY2024 (USD) averages with the filer's USD comparative of FY2023, not its GBP figures
+    fy24, r23 = y[2024], y[2023].restated
+    avg_assets = (money(fy24, "assets")[0] + money(r23, "assets")[0]) / 2
+    assert fy24.ttm["roa_ttm"]["value"] == pytest.approx(money(fy24, "net_income")[0] / avg_assets * 100)
+    # FY2023 (GBP) keeps its GBP average with FY2022
+    fy23, fy22 = y[2023], y[2022]
+    avg = (money(fy23, "assets")[0] + money(fy22, "assets")[0]) / 2
+    assert fy23.ttm["roa_ttm"]["value"] == pytest.approx(money(fy23, "net_income")[0] / avg * 100)
+
+
+def test_diageo_view_outputs_the_published_series_and_restated_on_request():
+    from company_corpus.concepts.currency import row_currency
+    from company_corpus.concepts.view import (KIND_CONCEPT, KIND_RESTATED_CONCEPT,
+                                              KIND_RESTATED_METRIC, fundamentals_rows)
+    from .test_store_summaries import store_rows, store_summaries
+
+    rows, summaries = store_rows("diageo"), store_summaries("diageo")
+    cur = {(s.period_end, s.frequency.replace("-", "")): s.currency for s in summaries}
+    view = fundamentals_rows(rows, summaries)
+    annual = [r for r in view if r["kind"] == KIND_CONCEPT and r["frequency"] == "annual"]
+    assert annual and all(row_currency(r["unit"]) in (None, cur[(r["valid_date"], "annual")])
+                          for r in annual)
+    assert not any(r["kind"].startswith("restated") for r in view)
+    full = fundamentals_rows(rows, summaries, include_restated=True)
+    restated = [r for r in full if r["kind"] == KIND_RESTATED_CONCEPT]
+    assert restated and {row_currency(r["unit"]) for r in restated} <= {None, "USD"}
+    assert any(r["kind"] == KIND_RESTATED_METRIC for r in full)
+    assert full[:len(view)] == view
