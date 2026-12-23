@@ -119,7 +119,7 @@ def test_credit_metadata():
     assert urls["Homepage"] == "https://github.com/MyOpenFund/company-corpus"
     assert urls["Source"] == "https://github.com/MyOpenFund/company-corpus"
     assert urls["Issues"] == "https://github.com/MyOpenFund/company-corpus/issues"
-    assert "Changelog" not in urls  # no CHANGELOG in this repo
+    assert urls["Changelog"] == f"{BLOB}CHANGELOG.md"
     assert project["readme"] == "README.md"
 
 
@@ -580,3 +580,27 @@ def test_live_install_hints_name_the_published_distribution():
     hint = f"pip install '{DIST}[live]'"
     assert hint in Path(documents.__file__).read_text(encoding="utf-8")
     assert 'extra="live"' in Path(issuer.__file__).read_text(encoding="utf-8")
+
+
+# TASK-110 (decision 2026-11-27): ``## Unreleased`` first, then one section per release,
+# ``## <version> — <date>``; a release PR bumps the version and renames ``## Unreleased``.
+_RELEASE_HEADING = re.compile(r"## (\d+\.\d+\.\d+) — (\d{4}-\d{2}-\d{2})")
+
+
+def _changelog_headings() -> list[str]:
+    text = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    return [line for line in text.splitlines() if line.startswith("## ")]
+
+
+def test_changelog_starts_with_unreleased_then_dated_releases():
+    first, *releases = _changelog_headings()
+    assert first == "## Unreleased"
+    assert releases and all(_RELEASE_HEADING.fullmatch(h) for h in releases), releases
+    versions = [Version(_RELEASE_HEADING.fullmatch(h).group(1)) for h in releases]
+    assert versions == sorted(versions, reverse=True) and len(set(versions)) == len(versions)
+
+
+def test_the_current_version_has_its_changelog_section():
+    from company_corpus import __version__
+
+    assert any(h.startswith(f"## {__version__} — ") for h in _changelog_headings())

@@ -1,5 +1,10 @@
 # Changelog
 
+All notable changes to company-corpus are recorded here. Versions follow [semantic
+versioning](https://semver.org) (0.x: a patch for a fix, a minor for a feature or anything that can
+break a user). Every PR adds its lines under `## Unreleased`; the release PR bumps the version and
+renames that section `## <version> — <date>`.
+
 ## Unreleased
 
 - **F1 SIC point in time** (TASK-178): each period's `sic` (and `is_financial`, the sector flags)
@@ -105,7 +110,7 @@ Chantier 9 leftovers (dictionary 2.2.0; docs/FINANCIALS.md).
   14,836 m).
 - The dictionary version is 2.2.0: the `fundamentals_concepts` Recipe label changes with it.
 
-## 0.6.2
+## 0.6.2 — 2026-12-04
 
 Concurrent downloads for `filings-markdown` (docs/FILINGS_MARKDOWN.md § Workers).
 
@@ -147,7 +152,7 @@ Concurrent downloads for `filings-markdown` (docs/FILINGS_MARKDOWN.md § Workers
   (`wall_seconds`); `requests` is counted under a lock. The progress line is unchanged (its
   counters are the filings written so far).
 
-## 0.6.1
+## 0.6.1 — 2026-12-03
 
 Fixes from the first `filings-markdown` run over the 2016–2026 10-Ks (docs/FILINGS_MARKDOWN.md).
 
