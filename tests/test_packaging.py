@@ -593,9 +593,14 @@ def _changelog_headings() -> list[str]:
 
 
 def test_changelog_starts_with_unreleased_then_dated_releases():
+    from datetime import date
+
     first, *releases = _changelog_headings()
-    assert first == "## Unreleased"
-    assert releases and all(_RELEASE_HEADING.fullmatch(h) for h in releases), releases
+    assert first == "## Unreleased", "the first section must be '## Unreleased' (a release PR opens a new one)"
+    bad = [h for h in releases if not _RELEASE_HEADING.fullmatch(h)]
+    assert releases and not bad, f"release headings must read '## X.Y.Z — YYYY-MM-DD' (em dash): {bad}"
+    for h in releases:
+        date.fromisoformat(_RELEASE_HEADING.fullmatch(h).group(2))   # a real date
     versions = [Version(_RELEASE_HEADING.fullmatch(h).group(1)) for h in releases]
     assert versions == sorted(versions, reverse=True) and len(set(versions)) == len(versions)
 

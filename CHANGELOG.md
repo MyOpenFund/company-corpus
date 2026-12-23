@@ -2,8 +2,9 @@
 
 All notable changes to company-corpus are recorded here. Versions follow [semantic
 versioning](https://semver.org) (0.x: a patch for a fix, a minor for a feature or anything that can
-break a user). Every PR adds its lines under `## Unreleased`; the release PR bumps the version and
-renames that section `## <version> — <date>`.
+break a user). Every PR adds its lines under `## Unreleased`; the release PR bumps the version,
+renames that section `## <version> — <date>` (an em dash) and opens a new, empty `## Unreleased`
+above it.
 
 ## Unreleased
 
