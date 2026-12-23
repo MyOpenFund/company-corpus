@@ -284,7 +284,8 @@ that issuer's failure, like any fetch failure, and leaves its archive as it was.
 refresh, automatic or not, also adds new identity rows, because the
 `entity_observations` `known_at` is the archive's fetch time, at a new `valid_date`: about
 one refresh per periodic filing; each adds one row per ticker and, for issuers without former
-names, a CIK row. `entity_observations` is therefore not one row per identifier;
+names, a CIK row (with `sic`, every issuer gets a CIK row). `entity_observations` is therefore
+not one row per identifier;
 `entity_attributes` collapses them.
 
 `sic` (SEC SIC code, from the submissions archive) is filled only when the installed
@@ -293,7 +294,12 @@ today's 1.0.0 the batches are unchanged. The submissions JSON gives the current 
 `sic` is stated as of the archive's fetch day, never on an earlier row: an issuer whose current
 name dates from before the fetch gets one more CIK row at the fetch day carrying it. An empty
 code (funds, trusts) counts `sic_missing`; one that is not four digits, or `0000`, counts
-`sic_malformed`; a SIC change shows as a new observation at the next refresh.
+`sic_malformed`; a SIC change, or a code that disappears, shows as a new observation at the
+next refresh. `sic` NULL means "not stated": before the first fetch day, no code, or a malformed
+one. Once the store's contract has the column, the first publish must re-fetch the archives
+(`store-batches --refresh-submissions --write`): replaying archives already published puts the
+code on fetch-day rows the store already holds, and it does not fill a column a MINOR added on
+an existing row, so issuers without former names would silently get none.
 
 `--offline --write` with a stale archive publishes the fallback vintage, and those rows
 stay in the append-only store.

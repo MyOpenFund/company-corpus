@@ -117,11 +117,14 @@ def test_a_sic_is_never_back_dated_to_the_last_name_change(config):
     assert current["country"] == observed["country"] == "US"
 
 
-def test_no_extra_row_when_the_issuer_has_no_sic(config):
+def test_a_code_that_disappears_is_stated_absent_at_the_fetch_day(config):
+    """A former-name issuer whose code is now empty: the fetch-day row says NULL, so an SCD2 built
+    on an earlier observation's code ends there."""
     res = _sic_rows(config, name="META PLATFORMS, INC.", sic="",
                     former=[("FACEBOOK INC", "2004-07-29T00:00:00.000Z", "2021-10-28T00:00:00.000Z")])
-    assert [r["valid_date"] for r in _by(res.rows, "cik")] == [date(2004, 7, 29), date(2021, 10, 28)]
-    assert all(r["sic"] is None for r in res.rows)
+    assert [(r["valid_date"], r["sic"]) for r in _by(res.rows, "cik")] == [
+        (date(2004, 7, 29), None), (date(2021, 10, 28), None), (FETCHED.date(), None)]
+    assert res.counters["sic_missing"] == 1
 
 
 def test_a_name_change_on_the_fetch_day_takes_the_sic_on_its_own_row(config):

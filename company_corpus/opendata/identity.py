@@ -6,13 +6,15 @@ fetch time (kind ``collected``): replaying an unchanged archive re-emits identic
 a refreshed archive is a new observation (SCD2 in the store).
 Each refresh, explicit or automatic, adds identity rows at a new ``valid_date`` (about one
 refresh per periodic filing; each adds one row per ticker and, for issuers without former
-names, a CIK row): ``entity_observations`` is not one row per identifier, and
-``entity_attributes`` collapses them.
+names, a CIK row; with ``sic``, every issuer gets a CIK row): ``entity_observations`` is not one
+row per identifier, and ``entity_attributes`` collapses them.
 
 ``sic`` (TASK-6, with ``with_sic``, once the store's contract has the column): the submissions
 JSON gives the issuer's CURRENT SIC code only, so it is stated as of the archive's fetch day and
 never on an earlier row. When the current name dates from before the fetch (an issuer with former
-names), one more CIK row at the fetch day carries it, with the same name and country. A code that
+names), one more CIK row at the fetch day carries it (or its absence, so a code that disappears
+ends), with the same name and country. ``sic`` NULL means "not stated": before the first fetch day,
+no code (funds, trusts), or a malformed one; only the counters tell them apart. A code that
 is not four digits, or ``0000``, is no code (``sic_malformed``); an empty one is ``sic_missing``
 (funds and trusts); with a current name dated after the fetch (bad data) no row can carry it
 (``sic_undatable``). A SIC change shows as a new observation at the next fetch.
@@ -116,10 +118,13 @@ def identity_rows(archive: SubmissionsArchive, *, country_codes: Mapping[str, st
         for row in by_key.values():
             row["sic"] = None
         sic = _sic(main, counters)
-        if sic is not None and current_from == fetched_day:
+        if current_from == fetched_day:
             current["sic"] = sic
-        elif sic is not None and current_from > fetched_day:
-            counters["sic_undatable"] += 1    # a current name dated after the fetch: no day to vouch for
-        elif sic is not None:  # the current name is older than what the fetch can vouch for
-            by_key[("cik", fetched_day)] = {**current, "valid_date": fetched_day, "sic": sic}
+        elif current_from > fetched_day:
+            if sic is not None:
+                counters["sic_undatable"] += 1  # a current name dated after the fetch
+        else:
+            # The current name is older than what the fetch can vouch for: one more CIK row at
+            # the fetch day states the code, or its absence, so a code that disappears ends.
+            put(("cik", fetched_day), {**current, "valid_date": fetched_day, "sic": sic})
     return IdentityResult(rows=list(by_key.values()), counters=counters)
