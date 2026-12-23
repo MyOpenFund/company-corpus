@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`sic` for `entity_observations`** (TASK-6), ready for the store contract's next MINOR:
+  filled only when the installed contract declares a `sic` column, so today's batches are
+  unchanged. Stated as of the submissions archive's fetch day (EDGAR gives the current code
+  only), with one more CIK row at that day when the current name is older (also stating an
+  absent code, so a code that disappears ends); counters `sic_missing`, `sic_malformed`,
+  `sic_undatable`. After the store MINOR, publish with `--refresh-submissions --write`: a replay
+  of published archives would not fill the new column on rows the store already holds.
+
 **Breaking for direct readers of the `fundamentals_concepts` Recipe (dictionary 3.0.0).** F1
 currency per period (TASK-62; docs/FINANCIALS.md, migration note
 `docs/MIGRATION_CURRENCY_PER_PERIOD.md`).

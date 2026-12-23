@@ -222,3 +222,31 @@ def test_an_issuer_without_filings_gives_empty_typed_tables(config, fake_positio
     assert t.latest_filing is None and t.fundamentals.num_rows == 0
     assert t.filing_statements.num_rows == 0 and "known_at" in t.fundamentals.schema.names
     assert not fake_positions
+
+
+def test_the_live_tables_get_sic_when_the_contract_has_it(config, monkeypatch, fake_positions):
+    import dataclasses
+
+    import pyarrow as pa
+    from open_data_store.contracts.base import Column
+
+    real = live_issuer.contracts_api
+
+    def api(**kw):
+        mod = real(**kw)
+        eo = mod.ENTITY_OBSERVATIONS
+        mod.ENTITY_OBSERVATIONS = dataclasses.replace(
+            eo, version="1.1.0", columns=(*eo.columns, Column("sic", pa.string())))
+        return mod
+
+    monkeypatch.setattr(live_issuer, "contracts_api", api)
+    routes = _corpus(config)
+    main = json.loads(routes[SUBMISSIONS_URL.format(cik=CIK)])
+    routes[SUBMISSIONS_URL.format(cik=CIK)] = json.dumps({**main, "sic": "3571"}).encode()
+    rows = _live(config, FakeSec(routes)).entity_observations.to_pylist()
+    assert [(r["id_scheme"], r["sic"]) for r in rows if r["id_scheme"] == "cik"] == [("cik", "3571")]
+    assert all(r["sic"] is None for r in rows if r["id_scheme"] == "ticker")
+
+
+def test_the_live_tables_have_no_sic_with_todays_contract(config, fake_positions):
+    assert "sic" not in _live(config, FakeSec(_corpus(config))).entity_observations.column_names

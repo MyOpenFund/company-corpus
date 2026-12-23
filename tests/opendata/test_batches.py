@@ -351,3 +351,58 @@ def test_filings_counters_are_prefixed(config, tmp_path):
     c = rep.issuers[0].counters
     assert c["filings:dropped:not_a_report"] == 1 and c["filings:report_date_missing"] == 1
     assert "report_date_missing" not in c
+
+
+def _with_sic_contract(monkeypatch):
+    """open-data-store's entity_observations as a later MINOR would declare it: + nullable sic."""
+    import dataclasses
+
+    import pyarrow as pa
+    from open_data_store.contracts.base import Column
+
+    import company_corpus.opendata.batches as batches
+
+    real = batches.contracts_api
+
+    def api(**kw):
+        mod = real(**kw)
+        eo = mod.ENTITY_OBSERVATIONS
+        cols = list(eo.columns)
+        at = next(i for i, c in enumerate(cols) if c.name == "country") + 1
+        cols.insert(at, Column("sic", pa.string(), doc="SEC SIC code"))
+        mod.ENTITY_OBSERVATIONS = dataclasses.replace(eo, version="1.1.0", columns=tuple(cols))
+        return mod
+
+    monkeypatch.setattr(batches, "contracts_api", api)
+
+
+def _identity_table(landing, rep, cik_index=0):
+    name = "entity_observations_v1"
+    batch_id = rep.issuers[cik_index].batches[name]
+    (part,) = (landing / name / batch_id).glob("*.parquet")
+    return pq.read_table(part)
+
+
+def test_todays_contract_gets_no_sic_and_the_same_batches(config, tmp_path):
+    _issuer(config, A)
+    write_archive(config, A, submissions_main(
+        cik=A, sic="3571", filings=[(K, "2024-07-30T20:06:22.000Z", "10-K")]))
+    rep = store_batches([A], config=config, landing=tmp_path / "l", write=True, run_id="r", now=NOW)
+    table = _identity_table(tmp_path / "l", rep)
+    assert "sic" not in table.column_names and table.num_rows == 2
+
+
+def test_a_contract_with_sic_gets_it_from_the_fetch_day(config, tmp_path, monkeypatch):
+    _with_sic_contract(monkeypatch)
+    _issuer(config, A)
+    write_archive(config, A, submissions_main(
+        cik=A, sic="6021", former=[("OLD ACME", "2004-07-29T00:00:00.000Z", "2021-10-28T00:00:00.000Z")],
+        filings=[(K, "2024-07-30T20:06:22.000Z", "10-K")]))
+    rep = store_batches([A], config=config, landing=tmp_path / "l", write=True, run_id="r", now=NOW)
+    assert rep.issuers[0].status == "ok", rep.issuers[0].error
+    rows = sorted(_identity_table(tmp_path / "l", rep).to_pylist(),
+                  key=lambda r: (r["id_scheme"], r["valid_date"]))
+    assert [(r["id_scheme"], str(r["valid_date"]), r["sic"]) for r in rows] == [
+        ("cik", "2004-07-29", None), ("cik", "2021-10-28", None), ("cik", "2026-11-01", "6021"),
+        ("ticker", "2026-11-01", None)]
+    assert rep.issuers[0].counters.get("sic_missing", 0) == 0
