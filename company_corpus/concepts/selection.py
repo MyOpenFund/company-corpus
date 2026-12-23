@@ -28,7 +28,9 @@ A fact filed before its period ended (its ``known_at``, read as a date in the fi
 its ``valid_date``) is dropped for a concept whose ``filed_before_period_end`` rule is ``drop``,
 computed totals included, and kept for a ``keep`` concept (a dividend declared ahead of its
 quarter). The filing zone is EDGAR's (``DEFAULT_FILING_TZ``), a parameter; a filing made on the
-period's last day is on time. Known limit: ``facts_in`` and the restatement flag work per tag,
+period's last day is on time. One filing can give one tag and period the same value twice with
+two starts (1 and 2 January): the earlier start wins (the fiscal year's, which derived quarters
+pair on), never the engine's row order. Known limit: ``facts_in`` and the restatement flag work per tag,
 before the concept is known, so an early vintage can still be the ``replaced`` value of a later one.
 """
 from __future__ import annotations
@@ -163,12 +165,14 @@ dict_concepts(concept, statement, keep_early) AS (VALUES {_values(concepts)}),
 vintages AS (
   SELECT entity_scheme, entity_value, original_tag, period_start, frequency, basis, value, unit,
          filing_ref, source_doc_id, known_at, valid_date, source_code,
-         lag(value) OVER (PARTITION BY {key} ORDER BY known_at, filing_ref, value) AS replaced
+         lag(value) OVER (PARTITION BY {key} ORDER BY known_at, filing_ref, value,
+                          period_start DESC NULLS FIRST) AS replaced
   FROM {facts}
 ),
 facts_in AS (
   SELECT * FROM vintages
-  QUALIFY row_number() OVER (PARTITION BY {key} ORDER BY known_at DESC, filing_ref DESC, value DESC) = 1
+  QUALIFY row_number() OVER (PARTITION BY {key} ORDER BY known_at DESC, filing_ref DESC, value DESC,
+                                                   period_start NULLS LAST) = 1
 ),
 pos AS (SELECT s.entity_scheme, s.entity_value, s.filing_ref, s.tag, d.version_prefix,
                list(DISTINCT s.statement) AS statements

@@ -118,3 +118,15 @@ def test_single_unit_selection_rows_are_unchanged_per_unit(name):
     union = [r for u in units for r in run_selection(
         facts_table([p for p in sel.points if p.unit == u]), positions)]
     assert _keyed(sel.rows) == _keyed(union)
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_one_value_with_two_starts_keeps_the_earlier_start_whatever_the_row_order(order):
+    """Fifth Third's 2018 9M net income is filed twice in one 10-Q, starting 1 and 2 January:
+    the fiscal-year start wins, so the FY - 9M quarter pairs (before, the engine's row order
+    decided)."""
+    rows = [_fact("ProfitLoss", 1737, "A", OLD, end="2018-09-30", start=s, frequency="ytd9")
+            for s in ("2018-01-01", "2018-01-02")][::order]
+    (r,) = [r for r in _run(rows, [_pos("ProfitLoss", "A", OLD, "IS")])
+            if r["concept"] == "net_income_consolidated"]
+    assert r["period_start"] == date(2018, 1, 1)
