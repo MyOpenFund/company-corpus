@@ -432,3 +432,34 @@ def test_the_view_keeps_derived_quarters_around_a_change():
     q1 = [r for r in view if r["kind"] == KIND_RESTATED_CONCEPT and r["concept"] == "revenue"
           and r["valid_date"] == date(2022, 6, 30)]
     assert [(r["value"], r["unit"]) for r in q1] == [(12, "USD")]
+
+
+def test_ttm_after_a_change_stays_point_in_time_with_since_year():
+    """The F1 CLI passes since_year: the older-currency summaries are not built, yet Q1 2023 must
+    still not read the USD comparatives filed later (second review I1)."""
+    facts = _quarterly_change()
+    st = _statements(facts)
+    out = build_summaries(facts, company="T", company_current="T", statements=st, since_year=2023)
+    attach_ttm(facts, out, statements=st)
+    q1 = next(s for s in out if s.period_end == date(2023, 3, 31))
+    assert q1.ttm.get("net_margin_ttm", {}).get("value") is None
+
+
+def test_ttm_after_a_change_ignores_new_currency_comparatives_filed_later():
+    """EUR years and an EUR half-year, then USD: Q2 2023 (published 2023-08-01) must not read the
+    USD Q3 and 9M 2022 comparatives first filed 2023-11-01 (second review I2)."""
+    def q(u, v, s, e, a, f, form):
+        return {**_flow(u, v, s, e, a, f, form),
+                **_flow(u, v // 4 or 1, s, e, a, f, form,
+                        tag="ifrs-full:ProfitLossAttributableToOwnersOfParent")}
+    facts = _merge(
+        q("EUR", 40, "2021-01-01", "2021-12-31", "0000000001-22-000001", "2022-03-01", "20-F"),
+        q("EUR", 21, "2022-01-01", "2022-06-30", "0000000001-22-000006", "2022-08-01", "6-K"),
+        q("USD", 44, "2022-01-01", "2022-12-31", "0000000001-23-000001", "2023-03-01", "10-K"),
+        q("USD", 13, "2023-01-01", "2023-03-31", "0000000001-23-000003", "2023-05-01", "10-Q"),
+        q("USD", 14, "2023-04-01", "2023-06-30", "0000000001-23-000006", "2023-08-01", "10-Q"),
+        q("USD", 12, "2022-04-01", "2022-06-30", "0000000001-23-000006", "2023-08-01", "10-Q"),
+        q("USD", 13, "2022-07-01", "2022-09-30", "0000000001-23-000009", "2023-11-01", "10-Q"),
+        q("USD", 36, "2022-01-01", "2022-09-30", "0000000001-23-000009", "2023-11-01", "10-Q"))
+    q2 = both(facts)[(date(2023, 6, 30), "quarterly")]
+    assert q2.currency == "USD" and q2.ttm.get("net_margin_ttm", {}).get("value") is None

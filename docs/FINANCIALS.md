@@ -62,10 +62,9 @@ mixed, and nothing is converted:
   never sit under a 2023 date). A period the filer never restated has none; a value the filer
   did not restate is absent from it.
 - **Ratios and TTM** are computed inside one currency: TTM windows, sums, differences and
-  prior-year averages read only that currency's rows. Around a change, a summary whose window or
-  prior year holds a period published in the other currency reads, for those periods, only the
-  same-currency values known on its own publication date: the comparatives its dating filing (or
-  an earlier one) gave. The first year after a change thus averages with the filer's own
+  prior-year averages read only that currency's rows. Around a change (a period published in the
+  other currency within about two years), a summary reads only the values known on its own
+  publication date: the comparatives its dating filing (or an earlier one) gave. The first year after a change thus averages with the filer's own
   comparative of the prior year; without one, the average-based ratios and the TTM that needs
   them are empty. A restated block is dated by its first filing with flows in that currency
   (balances only when it has no flow), like any summary.
@@ -77,6 +76,13 @@ mixed, and nothing is converted:
   publish a period (`HOLD_BACK_ISOLATED` in `concepts/currency.py`, on; no such filing on the
   673-issuer corpus). A period's balances are in its own currency: a half-year and a quarter
   ending the same day in two currencies each get their own.
+- **Known limits.** Around a change, a row is the latest vintage of its tag: a comparative
+  re-filed later with the same value is read as known only from the later filing, so a metric
+  can stay empty (never wrong). A period whose only restated figures are balances gets no
+  restated block (its comparative still serves the next year's average). In
+  `fundamentals_rows`, rows of a period with no summary of its own follow the newest summary's
+  currency, and on a date ending two summaries in two currencies both currencies' balances are
+  output, each with the earliest of those summaries' publication.
 
 The selection SQL keeps one row per concept, period **and unit** (the restatement flag compares
 vintages of one unit only), so the `fundamentals_concepts` Recipe may return several rows for one

@@ -78,19 +78,10 @@ def _held_back(filing_order: Sequence[tuple[object, str, str]]) -> set[str]:
 HOLD_BACK_ISOLATED = True
 
 
-def dated_periods(evidence: Mapping[tuple[date, str], Sequence[Evidence]]) -> set[tuple[date, str]]:
-    """The duration periods a filing dates (some money evidence for their flows or balances)."""
-    out = set()
-    for (end, freq), items in evidence.items():
-        if items and freq != "instant":
-            out.add((end, freq))
-    return out
-
-
 def period_currencies(periods: Iterable[tuple[date, str]],
                       evidence: Mapping[tuple[date, str], Sequence[Evidence]],
                       rows: Sequence[dict] = (), *,
-                      hold_back_isolated: bool = HOLD_BACK_ISOLATED) -> dict[tuple[date, str], str]:
+                      hold_back_isolated: bool | None = None) -> dict[tuple[date, str], str]:
     """``(end, frequency)`` -> published currency, for the duration ``periods``.
 
     ``evidence[(end, frequency)]`` holds the money filed for the period's flows once it had
@@ -104,6 +95,8 @@ def period_currencies(periods: Iterable[tuple[date, str]],
             if cur is None or e.order < cur[0]:
                 filings[e.filing] = (e.order, e.currency)
     ordered = sorted(((o, f, c) for f, (o, c) in filings.items()), key=lambda t: (t[0], t[1]))
+    if hold_back_isolated is None:
+        hold_back_isolated = HOLD_BACK_ISOLATED  # read at each call: a real module switch
     held = _held_back(ordered) if hold_back_isolated else set()
 
     by_period: dict[tuple[date, str], list[dict]] = {}

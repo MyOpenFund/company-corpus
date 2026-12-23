@@ -204,7 +204,8 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
                 s.restated = restated.get(key)
     out = sorted(published.values(), key=lambda s: (s.period_end or date.min, s.frequency),
                  reverse=True)
-    attach_ttm_per_currency(selected, out, dictionary=d, q4_rule=q4_rule)
+    attach_ttm_per_currency(selected, out, dictionary=d, q4_rule=q4_rule,
+                            currencies=split.currencies, tz=publication_tz)
     return out
 
 

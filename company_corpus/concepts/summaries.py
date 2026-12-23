@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -471,26 +471,32 @@ def _comparative(rows: Sequence[dict], s: PeriodSummary, d: Dictionary,
 _CROSSING_DAYS = 750
 
 
-def _known_on(r: dict) -> date:
-    """The day a row was known, in EDGAR's zone (F1 and store rows alike)."""
+def _known_on(r: dict, zone: ZoneInfo) -> date:
+    """The day a row was known, in ``zone`` (F1 and store rows alike)."""
     at = r["known_at"]
     at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
-    return at.astimezone(ZoneInfo(DEFAULT_FILING_TZ)).date()
+    return at.astimezone(zone).date()
 
 
 def attach_ttm_per_currency(selected_rows: Sequence[dict], summaries: Sequence[PeriodSummary], *,
-                            dictionary: Dictionary, q4_rule: Q4Rule = "ytd9") -> None:
+                            dictionary: Dictionary, q4_rule: Q4Rule = "ytd9",
+                            currencies: Mapping[tuple[date, str], str] | None = None,
+                            tz: str = DEFAULT_FILING_TZ) -> None:
     """TTM metrics on ``summaries`` and their ``restated`` blocks, one currency at a time
     (TASK-62): each series' TTM windows and averages read only rows in that series' currency, so
     no sum, difference or average mixes two currencies. One currency: exactly the TTM of every
     summary on all rows.
 
-    Around a change (Q2): a summary whose window or prior year holds a period published in
-    another currency reads, for those periods, only the same-currency values known on its own
-    publication date (the comparatives its dating filing, or an earlier one, gave); without
-    them, the metrics that need them stay empty. Its prior year then comes from those values.
+    Around a change (Q2): a summary whose window or prior year (``_CROSSING_DAYS``) holds a
+    period published in another currency reads only the rows known on its own publication date
+    (read in ``tz``), its own period's excepted: the comparatives its dating filing, or an
+    earlier one, gave; without them, the metrics that need them stay empty. Its prior year then
+    comes from those values. A known limit: a row is the latest vintage, so a comparative
+    re-filed later with the same value is left out too (the metric is then empty, never wrong).
 
-    ``selected_rows`` are the selection rows before derived quarters (both paths)."""
+    ``selected_rows`` are the selection rows before derived quarters (both paths);
+    ``currencies`` the issuer's published currency per period (``CurrencySplit.currencies``),
+    which says which periods are in another currency (without it: the summaries' currencies)."""
     d = dictionary
     namespaces = sorted({s.ns for s in d.tag_specs().values()})
     targets: dict[str, list[PeriodSummary]] = {}
@@ -499,10 +505,13 @@ def attach_ttm_per_currency(selected_rows: Sequence[dict], summaries: Sequence[P
         if s.restated is not None:
             targets.setdefault(s.restated.currency, []).append(s.restated)
     with_q = with_quarters(selected_rows, d)
+    zone = ZoneInfo(tz)
     for currency, mine in sorted(targets.items()):
         pre = currency_view(selected_rows, currency)
         rows = currency_view(with_q, currency)
-        foreign = {s.period_end for s in summaries if s.period_end and s.currency != currency}
+        foreign = ({end for (end, _), c in currencies.items() if c != currency}
+                   if currencies is not None else
+                   {s.period_end for s in summaries if s.period_end and s.currency != currency})
 
         def run(ttm_on: list[PeriodSummary], rows_c: list[dict], pre_c: list[dict]) -> None:
             covered = {(x.frequency, x.period_end) for x in ttm_on}
@@ -519,9 +528,10 @@ def attach_ttm_per_currency(selected_rows: Sequence[dict], summaries: Sequence[P
         run([s for s in mine if id(s) not in ids], rows, pre)
         for s in crossing:
             def known(r: dict, _s=s) -> bool:
-                return (r["valid_date"] not in foreign or r["valid_date"] == _s.period_end
-                        or _known_on(r) <= _s.publication_date)
-            run([s], [r for r in rows if known(r)], [r for r in pre if known(r)])
+                return r["valid_date"] == _s.period_end or _known_on(r, zone) <= _s.publication_date
+            known_pre = [r for r in selected_rows if known(r)]
+            run([s], currency_view(with_quarters(known_pre, d), currency),
+                currency_view(known_pre, currency))
 
 
 def attach_ttm(facts: dict, summaries: list[PeriodSummary], *, statements: Sequence[dict] = (),
@@ -532,8 +542,10 @@ def attach_ttm(facts: dict, summaries: list[PeriodSummary], *, statements: Seque
     ambiguous quarter has no value and is marked in ``ttm_ambiguous`` (spec 14 §5.3). One
     currency at a time (:func:`attach_ttm_per_currency`)."""
     d = dictionary or load_dictionary()
-    selected = select_for_f1(facts, statements, d).rows
-    attach_ttm_per_currency(selected, summaries, dictionary=d, q4_rule=q4_rule)
+    selected = select_for_f1(facts, statements, d)
+    split = f1_split(selected, with_quarters(selected.rows, d), d)
+    attach_ttm_per_currency(selected.rows, summaries, dictionary=d, q4_rule=q4_rule,
+                            currencies=split.currencies)
 
 
 def f1_coverage(facts: dict, statements: Sequence[dict] = (),
