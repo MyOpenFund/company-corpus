@@ -21,7 +21,19 @@ def _row(accn, filed, sic, form="10-K"):
 def test_filing_sics_keeps_one_valid_code_per_filing():
     rows = [_row("a", "20230101", "6211"), _row("a", "20230101", "6211"),
             _row("b", "20230501", ""), _row("c", "20230601", "0000"), _row("d", "20230701", "62")]
-    assert filing_sics(rows) == {"a": (date(2023, 1, 1), "6211")}
+    assert filing_sics(rows) == {"a": (date(2023, 1, 1), "2023-01-01 17:00:00.0", "6211"),
+                                 "d": (date(2023, 7, 1), "2023-07-01 17:00:00.0", "0062")}
+
+
+def test_a_short_code_is_padded():
+    """Agriculture codes start with 0 (0100): a code written as a number loses it."""
+    assert filing_sics([_row("a", "20230101", "100")])["a"][2] == "0100"
+
+
+def test_same_day_filings_order_by_acceptance_not_accession():
+    early, late = _row("zzz", "20230301", "6211"), _row("aaa", "20230301", "6022")
+    early["accepted"], late["accepted"] = "2023-03-01 09:00:00.0", "2023-03-01 16:00:00.0"
+    assert sic_as_of(filing_sics([early, late]), "x", date(2023, 3, 2)) == ("6022", "earlier")
 
 
 def test_rows_from_before_the_sic_column_give_nothing():
@@ -83,3 +95,25 @@ def test_the_unknown_fallback_leaves_the_sector_unknown(xbrl_fetcher, tmp_path):
 def test_an_invalid_fallback_is_refused(tmp_path):
     with pytest.raises(ValueError, match="f1_sic_fallback"):
         Config(data_dir=tmp_path, f1_sic_fallback="latest")
+
+
+def test_a_restated_block_takes_the_sic_of_its_own_first_filing(config):
+    """TASK-62's restated block is dated by the first filing carrying the restated figures: its
+    sector is that filing's, and its F1 rows say so."""
+    from company_corpus.financials import PeriodSummary, normalized_rows
+
+    def summary(accn, day, currency):
+        return PeriodSummary(period_end=date(2023, 9, 30), frequency="annual", publication_date=day,
+                             sec_form="10-K", accession=accn, company="A", company_current="A",
+                             values={"revenue": {"value": 100, "unit": currency, "label": "Revenue"}},
+                             currency=currency, sic="9999", debt_rule="concepts")
+
+    s = summary("acc-fy23", date(2023, 11, 1), "GBP")
+    s.restated = summary("acc-fy24", date(2024, 11, 1), "USD")
+    src = EdgarXBRL(fetcher=None, config=config)
+    rows = [_row("acc-fy23", "20231101", "3571"), _row("acc-fy24", "20241101", "6022")]
+    src._point_in_time_sic([s], rows, current="9999")
+    assert (s.sic, s.restated.sic, s.restated.is_financial) == ("3571", "6022", True)
+    out = normalized_rows("320193", s)
+    assert {(r["kind"], r["sic"], r["is_financial"]) for r in out} >= {
+        ("reported", "3571", False), ("restated", "6022", True)}

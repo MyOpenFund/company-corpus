@@ -285,31 +285,36 @@ def refresh_statements(ciks: Collection[str], *, config: Config, fetcher,
     return report
 
 
-_SIC_CODE = re.compile(r"\d{4}")
+_SIC_CODE = re.compile(r"\d{1,4}")
 
 
-def filing_sics(statements: Iterable[dict]) -> dict[str, tuple[date, str]]:
-    """``{accession: (filing date, SIC)}`` from one issuer's statement rows: the code the SEC held
-    for the filer when it processed each filing (sub.txt). Rows written before the ``sic`` column
-    was kept, an empty code, or one that is not four digits (or ``0000``) give nothing."""
-    out: dict[str, tuple[date, str]] = {}
+def filing_sics(statements: Iterable[dict]) -> dict[str, tuple[date, str, str]]:
+    """``{accession: (filing date, acceptance, SIC)}`` from one issuer's statement rows: the
+    filer's code in the quarterly dataset that holds each filing (sub.txt). Rows written before the
+    ``sic`` column was kept, an empty code, or one that is not 1-4 digits (or ``0000``) give
+    nothing; a shorter code is padded (``100`` is ``0100``, agriculture)."""
+    out: dict[str, tuple[date, str, str]] = {}
     for r in statements:
         code, day = str(r.get("sic") or "").strip(), _day(r.get("filed") or "")
-        if day is None or not _SIC_CODE.fullmatch(code) or code == "0000":
+        if day is None or not _SIC_CODE.fullmatch(code):
             continue
-        out.setdefault(r["accn"], (day, code))
+        code = code.zfill(4)
+        if code == "0000":
+            continue
+        out.setdefault(r["accn"], (day, str(r.get("accepted") or ""), code))
     return out
 
 
-def sic_as_of(sics: Mapping[str, tuple[date, str]], accession: str | None,
+def sic_as_of(sics: Mapping[str, tuple[date, str, str]], accession: str | None,
               day: date | None) -> tuple[str | None, str]:
     """The SIC as of a filing, point in time, and where it came from: that filing's own code
     (``filing``); else the code of the latest of the issuer's bulk filings filed on or before
-    ``day`` (``earlier``); else ``(None, "none")``: a later code is never used."""
+    ``day``, by filing date then acceptance time (``earlier``); else ``(None, "none")``: a later
+    code is never used."""
     if accession in sics:
-        return sics[accession][1], "filing"
+        return sics[accession][2], "filing"
     if day is not None:
-        known = [(d, accn, code) for accn, (d, code) in sics.items() if d <= day]
+        known = [(d, accepted, code) for d, accepted, code in sics.values() if d <= day]
         if known:
             return max(known)[2], "earlier"
     return None, "none"

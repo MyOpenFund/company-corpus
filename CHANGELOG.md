@@ -6,9 +6,10 @@
   is the SIC of the filing that dates it, from `sub.txt` (kept on every statements row as `sic`),
   else of the issuer's latest earlier bulk filing; never a later code.
   `Config.f1_sic_fallback` (`current`, the default and the earlier behaviour, or `unknown`) for
-  periods with neither. **F1 values change** for issuers whose SIC changed (9% of a five-year
-  sample, 55 of 5,054 crossing the financial range): run `statements --write` to rebuild the
-  statements files, then regenerate F1.
+  periods with neither; a restated block takes the code of its own first filing. **F1 values
+  change** for issuers whose SIC changed (9% of a five-year sample, 55 of 5,054 crossing the
+  financial range): run `statements --write` over the F1 run's issuers to rebuild their statements
+  files, then regenerate F1 (docs/FINANCIALS.md § Financial-sector flagging).
 - **`sic` for `entity_observations`** (TASK-6), ready for the store contract's next MINOR:
   filled only when the installed contract declares a `sic` column, so today's batches are
   unchanged. Stated as of the submissions archive's fetch day (EDGAR gives the current code

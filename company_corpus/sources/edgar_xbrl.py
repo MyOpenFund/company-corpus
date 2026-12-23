@@ -84,10 +84,12 @@ class EdgarXBRL(Source):
 
     def _point_in_time_sic(self, summaries, statements, *, current) -> None:
         """Each summary's SIC as of the filing that dates it (TASK-178, ``sic_as_of``), before
-        the TTM and the sector flags read it; else ``Config.f1_sic_fallback``. Counted per
-        source: ``sic:filing``, ``sic:earlier``, ``sic:current_fallback``, ``sic:unknown``."""
+        the TTM and the sector flags read it; else ``Config.f1_sic_fallback``. A restated block
+        (TASK-62) takes the code as of its own first filing. Counted per block: ``sic:filing``,
+        ``sic:earlier``, ``sic:current_fallback``, ``sic:unknown``."""
         sics = filing_sics(statements)
-        for s in summaries:
+        blocks = [x for s in summaries for x in (s, s.restated) if x is not None]
+        for s in blocks:   # a restated block (TASK-62) has its own first filing and date
             code, how = sic_as_of(sics, s.accession, s.publication_date)
             if code is None and self.config.f1_sic_fallback == "current":
                 code, how = current, "current_fallback"
