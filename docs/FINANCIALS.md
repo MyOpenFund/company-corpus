@@ -116,23 +116,22 @@ Figures of different meanings are different concepts: `payables` and `payables_a
 NCI-inclusive figure lives in `equity_total`, so ROE and book value never divide parent income by
 parent+NCI equity.
 
-**IFRS same-meaning tags (TASK-63, dictionary 3.1.0).** Two IFRS tags whose US-GAAP twins the
-US table already takes:
+**IFRS capex and cfo additions (TASK-63, dictionary 3.1.0; awaiting the owner's decision).**
 - `capex` takes
   `PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets`
-  after the PP&E-only line (like `PaymentsToAcquireProductiveAssets`);
-- `cfo` takes `CashFlowsFromUsedInOperatingActivitiesContinuingOperations` after the total (like
-  `NetCashProvidedByUsedInOperatingActivitiesContinuingOperations`).
-
- On the chantier 10 blind set (47 STOXX 600 issuers, truth read in the
-filings), 25 empty values become right within 1%, 2 differ from the reader (Telefónica capex: the
-reader took a net line under a company tag; the standard tag carries the gross payments), nothing
-else moves, no summary is re-dated. Held back for Marc, as they change a concept's meaning or its
-dating: `ProfitLoss` for `net_income`, `Equity` for `equity` (both include NCI),
-`RevenueFromSaleOfGoods` (goods only), continuing-operations EPS, Shell's other-long-term-assets
-capex tag, and `RevenueFromContractsWithCustomers` (same meaning as the US twin, but a chain tag
-dates a period wherever it is filed: JBS FY2024 would be dated by a 6-K figure the selection never
-uses, four months before the 20-F).
+  after the PP&E-only line. It is broader than `PaymentsToAcquireProductiveAssets` (it also covers
+  investment property and other non-current assets).
+- `cfo` takes `CashFlowsFromUsedInOperatingActivitiesContinuingOperations` after the total.
+- The chain order decides only within one filing and statement tier: a second tag on the face, or
+  in a later filing, beats the first in a note or an earlier filing. Prudential H1 2018 `cfo` goes
+  from -731 m (the total, 2018 6-K) to 980 m (continuing operations, re-presented in the 2019 6-K
+  after the M&G demerger), and a series can mix the two.
+- Measured on the chantier 10 blind set (47 STOXX 600 issuers): 25 empty truth values become right
+  within 1%, 2 differ from the reader (Telefónica capex: a net face line under a company tag
+  against the standard tag's gross payments). Across all 851 summaries: about 240 values added
+  (older periods), 1 value changed (Prudential H1 2018), 22 summaries newly flagged `conflict`
+  where both tags are filed with different values (Unilever, SAP, Sanofi, Novartis, Eni `cfo`;
+  BAT `capex`), no summary re-dated.
 
 Of the 48 concepts reviewed for US GAAP, 41 are reviewed in the `ifrs_full` table (as reviewed on
 NatWest, AstraZeneca and JBS) and 7 are absent from it or `not_reviewed` there (`short_term_debt` is
