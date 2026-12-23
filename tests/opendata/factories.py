@@ -25,12 +25,16 @@ def filings_block(filings) -> dict:
     }
 
 
+_NO_SIC = object()
+
+
 def submissions_main(cik="0000000042", *, name="ACME CORP", tickers=("ACME",), former=(),
-                     filings=(), files=(), foreign_code=None) -> dict:
-    """filings: see `filings_block`; former: (name, from, to)."""
+                     filings=(), files=(), foreign_code=None, sic=_NO_SIC) -> dict:
+    """filings: see `filings_block`; former: (name, from, to); sic: the raw ``sic`` field (left
+    out when not given, as in the payloads written before ``sic`` was read)."""
     business = ({"isForeignLocation": 1, "countryCode": foreign_code, "stateOrCountry": foreign_code}
                 if foreign_code else {"isForeignLocation": 0, "stateOrCountry": "WA"})
-    return {
+    main = {
         "cik": str(int(cik)), "name": name, "tickers": list(tickers),
         "formerNames": [{"name": n, "from": f, "to": t} for n, f, t in former],
         "addresses": {"business": business, "mailing": business},
@@ -39,6 +43,9 @@ def submissions_main(cik="0000000042", *, name="ACME CORP", tickers=("ACME",), f
             "files": [{"name": n} for n in files],
         },
     }
+    if sic is not _NO_SIC:
+        main["sic"] = sic
+    return main
 
 
 def write_archive(config: Config, cik: str, main: dict, *, pages: dict | None = None,

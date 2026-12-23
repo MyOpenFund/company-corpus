@@ -8,9 +8,18 @@ Each refresh, explicit or automatic, adds identity rows at a new ``valid_date`` 
 refresh per periodic filing; each adds one row per ticker and, for issuers without former
 names, a CIK row): ``entity_observations`` is not one row per identifier, and
 ``entity_attributes`` collapses them.
+
+``sic`` (TASK-6, with ``with_sic``, once the store's contract has the column): the submissions
+JSON gives the issuer's CURRENT SIC code only, so it is stated as of the archive's fetch day and
+never on an earlier row. When the current name dates from before the fetch (an issuer with former
+names), one more CIK row at the fetch day carries it, with the same name and country. A code that
+is not four digits, or ``0000``, is no code (``sic_malformed``); an empty one is ``sic_missing``
+(funds and trusts); with a current name dated after the fetch (bad data) no row can carry it
+(``sic_undatable``). A SIC change shows as a new observation at the next fetch.
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -19,6 +28,8 @@ from datetime import date
 from .submissions import SubmissionsArchive
 
 SOURCE_CODE = "sec"
+#: A SIC code as EDGAR assigns it: four digits; ``0000`` is no code.
+_SIC = re.compile(r"\d{4}")
 
 
 @dataclass
@@ -53,8 +64,21 @@ def _country(main: dict, codes: Mapping[str, str], counters: Counter) -> str | N
     return iso
 
 
-def identity_rows(archive: SubmissionsArchive, *,
-                  country_codes: Mapping[str, str]) -> IdentityResult:
+def _sic(main: dict, counters: Counter) -> str | None:
+    raw = main.get("sic")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        counters["sic_missing"] += 1
+        return None
+    code = raw.strip() if isinstance(raw, str) else None
+    if code is None or not _SIC.fullmatch(code) or code == "0000":
+        counters["sic_malformed"] += 1
+        return None
+    return code
+
+
+def identity_rows(archive: SubmissionsArchive, *, country_codes: Mapping[str, str],
+                  with_sic: bool = False) -> IdentityResult:
+    """``with_sic``: add the ``sic`` column (see the module doc), for a contract that has it."""
     main, cik, counters = archive.main, archive.cik, Counter()
     known_at = archive.fetched_at
     fetched_day = known_at.date()
@@ -81,11 +105,21 @@ def identity_rows(archive: SubmissionsArchive, *,
                              "country": None, "valid_date": start})
     ends = [end for _, end, _ in formers if end is not None]
     current_from = max(ends) if ends else fetched_day
-    put(("cik", current_from), {**base, "id_scheme": "cik", "id_value": cik,
-                                "name": (main.get("name") or "").strip() or None,
-                                "country": _country(main, country_codes, counters),
-                                "valid_date": current_from})
+    current = {**base, "id_scheme": "cik", "id_value": cik,
+               "name": (main.get("name") or "").strip() or None,
+               "country": _country(main, country_codes, counters), "valid_date": current_from}
+    put(("cik", current_from), current)
     for ticker in sorted({str(t).strip() for t in main.get("tickers") or []} - {""}):
         by_key[("ticker", ticker)] = {**base, "id_scheme": "ticker", "id_value": ticker,
                                       "name": None, "country": None, "valid_date": fetched_day}
+    if with_sic:
+        for row in by_key.values():
+            row["sic"] = None
+        sic = _sic(main, counters)
+        if sic is not None and current_from == fetched_day:
+            current["sic"] = sic
+        elif sic is not None and current_from > fetched_day:
+            counters["sic_undatable"] += 1    # a current name dated after the fetch: no day to vouch for
+        elif sic is not None:  # the current name is older than what the fetch can vouch for
+            by_key[("cik", fetched_day)] = {**current, "valid_date": fetched_day, "sic": sic}
     return IdentityResult(rows=list(by_key.values()), counters=counters)

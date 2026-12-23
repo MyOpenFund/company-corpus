@@ -24,7 +24,7 @@ from datetime import date, datetime
 import pyarrow as pa
 
 from ..config import Config, normalize_cik
-from ..opendata.batches import contract_table, contracts_api, issuer_rows
+from ..opendata.batches import contract_table, contracts_api, has_column, issuer_rows
 from ..sources.edgar_xbrl import COMPANYFACTS_URL
 from .filings import FilingRef, fetch_submissions, list_filings
 from .positions import filing_positions
@@ -72,7 +72,7 @@ def issuer_tables(cik: str, sec: SecGet, *, config: Config, now: datetime,
     statements = _positions(archive, sec, forms=positions_forms, period_from=positions_from,
                             period_to=positions_to, counters=counters)
     rows = issuer_rows(cik, archive, facts, statements, manifest_doc_ids=set(), config=config,
-                       now=now)
+                       now=now, with_sic=has_column(mod.ENTITY_OBSERVATIONS, "sic"))
     counters.update(rows.counters)
     newest = list_filings(archive, forms=None, period_from=None, period_to=None)
     t = {contract.table_name: contract_table(mod, contract, contract_rows)

@@ -95,6 +95,11 @@ def _store_api() -> SimpleNamespace:
     return mod
 
 
+def has_column(contract, name: str) -> bool:
+    """Whether the installed contract declares ``name`` (a column a later MINOR adds)."""
+    return any(c.name == name for c in contract.columns)
+
+
 def contract_table(mod, contract, rows: list[dict]):
     """One contract's Arrow table from its rows, typed by the contract's own schema."""
     return mod.pa.Table.from_pylist(rows, schema=contract.schema)
@@ -115,11 +120,13 @@ class IssuerRows:
 
 
 def issuer_rows(cik: str, archive, facts: dict, statements: list[dict], *,
-                manifest_doc_ids, config: Config, now: datetime) -> IssuerRows:
+                manifest_doc_ids, config: Config, now: datetime,
+                with_sic: bool = False) -> IssuerRows:
     """The ``entity_observations``, ``fundamentals``, ``filings`` and ``filing_statements`` rows of
-    one issuer. Shared by ``store-batches`` and the live (no-store) mode, so both compute alike."""
+    one issuer. Shared by ``store-batches`` and the live (no-store) mode, so both compute alike.
+    ``with_sic``: the installed ``entity_observations`` contract has a ``sic`` column (TASK-6)."""
     acceptance = acceptance_times(archive)
-    ident = identity_rows(archive, country_codes=config.edgar_country_codes)
+    ident = identity_rows(archive, country_codes=config.edgar_country_codes, with_sic=with_sic)
     fund = fundamentals_rows(cik, facts, acceptance=acceptance,
                              manifest_doc_ids=manifest_doc_ids, config=config, now=now)
     placed = statement_rows(cik, statements, acceptance=acceptance,
@@ -306,7 +313,8 @@ def _issuer(out: IssuerOutcome, mod, *, config, storage, landing, write, offline
     if statements is None:
         out.counters["statements_missing"] += 1
     rows = issuer_rows(out.cik, archive, facts, statements or [],
-                       manifest_doc_ids=manifest_doc_ids, config=config, now=now)
+                       manifest_doc_ids=manifest_doc_ids, config=config, now=now,
+                       with_sic=has_column(mod.ENTITY_OBSERVATIONS, "sic"))
     out.counters.update(rows.counters)
     _coverage(out, mod, rows.fundamentals, rows.statements)
     facts_rel = str(facts_path.relative_to(config.data_dir))

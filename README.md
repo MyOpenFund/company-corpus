@@ -287,6 +287,14 @@ one refresh per periodic filing; each adds one row per ticker and, for issuers w
 names, a CIK row. `entity_observations` is therefore not one row per identifier;
 `entity_attributes` collapses them.
 
+`sic` (SEC SIC code, from the submissions archive) is filled only when the installed
+open-data-store `entity_observations` contract declares that column (a later MINOR); with
+today's 1.0.0 the batches are unchanged. The submissions JSON gives the current code only, so
+`sic` is stated as of the archive's fetch day, never on an earlier row: an issuer whose current
+name dates from before the fetch gets one more CIK row at the fetch day carrying it. An empty
+code (funds, trusts) counts `sic_missing`; one that is not four digits, or `0000`, counts
+`sic_malformed`; a SIC change shows as a new observation at the next refresh.
+
 `--offline --write` with a stale archive publishes the fallback vintage, and those rows
 stay in the append-only store.
 
