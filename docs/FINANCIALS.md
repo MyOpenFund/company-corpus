@@ -93,7 +93,7 @@ adds the restated rows, kinds `restated_concept` and `restated_metric`). Migrati
 
 ## Curated concepts
 
-The curated line items are data, in two levels (dictionary version 3.0.0):
+The curated line items are data, in two levels (dictionary version 3.1.0):
 `company_corpus/concepts/concepts.json` holds the meaning of each concept (label, statement,
 instant, `kind` = `money`, `money/shares` or `shares`, `filed_before_period_end`, and the global
 tolerances), and one table per
@@ -115,6 +115,23 @@ Figures of different meanings are different concepts: `payables` and `payables_a
 `long_term_debt_incl_current` and `debt_total`. `equity` is **parent-only**; the
 NCI-inclusive figure lives in `equity_total`, so ROE and book value never divide parent income by
 parent+NCI equity.
+
+**IFRS capex and cfo additions (TASK-63, dictionary 3.1.0; awaiting the owner's decision).**
+- `capex` takes
+  `PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets`
+  after the PP&E-only line. It is broader than `PaymentsToAcquireProductiveAssets` (it also covers
+  investment property and other non-current assets).
+- `cfo` takes `CashFlowsFromUsedInOperatingActivitiesContinuingOperations` after the total.
+- The chain order decides only within one filing and statement tier: a second tag on the face, or
+  in a later filing, beats the first in a note or an earlier filing. Prudential H1 2018 `cfo` goes
+  from -731 m (the total, 2018 6-K) to 980 m (continuing operations, re-presented in the 2019 6-K
+  after the M&G demerger), and a series can mix the two.
+- Measured on the chantier 10 blind set (47 STOXX 600 issuers): 25 empty truth values become right
+  within 1%, 2 differ from the reader (Telefónica capex: a net face line under a company tag
+  against the standard tag's gross payments). Across all 851 summaries: about 240 values added
+  (older periods), 1 value changed (Prudential H1 2018), 22 summaries newly flagged `conflict`
+  where both tags are filed with different values (Unilever, SAP, Sanofi, Novartis, Eni `cfo`;
+  BAT `capex`), no summary re-dated.
 
 Of the 48 concepts reviewed for US GAAP, 41 are reviewed in the `ifrs_full` table (as reviewed on
 NatWest, AstraZeneca and JBS) and 7 are absent from it or `not_reviewed` there (`short_term_debt` is

@@ -187,3 +187,83 @@ def test_the_ifrs_table_changes_no_us_selection(name):
         return r["concept"], r["valid_date"], r["frequency"], r["basis"]
 
     assert sorted(both.rows, key=key) == sorted(alone.rows, key=key)
+
+
+# TASK-63: IFRS tags of the same meaning as tags the US-GAAP table already takes (chantier 10 blind
+# check: 25 of its 79 empties). Tags that would change a concept's meaning stay out (on the card).
+def test_the_same_meaning_ifrs_tags_are_mapped_and_the_others_are_not():
+    ifrs = load_dictionary().table("ifrs-full").entries
+    assert ifrs["revenue"].statement_only_tags == ("ifrs-full:Revenue",)
+    assert ifrs["cfo"].tags == ("ifrs-full:CashFlowsFromUsedInOperatingActivities",
+                                "ifrs-full:CashFlowsFromUsedInOperatingActivitiesContinuingOperations")
+    assert ifrs["capex"].tags == (
+        "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+        "ifrs-full:PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwill"
+        "InvestmentPropertyAndOtherNoncurrentAssets")
+    # RevenueFromContractsWithCustomers has the US-GAAP twin's meaning, but a chain tag dates a
+    # period wherever it is filed: JBS's 6-K of 2025-11-13 carries a FY2024 figure the selection
+    # never uses (not on its income statement), and FY2024 would be dated four months before the
+    # 20-F that publishes its values. Held back for Marc (TASK-63 card).
+    assert "ifrs-full:RevenueFromContractsWithCustomers" not in ifrs["revenue"].all_tags
+    held_back = {"net_income": "ProfitLoss", "equity": "Equity", "revenue": "RevenueFromSaleOfGoods",
+                 "eps_diluted": "DilutedEarningsLossPerShareFromContinuingOperations",
+                 "capex": "PurchaseOfOtherLongtermAssetsClassifiedAsInvestingActivities"}
+    for concept, tag in held_back.items():
+        assert f"ifrs-full:{tag}" not in ifrs[concept].all_tags, (concept, tag)
+
+
+def _ifrs_run(facts, positions):
+    from datetime import date, datetime, timezone
+    from decimal import Decimal as D
+
+    import pyarrow as pa
+
+    from company_corpus.concepts.selection import run_selection
+    from company_corpus.concepts.summaries import FACT_SCHEMA, POSITION_SCHEMA
+
+    known = datetime(2026, 3, 1, tzinfo=timezone.utc)
+    rows = [{"entity_scheme": "cik", "entity_value": "1", "original_tag": f"ifrs-full:{tag}",
+             "period_start": date(2025, 1, 1), "frequency": "annual", "basis": "consolidated",
+             "value": D(value), "unit": "USD", "filing_ref": "F", "source_doc_id": None,
+             "known_at": known, "valid_date": date(2025, 12, 31), "source_code": "sec"}
+            for tag, value in facts]
+    pos = [{"entity_scheme": "cik", "entity_value": "1", "filing_ref": "F", "statement": stmt,
+            "tag": tag, "tag_version": "ifrs/2025", "known_at": known} for tag, stmt in positions]
+    return {r["concept"]: r for r in run_selection(pa.Table.from_pylist(rows, schema=FACT_SCHEMA),
+                                                   pa.Table.from_pylist(pos, schema=POSITION_SCHEMA))}
+
+
+def test_operating_cash_flow_prefers_the_total_over_continuing_operations():
+    alone = _ifrs_run([("CashFlowsFromUsedInOperatingActivitiesContinuingOperations", 2450)],
+                      [("CashFlowsFromUsedInOperatingActivitiesContinuingOperations", "CF")])
+    assert alone["cfo"]["value"] == 2450
+    both = _ifrs_run([("CashFlowsFromUsedInOperatingActivities", 2500),
+                      ("CashFlowsFromUsedInOperatingActivitiesContinuingOperations", 2450)],
+                     [("CashFlowsFromUsedInOperatingActivities", "CF"),
+                      ("CashFlowsFromUsedInOperatingActivitiesContinuingOperations", "CF")])
+    assert both["cfo"]["value"] == 2500
+
+
+def test_capex_takes_the_combined_purchase_line_when_ppe_alone_is_not_filed():
+    combined = ("PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwill"
+                "InvestmentPropertyAndOtherNoncurrentAssets")
+    alone = _ifrs_run([(combined, 12335)], [(combined, "CF")])
+    assert alone["capex"]["value"] == 12335
+    both = _ifrs_run([("PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", 11000),
+                      (combined, 12335)],
+                     [("PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "CF"),
+                      (combined, "CF")])
+    assert both["capex"]["value"] == 11000            # the PP&E-only line first, as in US GAAP
+
+
+def test_rio_tinto_capex_is_its_combined_purchase_line():
+    """FY2025 20-F (trimmed real data): 'Purchases of property, plant and equipment and intangible
+    assets' 12,335 m on the cash flow statement, no PP&E-only line."""
+    r = pick(selected("rio_tinto"), "capex", "2025-12-31", "annual")
+    assert millions(r) == 12335 and r["location"] == "statement"
+
+
+def test_prudential_cfo_is_its_continuing_operations_total():
+    """FY2025 20-F (trimmed real data): only the continuing-operations total is filed, 2,450 m."""
+    r = pick(selected("prudential"), "cfo", "2025-12-31", "annual")
+    assert millions(r) == 2450 and r["original_tag"].endswith("ContinuingOperations")
