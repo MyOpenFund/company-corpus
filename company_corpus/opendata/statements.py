@@ -37,8 +37,8 @@ FIRST_QUARTER = (2009, 1)
 #: any dictionary concept, and a parenthetical row (``inpth`` = 1) is not the statement itself.
 KEPT_STATEMENTS = ("BS", "IS", "CF")
 _SUB_COLUMNS = ("adsh", "cik", "form", "period", "filed", "accepted")
-#: sub.txt columns read when present: ``sic`` is the SIC code the SEC held for the filer when it
-#: processed that filing (TASK-178); a file without it gives "".
+#: sub.txt columns read when present: ``sic`` is the filer's SIC code in the quarterly dataset
+#: that holds the filing (TASK-178); a file without it gives "".
 _SUB_OPTIONAL = ("sic",)
 _PRE_COLUMNS = ("adsh", "report", "line", "stmt", "inpth", "tag", "version", "plabel")
 _CHUNK = 1024 * 1024

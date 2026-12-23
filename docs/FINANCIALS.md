@@ -348,10 +348,11 @@ more of them changed SIC (9%), and 55 moved in or out of 6000–6499 (Jefferies 
 
 Statements files written before this change have no `sic`. Rebuild them with
 `statements --write` over the same `--ciks` / `--universe` as the F1 run (it rebuilds the issuers
-passed from the archived quarters; it also asks for any recent quarter not on disk, and with
+passed from the archived quarters; it also asks for any quarter since 2009q1 not on disk, and with
 `statements_keep_archives` off it downloads every quarter again), then regenerate F1. Without that
-step the pipeline's `refresh_statements` adds `sic` to an issuer's file at the next new quarter,
-and its F1 sector flags change then. The rebuilt files also change the statements hash that
+step, and with `statements_keep_archives` on and the archive set up, the pipeline's
+`refresh_statements` adds `sic` to an issuer's file at the next new quarter, and its F1 sector
+flags change then; with it off, F1 stays on `sic:current_fallback` until the rebuild. The rebuilt files also change the statements hash that
 `store-batches` records in its inputs.
 
 ## Derived quarters
