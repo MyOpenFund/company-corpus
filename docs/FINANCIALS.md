@@ -62,15 +62,21 @@ mixed, and nothing is converted:
   never sit under a 2023 date). A period the filer never restated has none; a value the filer
   did not restate is absent from it.
 - **Ratios and TTM** are computed inside one currency: TTM windows, sums, differences and
-  prior-year averages read only that currency's rows. The first year after a change averages
-  with the filer's own same-currency comparative of the prior year (the prior-year balances the
-  dating filing reports in its currency); without one, the average-based ratios are empty.
+  prior-year averages read only that currency's rows. Around a change, a summary whose window or
+  prior year holds a period published in the other currency reads, for those periods, only the
+  same-currency values known on its own publication date: the comparatives its dating filing (or
+  an earlier one) gave. The first year after a change thus averages with the filer's own
+  comparative of the prior year; without one, the average-based ratios and the TTM that needs
+  them are empty. A restated block is dated by its first filing with flows in that currency
+  (balances only when it has no flow), like any summary.
 - **Derived quarters** pair inputs of one unit, and a quarter in each currency is derived from
   inputs in that currency; a quarter first published in another currency than a half-year ending
   the same day never hides that half-year.
 - **Guard**: a filing whose currency differs from the filings before and after it (EUR, USD,
   EUR) is taken for a convenience translation that won its own vote: its currency is not used to
-  publish a period (`hold_back_isolated` in `concepts/currency.py`).
+  publish a period (`HOLD_BACK_ISOLATED` in `concepts/currency.py`, on; no such filing on the
+  673-issuer corpus). A period's balances are in its own currency: a half-year and a quarter
+  ending the same day in two currencies each get their own.
 
 The selection SQL keeps one row per concept, period **and unit** (the restatement flag compares
 vintages of one unit only), so the `fundamentals_concepts` Recipe may return several rows for one

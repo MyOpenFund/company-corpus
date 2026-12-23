@@ -30,7 +30,7 @@ is not used to publish a period, the next filing's is.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timezone
 
@@ -71,10 +71,26 @@ def _held_back(filing_order: Sequence[tuple[object, str, str]]) -> set[str]:
     return out
 
 
+#: The guard's switch (spec § guard against a mis-voted filing), on for both paths. Measured on
+#: the 673-issuer corpus and 90 foreign filers (2026-12-23): no such filing, so it changes nothing
+#: there today; it stays on so that a convenience translation winning one filing's vote cannot
+#: flip a period's currency.
+HOLD_BACK_ISOLATED = True
+
+
+def dated_periods(evidence: Mapping[tuple[date, str], Sequence[Evidence]]) -> set[tuple[date, str]]:
+    """The duration periods a filing dates (some money evidence for their flows or balances)."""
+    out = set()
+    for (end, freq), items in evidence.items():
+        if items and freq != "instant":
+            out.add((end, freq))
+    return out
+
+
 def period_currencies(periods: Iterable[tuple[date, str]],
                       evidence: Mapping[tuple[date, str], Sequence[Evidence]],
                       rows: Sequence[dict] = (), *,
-                      hold_back_isolated: bool = True) -> dict[tuple[date, str], str]:
+                      hold_back_isolated: bool = HOLD_BACK_ISOLATED) -> dict[tuple[date, str], str]:
     """``(end, frequency)`` -> published currency, for the duration ``periods``.
 
     ``evidence[(end, frequency)]`` holds the money filed for the period's flows once it had
@@ -148,9 +164,16 @@ class CurrencySplit:
     restated: list[dict]                       # only periods published in another currency
     # (end, frequency) -> concepts with a value in another currency but none in the published one
     dropped: dict[tuple[date, str], tuple[str, ...]] = field(default_factory=dict)
+    # (date, currency or None) -> concept -> its instant row: a period takes the balances of its
+    # own currency, whatever currency another period ending that day was published in
+    instants: dict[tuple[date, str | None], dict[str, dict]] = field(default_factory=dict)
 
     def currency_of(self, end: date, frequency: str) -> str | None:
         return self.currencies.get((end, frequency))
+
+    def instants_in(self, end: date, currency: str | None) -> dict[str, dict]:
+        """The balances dated ``end`` in ``currency``, plus those without a currency."""
+        return {**self.instants.get((end, None), {}), **self.instants.get((end, currency), {})}
 
 
 def currency_view(rows: Iterable[dict], currency: str) -> list[dict]:
@@ -159,11 +182,16 @@ def currency_view(rows: Iterable[dict], currency: str) -> list[dict]:
     return [r for r in rows if row_currency(r.get("unit")) in (None, currency)]
 
 
-def split_by_currency(rows: Sequence[dict], currencies: Mapping[tuple[date, str], str]
-                      ) -> CurrencySplit:
-    """Split the selection ``rows`` (derived quarters included) by the published currencies."""
+def split_by_currency(rows: Sequence[dict], currencies: Mapping[tuple[date, str], str], *,
+                      dated: Collection[tuple[date, str]] | None = None) -> CurrencySplit:
+    """Split the selection ``rows`` (derived quarters included) by the published currencies.
+
+    ``dated``: the periods a filing dates (with evidence); when given and not empty, only they
+    decide the latest currency, so a period known only from its rows (a dividend declared before
+    its period ended) never does."""
     currencies = dict(currencies)
-    latest = latest_currency(currencies)
+    latest = latest_currency({k: v for k, v in currencies.items() if k in dated}
+                             if dated else currencies) or latest_currency(currencies)
     at_instant = _instant_currency(currencies)
 
     def published_currency(r: dict) -> str | None:
@@ -172,6 +200,7 @@ def split_by_currency(rows: Sequence[dict], currencies: Mapping[tuple[date, str]
         return currencies.get((r["valid_date"], r["frequency"]), latest)
 
     published, restated = [], []
+    instants: dict[tuple[date, str | None], dict[str, dict]] = {}
     # (end, frequency) -> concept -> the currencies it has a value in, for that period
     seen: dict[tuple[date, str], dict[str, set[str]]] = {}
     ends: dict[date, list[tuple[date, str]]] = {}
@@ -180,6 +209,8 @@ def split_by_currency(rows: Sequence[dict], currencies: Mapping[tuple[date, str]
     for r in rows:
         cur = row_currency(r.get("unit"))
         pub = published_currency(r)
+        if r["frequency"] == "instant":
+            instants.setdefault((r["valid_date"], cur), {})[r["concept"]] = r
         if cur is None:
             published.append(r)
             if pub is not None and pub != latest:
@@ -197,15 +228,10 @@ def split_by_currency(rows: Sequence[dict], currencies: Mapping[tuple[date, str]
     for key, concepts in seen.items():
         if key not in currencies:
             continue
-        missing = []
-        for concept, units in concepts.items():
-            # an instant concept is published in its date's currency, a flow in its period's
-            wanted = {currencies[key], at_instant.get(key[0], latest)}
-            if not units & wanted:
-                missing.append(concept)
+        missing = sorted(c for c, units in concepts.items() if currencies[key] not in units)
         if missing:
-            dropped[key] = tuple(sorted(missing))
-    return CurrencySplit(currencies, latest, published, restated, dropped)
+            dropped[key] = tuple(missing)
+    return CurrencySplit(currencies, latest, published, restated, dropped, instants)
 
 
 def hiding_rows(rows: Iterable[dict], currencies: Mapping[tuple[date, str], str]) -> list[dict]:

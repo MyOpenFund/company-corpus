@@ -276,7 +276,9 @@ def test_diageo_restated_years_hold_only_what_the_filer_restated():
     y = _diageo()
     r23 = y[2023].restated
     assert r23.currency == "USD" and money(r23, "assets") == (44883 * 10**6, "USD")
-    assert r23.publication_date.year == 2024     # the first filing with USD figures, not 2023
+    # dated by the first filing with its USD flows (the FY2024 20-F), not by the H1 6-K of
+    # 2024-01-30 that only repeats the June balance sheet in USD
+    assert (r23.publication_date, r23.accession) == (date(2024, 8, 1), "0000835403-24-000029")
     r21 = y[2021].restated
     assert {k for k, v in r21.values.items() if v["unit"] == "USD"} == {"equity_total"}
     assert y[2020].restated is None
@@ -328,6 +330,11 @@ def test_a_half_year_hidden_only_by_a_restated_quarter_stays():
     out = both(facts)
     h1 = out[(2022, "semi-annual")]
     assert h1.currency == "EUR" and money(h1, "revenue") == (4, "EUR")
+    assert money(h1, "assets") == (50, "EUR")
+    # the USD quarter ending that day is a summary of its own, in USD only: never the EUR balances
+    q2 = out[(date(2022, 6, 30), "quarterly")]
+    assert q2.currency == "USD" and "assets" not in q2.values
+    assert {v["unit"] for v in q2.values.values()} <= {"USD", "USD/shares", "shares"}
 
 
 def test_a_derived_q4_across_the_change_is_dated_in_its_own_currency():
@@ -363,3 +370,65 @@ def test_the_store_path_without_vintages_splits_the_same_way():
     out = {s.period_end.year: s for s in summaries_from_rows(rows, company="T")}
     assert out[2022].currency == "EUR" and money(out[2022], "assets") == (50, "EUR")
     assert money(out[2022].restated, "assets") == (60, "USD") and out[2023].restated is None
+
+
+def _quarterly_change():
+    """EUR 10-Qs through Q3 2022 (with 9M), the FY2022 10-K in USD (2023-03-01), then USD 10-Qs
+    whose comparatives give 2022 quarters and the 9M 2022 in USD later."""
+    def q(u, v, s, e, a, f, form="10-Q"):
+        return {**_flow(u, v, s, e, a, f, form),
+                **_flow(u, v // 4 or 1, s, e, a, f, form,
+                        tag="ifrs-full:ProfitLossAttributableToOwnersOfParent")}
+    return _merge(
+        q("EUR", 10, "2022-01-01", "2022-03-31", "0000000001-22-000003", "2022-05-01"),
+        q("EUR", 11, "2022-04-01", "2022-06-30", "0000000001-22-000006", "2022-08-01"),
+        q("EUR", 12, "2022-07-01", "2022-09-30", "0000000001-22-000009", "2022-11-01"),
+        q("EUR", 33, "2022-01-01", "2022-09-30", "0000000001-22-000009", "2022-11-01"),
+        q("USD", 44, "2022-01-01", "2022-12-31", "0000000001-23-000001", "2023-03-01", "10-K"),
+        q("USD", 13, "2023-01-01", "2023-03-31", "0000000001-23-000003", "2023-05-01"),
+        q("USD", 12, "2022-04-01", "2022-06-30", "0000000001-23-000006", "2023-08-01"),
+        q("USD", 13, "2022-07-01", "2022-09-30", "0000000001-23-000009", "2023-11-01"),
+        q("USD", 36, "2022-01-01", "2022-09-30", "0000000001-23-000009", "2023-11-01"))
+
+
+def test_a_derived_quarter_is_dated_by_both_inputs_even_across_series():
+    """Q4 2022 = FY (USD, 2023-03-01) - 9M: the USD 9M is first filed 2023-11-01, so the USD Q4
+    is not public before then (the EUR 9M sits in the other series and pairs with nothing)."""
+    q4 = both(_quarterly_change())[(date(2022, 12, 31), "quarterly")]
+    assert q4.currency == "USD" and money(q4, "revenue") == (8, "USD")
+    assert (q4.publication_date, q4.accession) == (date(2023, 11, 1), "0000000001-23-000009")
+
+
+def test_ttm_after_a_change_reads_only_comparatives_known_on_the_day():
+    """Q1 2023 (USD, published 2023-05-01): the USD Q2/Q3 2022 comparatives come only in
+    August and November 2023, so its TTM has no value; the EUR quarters never mix in."""
+    q1 = both(_quarterly_change())[(date(2023, 3, 31), "quarterly")]
+    assert q1.currency == "USD" and q1.ttm.get("net_margin_ttm", {}).get("value") is None
+
+
+def test_the_view_keeps_derived_quarters_around_a_change():
+    from company_corpus.concepts.currency import row_currency
+    from company_corpus.concepts.view import KIND_CONCEPT, KIND_RESTATED_CONCEPT, fundamentals_rows
+
+    facts = _quarterly_change()
+    vint = producer_rows("0000000001", facts, acceptance={}, manifest_doc_ids=(), config=Config(),
+                         now=NOW).rows
+    pos = positions_table(_statements(facts)).to_pylist()
+    for p in pos:
+        p["entity_value"] = "0000000001"
+    rows = run_selection(pa.Table.from_pylist(vint), pa.Table.from_pylist(pos, schema=POSITION_SCHEMA))
+    summaries = summaries_from_rows(rows, company="T", vintages=vint)
+    by = {(s.period_end, s.frequency): s for s in summaries}
+    view = fundamentals_rows(rows, summaries, include_restated=True)
+    q4 = [r for r in view if r["kind"] == KIND_CONCEPT and r["concept"] == "revenue"
+          and r["valid_date"] == date(2022, 12, 31) and r["frequency"] == "quarterly"]
+    assert [(r["value"], r["unit"]) for r in q4] == [(8, "USD")]
+    assert by[(date(2022, 12, 31), "quarterly")].currency == "USD"
+    for r in view:
+        if r["kind"] == KIND_CONCEPT and r["frequency"] not in ("instant",):
+            s = by.get((r["valid_date"], r["frequency"].replace("semiannual", "semi-annual")))
+            if s is not None and row_currency(r["unit"]):
+                assert row_currency(r["unit"]) == s.currency, r
+    q1 = [r for r in view if r["kind"] == KIND_RESTATED_CONCEPT and r["concept"] == "revenue"
+          and r["valid_date"] == date(2022, 6, 30)]
+    assert [(r["value"], r["unit"]) for r in q1] == [(12, "USD")]

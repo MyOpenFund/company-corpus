@@ -92,3 +92,23 @@ def test_a_currency_view_holds_one_currency_and_the_unitless_rows():
             _row("revenue", FY23, "USD", 2, "B", (2024, 8, 1)),
             _row("shares_outstanding", FY23, "shares", 7, "A", (2023, 8, 1), "instant")]
     assert [r["unit"] for r in currency_view(rows, "USD")] == ["USD", "shares"]
+
+
+def test_only_dated_periods_decide_the_latest_currency():
+    """A period known only from its rows (a dividend declared before it ended) never decides."""
+    later = date(2025, 6, 30)
+    rows = [_row("revenue", FY24, "USD", 1, "B", (2024, 8, 1)),
+            _row("dividends_per_share", later, "GBP/shares", 1, "C", (2024, 9, 1))]
+    cur = {(FY24, "annual"): "USD", (later, "annual"): "GBP"}
+    assert split_by_currency(rows, cur).latest == "GBP"
+    assert split_by_currency(rows, cur, dated={(FY24, "annual")}).latest == "USD"
+
+
+def test_each_period_takes_balances_in_its_own_currency():
+    """A half-year (EUR) and a quarter (USD) end on one day: each gets its own currency's assets."""
+    end = date(2022, 6, 30)
+    rows = [_row("assets", end, "EUR", 50, "A", (2022, 8, 1), "instant"),
+            _row("assets", end, "USD", 60, "B", (2023, 8, 1), "instant")]
+    s = split_by_currency(rows, {(end, "semiannual"): "EUR", (end, "quarterly"): "USD"})
+    assert s.instants_in(end, "EUR")["assets"]["value"] == 50
+    assert s.instants_in(end, "USD")["assets"]["value"] == 60
