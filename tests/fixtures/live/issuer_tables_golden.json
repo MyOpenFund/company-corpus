@@ -1,0 +1,443 @@
+{
+ "failures": {
+  "counters": {
+   "filing_not_in_manifest": 6,
+   "filings:filing_not_in_manifest": 4,
+   "positions:fetch_failed": 2,
+   "positions:seen": 1
+  },
+  "latest": "0000000042-24-000011",
+  "schemas": {
+   "entity_observations": "subject_scheme: string not null\nsubject_value: string not null\nid_scheme: string not null\nid_value: string not null\nname: string\ncountry: string\nvalid_date: date32[day] not null\nknown_at: timestamp[us, tz=UTC] not null\nknown_at_kind: string not null\nsource_code: string not null\nsource_doc_id: string",
+   "filing_statements": "entity_scheme: string not null\nentity_value: string not null\nfiling_ref: string not null\nstatement: string not null\ntag: string not null\ntag_version: string\nplabel: string\nvalid_date: date32[day] not null\nknown_at: timestamp[us, tz=UTC] not null\nknown_at_kind: string not null\nsource_code: string not null\nsource_doc_id: string",
+   "filings": "entity_scheme: string not null\nentity_value: string not null\nfiling_ref: string not null\nform: string not null\nreport_date: date32[day]\nvalid_date: date32[day] not null\nknown_at: timestamp[us, tz=UTC] not null\nknown_at_kind: string not null\nsource_code: string not null\nsource_doc_id: string",
+   "fundamentals": "entity_scheme: string not null\nentity_value: string not null\noriginal_tag: string not null\nperiod_start: date32[day]\nfrequency: string not null\nfiscal_year: int32\nbasis: string not null\nvalue: decimal128(38, 6) not null\nunit: string not null\nextraction_method: string not null\nconfidence: double\nsource_page: int32\nfiling_ref: string\nvalid_date: date32[day] not null\nknown_at: timestamp[us, tz=UTC] not null\nknown_at_kind: string not null\nsource_code: string not null\nsource_doc_id: string"
+  },
+  "tables": {
+   "entity_observations": [
+    {
+     "country": "US",
+     "id_scheme": "cik",
+     "id_value": "0000000042",
+     "known_at": "2026-11-01 12:00:00+00:00",
+     "known_at_kind": "collected",
+     "name": "ACME CORP",
+     "source_code": "sec",
+     "source_doc_id": null,
+     "subject_scheme": "cik",
+     "subject_value": "0000000042",
+     "valid_date": "2026-11-01"
+    },
+    {
+     "country": null,
+     "id_scheme": "ticker",
+     "id_value": "ACME",
+     "known_at": "2026-11-01 12:00:00+00:00",
+     "known_at_kind": "collected",
+     "name": null,
+     "source_code": "sec",
+     "source_doc_id": null,
+     "subject_scheme": "cik",
+     "subject_value": "0000000042",
+     "valid_date": "2026-11-01"
+    }
+   ],
+   "filing_statements": [
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000010",
+     "known_at": "2024-11-01 20:06:22+00:00",
+     "known_at_kind": "published",
+     "plabel": "",
+     "source_code": "sec",
+     "source_doc_id": "4e57f8d4ab75d1dd",
+     "statement": "BS",
+     "tag": "Assets",
+     "tag_version": "us-gaap/2024",
+     "valid_date": "2024-09-30"
+    },
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000010",
+     "known_at": "2024-11-01 20:06:22+00:00",
+     "known_at_kind": "published",
+     "plabel": "",
+     "source_code": "sec",
+     "source_doc_id": "4e57f8d4ab75d1dd",
+     "statement": "IS",
+     "tag": "RevenueFromContractWithCustomerExcludingAssessedTax",
+     "tag_version": "us-gaap/2024",
+     "valid_date": "2024-09-30"
+    }
+   ],
+   "filings": [
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-23-000010",
+     "form": "10-K",
+     "known_at": "2023-11-03 20:00:00+00:00",
+     "known_at_kind": "published",
+     "report_date": "2023-09-30",
+     "source_code": "sec",
+     "source_doc_id": "5ae7ddc41ef8d84f",
+     "valid_date": "2023-11-03"
+    },
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000005",
+     "form": "10-Q",
+     "known_at": "2024-08-02 20:00:00+00:00",
+     "known_at_kind": "published",
+     "report_date": "2024-06-29",
+     "source_code": "sec",
+     "source_doc_id": "bc4d15e997a2f809",
+     "valid_date": "2024-08-02"
+    },
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000010",
+     "form": "10-K",
+     "known_at": "2024-11-01 20:06:22+00:00",
+     "known_at_kind": "published",
+     "report_date": "2024-09-28",
+     "source_code": "sec",
+     "source_doc_id": "4e57f8d4ab75d1dd",
+     "valid_date": "2024-11-01"
+    },
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000011",
+     "form": "8-K",
+     "known_at": "2024-11-05 21:00:00+00:00",
+     "known_at_kind": "published",
+     "report_date": "2024-10-31",
+     "source_code": "sec",
+     "source_doc_id": "d7d1f98d098b3658",
+     "valid_date": "2024-11-05"
+    }
+   ],
+   "fundamentals": [
+    {
+     "basis": "consolidated",
+     "confidence": null,
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "extraction_method": "xbrl_filed",
+     "filing_ref": "0000000042-24-000010",
+     "fiscal_year": null,
+     "frequency": "annual",
+     "known_at": "2024-11-01 20:06:22+00:00",
+     "known_at_kind": "published",
+     "original_tag": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+     "period_start": "2023-10-01",
+     "source_code": "sec",
+     "source_doc_id": "4e57f8d4ab75d1dd",
+     "source_page": null,
+     "unit": "USD",
+     "valid_date": "2024-09-28",
+     "value": "391035000000.000000"
+    },
+    {
+     "basis": "consolidated",
+     "confidence": null,
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "extraction_method": "xbrl_filed",
+     "filing_ref": "0000000042-23-000010",
+     "fiscal_year": null,
+     "frequency": "annual",
+     "known_at": "2023-11-03 20:00:00+00:00",
+     "known_at_kind": "published",
+     "original_tag": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+     "period_start": "2022-10-02",
+     "source_code": "sec",
+     "source_doc_id": "5ae7ddc41ef8d84f",
+     "source_page": null,
+     "unit": "USD",
+     "valid_date": "2023-09-30",
+     "value": "383285000000.000000"
+    },
+    {
+     "basis": "consolidated",
+     "confidence": null,
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "extraction_method": "xbrl_filed",
+     "filing_ref": "0000000042-24-000005",
+     "fiscal_year": null,
+     "frequency": "quarterly",
+     "known_at": "2024-08-02 20:00:00+00:00",
+     "known_at_kind": "published",
+     "original_tag": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+     "period_start": "2024-03-31",
+     "source_code": "sec",
+     "source_doc_id": "bc4d15e997a2f809",
+     "source_page": null,
+     "unit": "USD",
+     "valid_date": "2024-06-29",
+     "value": "85777000000.000000"
+    },
+    {
+     "basis": "consolidated",
+     "confidence": null,
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "extraction_method": "xbrl_filed",
+     "filing_ref": "0000000042-24-000010",
+     "fiscal_year": null,
+     "frequency": "instant",
+     "known_at": "2024-11-01 20:06:22+00:00",
+     "known_at_kind": "published",
+     "original_tag": "us-gaap:Assets",
+     "period_start": null,
+     "source_code": "sec",
+     "source_doc_id": "4e57f8d4ab75d1dd",
+     "source_page": null,
+     "unit": "USD",
+     "valid_date": "2024-09-28",
+     "value": "364980000000.000000"
+    }
+   ]
+  }
+ },
+ "plain": {
+  "counters": {
+   "filing_not_in_manifest": 8,
+   "filings:filing_not_in_manifest": 4,
+   "positions:seen": 3
+  },
+  "latest": "0000000042-24-000011",
+  "schemas": {
+   "entity_observations": "subject_scheme: string not null\nsubject_value: string not null\nid_scheme: string not null\nid_value: string not null\nname: string\ncountry: string\nvalid_date: date32[day] not null\nknown_at: timestamp[us, tz=UTC] not null\nknown_at_kind: string not null\nsource_code: string not null\nsource_doc_id: string",
+   "filing_statements": "entity_scheme: string not null\nentity_value: string not null\nfiling_ref: string not null\nstatement: string not null\ntag: string not null\ntag_version: string\nplabel: string\nvalid_date: date32[day] not null\nknown_at: timestamp[us, tz=UTC] not null\nknown_at_kind: string not null\nsource_code: string not null\nsource_doc_id: string",
+   "filings": "entity_scheme: string not null\nentity_value: string not null\nfiling_ref: string not null\nform: string not null\nreport_date: date32[day]\nvalid_date: date32[day] not null\nknown_at: timestamp[us, tz=UTC] not null\nknown_at_kind: string not null\nsource_code: string not null\nsource_doc_id: string",
+   "fundamentals": "entity_scheme: string not null\nentity_value: string not null\noriginal_tag: string not null\nperiod_start: date32[day]\nfrequency: string not null\nfiscal_year: int32\nbasis: string not null\nvalue: decimal128(38, 6) not null\nunit: string not null\nextraction_method: string not null\nconfidence: double\nsource_page: int32\nfiling_ref: string\nvalid_date: date32[day] not null\nknown_at: timestamp[us, tz=UTC] not null\nknown_at_kind: string not null\nsource_code: string not null\nsource_doc_id: string"
+  },
+  "tables": {
+   "entity_observations": [
+    {
+     "country": "US",
+     "id_scheme": "cik",
+     "id_value": "0000000042",
+     "known_at": "2026-11-01 12:00:00+00:00",
+     "known_at_kind": "collected",
+     "name": "ACME CORP",
+     "source_code": "sec",
+     "source_doc_id": null,
+     "subject_scheme": "cik",
+     "subject_value": "0000000042",
+     "valid_date": "2026-11-01"
+    },
+    {
+     "country": null,
+     "id_scheme": "ticker",
+     "id_value": "ACME",
+     "known_at": "2026-11-01 12:00:00+00:00",
+     "known_at_kind": "collected",
+     "name": null,
+     "source_code": "sec",
+     "source_doc_id": null,
+     "subject_scheme": "cik",
+     "subject_value": "0000000042",
+     "valid_date": "2026-11-01"
+    }
+   ],
+   "filing_statements": [
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-23-000010",
+     "known_at": "2023-11-03 20:00:00+00:00",
+     "known_at_kind": "published",
+     "plabel": "",
+     "source_code": "sec",
+     "source_doc_id": "5ae7ddc41ef8d84f",
+     "statement": "IS",
+     "tag": "RevenueFromContractWithCustomerExcludingAssessedTax",
+     "tag_version": "us-gaap/2024",
+     "valid_date": "2023-09-30"
+    },
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000005",
+     "known_at": "2024-08-02 20:00:00+00:00",
+     "known_at_kind": "published",
+     "plabel": "",
+     "source_code": "sec",
+     "source_doc_id": "bc4d15e997a2f809",
+     "statement": "IS",
+     "tag": "RevenueFromContractWithCustomerExcludingAssessedTax",
+     "tag_version": "us-gaap/2024",
+     "valid_date": "2024-06-30"
+    },
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000010",
+     "known_at": "2024-11-01 20:06:22+00:00",
+     "known_at_kind": "published",
+     "plabel": "",
+     "source_code": "sec",
+     "source_doc_id": "4e57f8d4ab75d1dd",
+     "statement": "BS",
+     "tag": "Assets",
+     "tag_version": "us-gaap/2024",
+     "valid_date": "2024-09-30"
+    },
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000010",
+     "known_at": "2024-11-01 20:06:22+00:00",
+     "known_at_kind": "published",
+     "plabel": "",
+     "source_code": "sec",
+     "source_doc_id": "4e57f8d4ab75d1dd",
+     "statement": "IS",
+     "tag": "RevenueFromContractWithCustomerExcludingAssessedTax",
+     "tag_version": "us-gaap/2024",
+     "valid_date": "2024-09-30"
+    }
+   ],
+   "filings": [
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-23-000010",
+     "form": "10-K",
+     "known_at": "2023-11-03 20:00:00+00:00",
+     "known_at_kind": "published",
+     "report_date": "2023-09-30",
+     "source_code": "sec",
+     "source_doc_id": "5ae7ddc41ef8d84f",
+     "valid_date": "2023-11-03"
+    },
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000005",
+     "form": "10-Q",
+     "known_at": "2024-08-02 20:00:00+00:00",
+     "known_at_kind": "published",
+     "report_date": "2024-06-29",
+     "source_code": "sec",
+     "source_doc_id": "bc4d15e997a2f809",
+     "valid_date": "2024-08-02"
+    },
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000010",
+     "form": "10-K",
+     "known_at": "2024-11-01 20:06:22+00:00",
+     "known_at_kind": "published",
+     "report_date": "2024-09-28",
+     "source_code": "sec",
+     "source_doc_id": "4e57f8d4ab75d1dd",
+     "valid_date": "2024-11-01"
+    },
+    {
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "filing_ref": "0000000042-24-000011",
+     "form": "8-K",
+     "known_at": "2024-11-05 21:00:00+00:00",
+     "known_at_kind": "published",
+     "report_date": "2024-10-31",
+     "source_code": "sec",
+     "source_doc_id": "d7d1f98d098b3658",
+     "valid_date": "2024-11-05"
+    }
+   ],
+   "fundamentals": [
+    {
+     "basis": "consolidated",
+     "confidence": null,
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "extraction_method": "xbrl_filed",
+     "filing_ref": "0000000042-24-000010",
+     "fiscal_year": null,
+     "frequency": "annual",
+     "known_at": "2024-11-01 20:06:22+00:00",
+     "known_at_kind": "published",
+     "original_tag": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+     "period_start": "2023-10-01",
+     "source_code": "sec",
+     "source_doc_id": "4e57f8d4ab75d1dd",
+     "source_page": null,
+     "unit": "USD",
+     "valid_date": "2024-09-28",
+     "value": "391035000000.000000"
+    },
+    {
+     "basis": "consolidated",
+     "confidence": null,
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "extraction_method": "xbrl_filed",
+     "filing_ref": "0000000042-23-000010",
+     "fiscal_year": null,
+     "frequency": "annual",
+     "known_at": "2023-11-03 20:00:00+00:00",
+     "known_at_kind": "published",
+     "original_tag": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+     "period_start": "2022-10-02",
+     "source_code": "sec",
+     "source_doc_id": "5ae7ddc41ef8d84f",
+     "source_page": null,
+     "unit": "USD",
+     "valid_date": "2023-09-30",
+     "value": "383285000000.000000"
+    },
+    {
+     "basis": "consolidated",
+     "confidence": null,
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "extraction_method": "xbrl_filed",
+     "filing_ref": "0000000042-24-000005",
+     "fiscal_year": null,
+     "frequency": "quarterly",
+     "known_at": "2024-08-02 20:00:00+00:00",
+     "known_at_kind": "published",
+     "original_tag": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+     "period_start": "2024-03-31",
+     "source_code": "sec",
+     "source_doc_id": "bc4d15e997a2f809",
+     "source_page": null,
+     "unit": "USD",
+     "valid_date": "2024-06-29",
+     "value": "85777000000.000000"
+    },
+    {
+     "basis": "consolidated",
+     "confidence": null,
+     "entity_scheme": "cik",
+     "entity_value": "0000000042",
+     "extraction_method": "xbrl_filed",
+     "filing_ref": "0000000042-24-000010",
+     "fiscal_year": null,
+     "frequency": "instant",
+     "known_at": "2024-11-01 20:06:22+00:00",
+     "known_at_kind": "published",
+     "original_tag": "us-gaap:Assets",
+     "period_start": null,
+     "source_code": "sec",
+     "source_doc_id": "4e57f8d4ab75d1dd",
+     "source_page": null,
+     "unit": "USD",
+     "valid_date": "2024-09-28",
+     "value": "364980000000.000000"
+    }
+   ]
+  }
+ }
+}
