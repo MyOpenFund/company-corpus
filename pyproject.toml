@@ -54,6 +54,7 @@ Homepage = "https://github.com/MyOpenFund/company-corpus"
 Source = "https://github.com/MyOpenFund/company-corpus"
 Issues = "https://github.com/MyOpenFund/company-corpus/issues"
 Organization = "https://github.com/MyOpenFund"
+Changelog = "https://github.com/MyOpenFund/company-corpus/blob/main/CHANGELOG.md"
 
 [project.scripts]
 company-corpus = "company_corpus.cli:main"

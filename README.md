@@ -701,6 +701,7 @@ possible lie.
 | [`docs/REGISTER_FINANCIALS.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/REGISTER_FINANCIALS.md) | Statutory financials from 8 national registers (🇳🇴 NO · 🇬🇧 UK · 🇧🇪 BE · 🇱🇺 LU · 🇫🇮 FI · 🇩🇰 DK · 🇪🇪 EE · 🇸🇰 SK); no-false-data gate; `leverage_basis` field |
 | [`docs/LIVE.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/LIVE.md) | Live mode (no store): the `company_corpus.live` API, the SEC contact, rate cap, error taxonomy, request and conversion costs |
 | [`docs/INGESTION_RAG.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/INGESTION_RAG.md) | The vault `documents` contract the manifests follow, the RAG artefact rule, `vocabulary.json`, F1 out of the vault, `migrate-contract` |
+| [`CHANGELOG.md`](https://github.com/MyOpenFund/company-corpus/blob/main/CHANGELOG.md) | Every change: `## Unreleased`, then one section per release (`## <version> — <date>`) |
 
 ## Core principles
 
