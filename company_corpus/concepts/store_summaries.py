@@ -52,7 +52,7 @@ from ..financials import (
 )
 from .dictionary import Dictionary, load_dictionary
 from .selection import DEFAULT_FILING_TZ
-from .currency import Evidence, period_currencies, row_currency, split_by_currency
+from .currency import Evidence, hiding_rows, period_currencies, row_currency, split_by_currency
 from .summaries import (
     _derived_inputs,
     _F1_LABEL,
@@ -127,7 +127,8 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
         evidence, rows))
 
     def summaries_of(series: list[dict], *, restated: bool) -> dict[tuple[date, str], PeriodSummary]:
-        duration, instant, allowed = group_periods(series)
+        duration, instant, allowed = group_periods(
+            series, hiding=None if restated else hiding_rows(series, split.currencies))
 
         def first_filing(r: dict, end: date) -> dict:
             """A derived row's candidate: the later of its inputs' first filings among the
@@ -143,7 +144,9 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
 
         out: dict[tuple[date, str], PeriodSummary] = {}
         for (end, freq), per_concept in duration.items():
-            if freq not in allowed:
+            # a restated block joins a published summary: the published series decides which
+            # periods have one (a restated quarter alone never makes an issuer file quarters)
+            if freq not in allowed and not restated:
                 continue
             merged = {**per_concept, **instant.get(end, {})}
             values = {k: _value(merged[k], d, namespaces) for k in d.concepts if k in merged}
@@ -153,6 +156,7 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
                     continue  # the filer never restated this period's money
                 candidates = [v for k in ((end, freq), (end, "instant"))
                               for v in filed_at.get(k, ()) if row_currency(v.get("unit")) == currency]
+                candidates += [first_filing(r, end) for r in per_concept.values() if r.get("derived")]
                 reported = candidates or [r for r in merged.values()
                                           if row_currency(r["unit"]) == currency]
             else:

@@ -78,7 +78,7 @@ def _f1(facts):
     st = _statements(facts)
     out = build_summaries(facts, company="T", company_current="T", statements=st)
     attach_ttm(facts, out, statements=st)
-    return {(s.period_end.year, s.frequency): s for s in out}
+    return {_key(s): s for s in out}
 
 
 def _store(facts):
@@ -88,8 +88,12 @@ def _store(facts):
     for p in pos:
         p["entity_value"] = "0000000001"
     rows = run_selection(pa.Table.from_pylist(vint), pa.Table.from_pylist(pos, schema=POSITION_SCHEMA))
-    return {(s.period_end.year, s.frequency): s
-            for s in summaries_from_rows(rows, company="T", vintages=vint)}
+    return {_key(s): s for s in summaries_from_rows(rows, company="T", vintages=vint)}
+
+
+def _key(s):
+    """(year, frequency); a quarter by its end date (a year has four)."""
+    return (s.period_end if s.frequency == "quarterly" else s.period_end.year, s.frequency)
 
 
 def both(facts):
@@ -308,3 +312,54 @@ def test_diageo_view_outputs_the_published_series_and_restated_on_request():
     assert restated and {row_currency(r["unit"]) for r in restated} <= {None, "USD"}
     assert any(r["kind"] == KIND_RESTATED_METRIC for r in full)
     assert full[:len(view)] == view
+
+
+def _flow(unit, val, start, end, accn, filed, form, tag="ifrs-full:Revenue"):
+    return {tag: [_pt(unit, val, end, accn, filed, start=start, form=form)]}
+
+
+def test_a_half_year_hidden_only_by_a_restated_quarter_stays():
+    """H1 2022 first published in EUR; the USD filer's 10-Q later gives Q2 2022 as a USD
+    comparative. That quarter is in the restated series only, so it hides nothing."""
+    facts = _merge(_flow("EUR", 4, "2022-01-01", "2022-06-30", A22, "2022-08-01", "6-K"),
+                   {"ifrs-full:Assets": [_pt("EUR", 50, "2022-06-30", A22, "2022-08-01", form="6-K")]},
+                   _flow("USD", 3, "2023-04-01", "2023-06-30", A23, "2023-08-01", "10-Q"),
+                   _flow("USD", 2, "2022-04-01", "2022-06-30", A23, "2023-08-01", "10-Q"))
+    out = both(facts)
+    h1 = out[(2022, "semi-annual")]
+    assert h1.currency == "EUR" and money(h1, "revenue") == (4, "EUR")
+
+
+def test_a_derived_q4_across_the_change_is_dated_in_its_own_currency():
+    """FY2022 and its 9M first filed in EUR: the EUR Q4 is FY - 9M dated by the EUR annual
+    report. The USD filer restates FY2022 and its 9M later: the USD Q4 is in the restated block,
+    dated by the USD filings, never by the old EUR 10-Q."""
+    e9, efy, u9, ufy = ("0000000001-22-000009", "0000000001-23-000001",
+                        "0000000001-23-000009", "0000000001-24-000001")
+    facts = _merge(_flow("EUR", 1, "2022-01-01", "2022-03-31", "0000000001-22-000003", "2022-05-01", "10-Q"),
+                   _flow("EUR", 6, "2022-01-01", "2022-09-30", e9, "2022-11-01", "10-Q"),
+                   _flow("EUR", 9, "2022-01-01", "2022-12-31", efy, "2023-03-01", "10-K"),
+                   _flow("USD", 2, "2023-01-01", "2023-03-31", "0000000001-23-000003", "2023-05-01", "10-Q"),
+                   _flow("USD", 7, "2022-01-01", "2022-09-30", u9, "2023-11-01", "10-Q"),
+                   _flow("USD", 11, "2022-01-01", "2022-12-31", ufy, "2024-03-01", "10-K"))
+    q4 = both(facts)[(date(2022, 12, 31), "quarterly")]
+    assert q4.currency == "EUR" and money(q4, "revenue") == (3, "EUR")
+    assert (q4.publication_date, q4.accession) == (date(2023, 3, 1), efy)
+    r = q4.restated
+    assert r.currency == "USD" and money(r, "revenue") == (4, "USD")
+    assert r.publication_date >= date(2023, 11, 1)
+
+
+def test_the_store_path_without_vintages_splits_the_same_way():
+    facts = _merge(_year("EUR", A22, "2023-03-01", 2022, assets=50, revenue=9),
+                   _year("USD", A23, "2024-03-01", 2023, assets=70, revenue=12),
+                   _year("USD", A23, "2024-03-01", 2022, assets=60, revenue=11))
+    vint = producer_rows("0000000001", facts, acceptance={}, manifest_doc_ids=(), config=Config(),
+                         now=NOW).rows
+    pos = positions_table(_statements(facts)).to_pylist()
+    for p in pos:
+        p["entity_value"] = "0000000001"
+    rows = run_selection(pa.Table.from_pylist(vint), pa.Table.from_pylist(pos, schema=POSITION_SCHEMA))
+    out = {s.period_end.year: s for s in summaries_from_rows(rows, company="T")}
+    assert out[2022].currency == "EUR" and money(out[2022], "assets") == (50, "EUR")
+    assert money(out[2022].restated, "assets") == (60, "USD") and out[2023].restated is None

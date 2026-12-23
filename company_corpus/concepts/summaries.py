@@ -26,8 +26,8 @@ from ..opendata.fundamentals import (
     ingest_namespaces,
 )
 from .coverage import coverage, positioned_tags
-from .currency import (CurrencySplit, Evidence, currency_view, period_currencies, row_currency,
-                       split_by_currency)
+from .currency import (CurrencySplit, Evidence, currency_view, hiding_rows, period_currencies,
+                       row_currency, split_by_currency)
 from .dictionary import Dictionary, load_dictionary
 from .selection import run_selection
 
@@ -130,8 +130,9 @@ def _value(row: dict, d: Dictionary, namespaces: Sequence[str]) -> dict:
             "derived": derived_formula(row)}
 
 
-def group_periods(rows: Iterable[dict]) -> tuple[dict[tuple[date, str], dict[str, dict]],
-                                                 dict[date, dict[str, dict]], set[str]]:
+def group_periods(rows: Iterable[dict], *, hiding: Iterable[dict] | None = None
+                  ) -> tuple[dict[tuple[date, str], dict[str, dict]],
+                             dict[date, dict[str, dict]], set[str]]:
     """Selection rows grouped by period: duration rows by ``(valid_date, frequency)`` (ytd9
     excluded), instant rows by date, and the duration frequencies that get a summary.
 
@@ -140,6 +141,8 @@ def group_periods(rows: Iterable[dict]) -> tuple[dict[tuple[date, str], dict[str
     end hidden by :func:`~company_corpus.concepts.quarters.hidden_semiannual` (redundant with a
     quarter) is left out of ``duration``, every other one is kept, whatever the issuer does in
     other years, so the older semiannual years of a later quarterly filer get summaries.
+    ``hiding``: the rows that may hide a 6-month end, when not ``rows`` (TASK-62:
+    :func:`~company_corpus.concepts.currency.hiding_rows`).
     Quarterly periods get one when the issuer has at least one FILED quarter: a derived quarter
     alone (a semi-annual reporter with a 9-month YTD) gives no quarterly summary (spec 12 rules
     6, 10). Shared by :func:`build_summaries` and the store readers'
@@ -147,7 +150,7 @@ def group_periods(rows: Iterable[dict]) -> tuple[dict[tuple[date, str], dict[str
     from .quarters import hidden_semiannual  # quarters imports this module's bands
 
     rows = list(rows)
-    hidden = hidden_semiannual(rows)
+    hidden = hidden_semiannual(rows if hiding is None else list(hiding))
     duration: dict[tuple[date, str], dict[str, dict]] = {}
     instant: dict[date, dict[str, dict]] = {}
     for r in rows:
@@ -358,7 +361,8 @@ def build_summaries(facts: dict, *, company: str, company_current: str, name_for
     fallback_currency = _currency(facts, d)
 
     def summaries_of(rows: list[dict], *, restated: bool) -> dict[tuple[date, str], PeriodSummary]:
-        duration, instant, allowed = group_periods(rows)
+        duration, instant, allowed = group_periods(
+            rows, hiding=None if restated else hiding_rows(rows, split.currencies))
 
         def first_filing(r: dict, end: date) -> tuple[date, str, str | None]:
             """A derived value's candidate: the later of its inputs' first filings (an input not
@@ -379,7 +383,9 @@ def build_summaries(facts: dict, *, company: str, company_current: str, name_for
 
         out: dict[tuple[date, str], PeriodSummary] = {}
         for (end, freq), per_concept in duration.items():
-            if freq not in allowed:
+            # a restated block joins a published summary: the published series decides which
+            # periods have one (a restated quarter alone never makes an issuer file quarters)
+            if freq not in allowed and not restated:
                 continue
             if since_year is not None and end.year < since_year:
                 continue
@@ -395,6 +401,7 @@ def build_summaries(facts: dict, *, company: str, company_current: str, name_for
                 # dated by the first filing carrying its values in the restated currency
                 firsts = [(p.filed, p.accn, p.form) for k in ((end, freq), (end, "instant"))
                           for p in points_at.get(k, ()) if row_currency(p.unit) == currency]
+                firsts += [first_filing(r, end) for r in per_concept.values() if r.get("derived")]
                 if not firsts:
                     firsts = [(r["known_at"].date(), r["filing_ref"], None)
                               for r in merged.values() if row_currency(r["unit"]) == currency]

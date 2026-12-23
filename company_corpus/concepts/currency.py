@@ -206,3 +206,19 @@ def split_by_currency(rows: Sequence[dict], currencies: Mapping[tuple[date, str]
         if missing:
             dropped[key] = tuple(sorted(missing))
     return CurrencySplit(currencies, latest, published, restated, dropped)
+
+
+def hiding_rows(rows: Iterable[dict], currencies: Mapping[tuple[date, str], str]) -> list[dict]:
+    """The rows that may hide a 6-month period (``hidden_semiannual``): a quarter ending on a
+    half-year's end hides it only when both were first published in the same currency, so a
+    quarter that exists only as a comparative in a new presentation currency never hides a
+    half-year published in the old one (spec § Acceptance)."""
+    out = []
+    for r in rows:
+        if r["frequency"] == "quarterly":
+            half = currencies.get((r["valid_date"], "semiannual"))
+            mine = currencies.get((r["valid_date"], "quarterly"))
+            if half is not None and mine is not None and half != mine:
+                continue
+        out.append(r)
+    return out
