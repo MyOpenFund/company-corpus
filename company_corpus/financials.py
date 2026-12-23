@@ -1499,6 +1499,11 @@ def rows_from_base(base: dict, summary: PeriodSummary) -> list[dict]:
                  "publication_date": r.publication_date.isoformat() if r.publication_date else None}
         if "form" in base:
             rbase["form"] = r.sec_form
+        # TASK-178: the block's own SIC (as of its first filing), so a row's sector columns
+        # agree with its sector_relevant flags
+        for key, value in (("sic", r.sic), ("is_financial", r.is_financial)):
+            if key in base:
+                rbase[key] = value
         for row in rows_from_base(rbase, dataclasses.replace(r, restated=None)):
             row["kind"] = {"reported": "restated", "derived": "restated_derived",
                            "derived_ttm": "restated_ttm"}[row["kind"]]

@@ -273,3 +273,24 @@ def test_a_disk_error_during_extraction_is_reported_and_leaves_no_staging(config
     rep = refresh_statements([A], config=config, fetcher=_Fetcher({}), now=NOW)
     assert rep.errors and rep.errors[0].startswith("OSError:")
     assert list(archive_root(config).glob("*.tmp")) == []
+
+
+def _rows_of(config, sub):
+    root = archive_root(config)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "2009q1.zip").write_bytes(_zip(sub=sub))
+    fetch_statements([A], config=config, write=True, fetcher=_Fetcher({}), now=NOW)
+    return load_statements(config, A)
+
+
+def test_each_row_keeps_its_filings_sic(config):
+    """TASK-178: sub.txt gives the SIC as assigned when the filing was processed."""
+    sub = "adsh\tcik\tname\tsic\tform\tperiod\tfiled\taccepted\n" \
+          f"{ACCN}\t42\tACME\t6211\t10-K\t20081231\t20090301\t2009-03-01 17:00:00.0\n"
+    rows = _rows_of(config, sub)
+    assert rows and {r["sic"] for r in rows} == {"6211"}
+
+
+def test_a_sub_file_without_a_sic_column_gives_an_empty_code(config):
+    rows = _rows_of(config, SUB)
+    assert rows and {r["sic"] for r in rows} == {""}

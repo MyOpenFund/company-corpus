@@ -331,6 +331,30 @@ and consistent (a metric's presence never depends on whether the SIC was fetched
 a consumer that wants to exclude bank EBITDA can filter `sector_relevant == False`.
 `sic` and `is_financial` are surfaced on every output row.
 
+**The SIC is point in time (TASK-178).** Each F1 period takes the filer's SIC in the quarterly
+Financial Statement Data Set that holds the filing dating the period (`sub.txt`, kept on every row
+of the issuer's statements file): a snapshot at most about a quarter after the filing, not the
+code at the filing instant. Else it takes the code of the issuer's latest bulk filing filed on or
+before the period's publication date (same-day filings by acceptance time); a later code is never
+used. A restated block (TASK-62) takes the code as of its own first filing, and its rows carry it.
+With neither (a filing older than the bulk files, no statements file), `Config.f1_sic_fallback`
+decides: `current` (default, the earlier behaviour: today's code from the submissions JSON, a
+look-ahead) or `unknown` (`sic` and the sector flags null). The `xbrl` coverage counts
+`sic:filing`, `sic:earlier`, `sic:current_fallback` and `sic:unknown`. Measured on the SEC
+datasets of 2010, 2014, 2018, 2022 and 2026 Q1: 457 of 5,054 annual filers present in two or
+more of them changed SIC (9%), and 55 moved in or out of 6000–6499 (Jefferies 2400 → 2011 →
+6211, Bread Financial 7389 → 6141). Summaries built by the store readers
+(`summaries_from_rows`) still take one `sic` from their caller: they are not point in time.
+
+Statements files written before this change have no `sic`. Rebuild them with
+`statements --write` over the same `--ciks` / `--universe` as the F1 run (it rebuilds the issuers
+passed from the archived quarters; it also asks for any quarter since 2009q1 not on disk, and with
+`statements_keep_archives` off it downloads every quarter again), then regenerate F1. Without that
+step, and with `statements_keep_archives` on and the archive set up, the pipeline's
+`refresh_statements` adds `sic` to an issuer's file at the next new quarter, and its F1 sector
+flags change then; with it off, F1 stays on `sic:current_fallback` until the rebuild. The rebuilt files also change the statements hash that
+`store-batches` records in its inputs.
+
 ## Derived quarters
 
 Since 0.3.0. Many issuers file their cash-flow statements **year to date**: 3, 6 and 9 months in
