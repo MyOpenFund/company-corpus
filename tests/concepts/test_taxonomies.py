@@ -53,16 +53,27 @@ def test_an_extension_position_never_places_a_dictionary_tag():
 
 
 def test_a_filer_that_switched_gets_one_row_from_the_latest_filing():
-    facts = [_fact("ifrs-full:Assets", 50, "A", OLD),
+    facts = [_fact("ifrs-full:Assets", 50, "A", OLD, unit="USD"),
              _fact("us-gaap:Assets", 52, "B", NEW, unit="USD")]
     positions = [_pos("Assets", "A", OLD, "ifrs/2022"), _pos("Assets", "B", NEW, "us-gaap/2023")]
     r = _concept(_run(facts, positions), "assets")
     assert r["original_tag"] == "us-gaap:Assets" and r["value"] == 52
 
 
+def test_a_taxonomy_and_currency_change_in_one_filing_gives_one_row_per_unit():
+    """TASK-62: the selection works per unit, so each currency keeps its own taxonomy's row
+    (which one is published is decided after the selection, per period)."""
+    facts = [_fact("ifrs-full:Assets", 50, "A", OLD),
+             _fact("us-gaap:Assets", 52, "B", NEW, unit="USD")]
+    positions = [_pos("Assets", "A", OLD, "ifrs/2022"), _pos("Assets", "B", NEW, "us-gaap/2023")]
+    rows = sorted((r["unit"], r["original_tag"], r["value"]) for r in _run(facts, positions)
+                  if r["concept"] == "assets")
+    assert rows == [("EUR", "ifrs-full:Assets", 50), ("USD", "us-gaap:Assets", 52)]
+
+
 def test_first_in_one_taxonomy_and_sum_in_the_other_still_give_one_row():
     # debt_components is "sum" in the us-gaap table and "first" in the test IFRS table.
-    facts = [_fact("ifrs-full:Borrowings", 30, "A", OLD),
+    facts = [_fact("ifrs-full:Borrowings", 30, "A", OLD, unit="USD"),
              _fact("us-gaap:UnsecuredDebt", 10, "B", NEW, unit="USD"),
              _fact("us-gaap:SecuredDebt", 15, "B", NEW, unit="USD")]
     positions = [_pos("Borrowings", "A", OLD, "ifrs/2022"),
@@ -102,7 +113,7 @@ def test_in_one_filing_the_taxonomy_on_the_statement_answers():
 def test_review_status_comes_from_the_answering_table():
     facts = [_fact("ifrs-full:Assets", 50, "A", OLD)]
     r = _concept(_run(facts, [_pos("Assets", "A", OLD, "ifrs/2022")]), "assets")
-    assert r["review_status"] == "reviewed" and r["dictionary_version"] == "2.3.0"
+    assert r["review_status"] == "reviewed" and r["dictionary_version"] == "3.0.0"
 
 
 def test_one_filing_with_two_versions_of_a_tag_counts_the_fact_once():
@@ -216,11 +227,10 @@ def test_pin_note_value_from_another_taxonomy_answers_when_statement_only_tag_is
     assert r["original_tag"] == "us-gaap:Revenues" and r["value"] == 77 and r["location"] == "note"
 
 
-def test_a_currency_switcher_today_keeps_only_the_issuer_wide_currency_period():
-    """IFRS 20-F (EUR) FY2022, then US GAAP 10-K (USD) FY2023. F1 has ONE issuer-wide currency
-    (reporting_currency of all flattened facts) and drops monetary points in any other currency, so
-    a currency switcher does NOT get one summary per period today: this pins that limitation, it is
-    not the desired behaviour."""
+def test_a_currency_switcher_keeps_each_period_in_its_first_published_currency():
+    """IFRS 20-F (EUR) FY2022, then US GAAP 10-K (USD) FY2023. Before TASK-62 F1 had one
+    issuer-wide currency and FY2022 got no summary; now each period keeps the currency of its
+    first publication, and FY2022 has no restated block (the filer never restated it in USD)."""
     a2, a3 = "0000000001-23-000001", "0000000001-24-000001"
     facts = companyfacts({
         "ifrs-full:Assets": [{"unit": "EUR", "val": 50, "end": "2022-12-31", "accn": a2,
@@ -247,7 +257,6 @@ def test_a_currency_switcher_today_keeps_only_the_issuer_wide_currency_period():
     out = build_summaries(facts, company="T", company_current="T", statements=statements,
                           dictionary=D)
     annual = [s for s in out if s.frequency == "annual"]
-    # Today: one issuer-wide currency (the most frequent unit; ties go to USD). Here EUR and USD tie
-    # at 2 points each, so USD is the issuer currency and the EUR-only FY2022 period gets NO summary.
-    assert [(s.period_end.year, s.currency) for s in annual] == [(2023, "USD")]
-    assert annual[0].values["assets"]["unit"] == "USD"
+    assert [(s.period_end.year, s.currency) for s in annual] == [(2023, "USD"), (2022, "EUR")]
+    assert annual[0].values["assets"]["unit"] == "USD" and annual[1].values["assets"]["value"] == 50
+    assert annual[1].restated is None and annual[0].restated is None

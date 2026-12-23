@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+**Breaking for direct readers of the `fundamentals_concepts` Recipe (dictionary 3.0.0).** F1
+currency per period (TASK-62; docs/FINANCIALS.md, migration note
+`docs/MIGRATION_CURRENCY_PER_PERIOD.md`).
+
+- **Each period keeps the currency of its first publication.** F1 no longer filters an issuer's
+  money to one issuer-wide currency: each filing's money is in its own currency, the selection
+  keeps one row per concept, period and unit, and a period's values are in the currency of the
+  first filing carrying its flows. A translation into a new presentation currency never replaces
+  a value as first published; a restatement in the same currency still does.
+- **One-time change back (Marc, 2026-12-22).** Where the new currency was the issuer's majority,
+  F1 published the years before the change in the new (restated) currency. Measured old against
+  new on the 673-issuer corpus: **11 F1 periods of 2 issuers** go back to their first-published
+  currency (CRH 2015-2019 EUR, UBS Group 2015-2017 and three quarters of 2017-2018 CHF); their
+  former values move to the restated block. On the store path 3 periods of the same 2 issuers
+  (the store took the latest vintage in any currency). On 157 more issuers (S&P 500 members since
+  2000 and foreign filers outside the corpus), 4 more filers changed currency: Diageo (FY2024-25
+  and its half-years, which had no money value, now have their USD values; its GBP years show
+  GBP per-share values, where the USD comparative's EPS was published before), Telix 2022-2024
+  AUD, TRX Gold FY2019-20 CAD, UBS AG 2018 Q2 CHF.
+- **Restated block.** A period first published in another currency than the issuer's latest one
+  carries `PeriodSummary.restated`: the filer's own figures for it in the latest currency, with
+  their own first filing and date (never an FX conversion); F1 rows of kinds `restated`,
+  `restated_derived`, `restated_ttm`; an HTML table "Restated by the filer in <currency>". In the
+  corpus: CRH and UBS Group (7 periods).
+- `PeriodSummary.currency_dropped`: concepts with a value only in another currency than the
+  period's (none in the corpus; TRX Gold and Telix outside it: 3 periods).
+- TTM and averages are computed inside one currency; around a change they read the other
+  currency's periods only through comparatives known on the summary's own publication date (the
+  first year after a change averages with the filer's own comparative, else stays empty).
+- A filing whose currency differs from both neighbours' is held back as a convenience
+  translation (`HOLD_BACK_ISOLATED`; none on the 830 issuers measured).
+- `fundamentals_rows` outputs the published series only; `include_restated=True` adds the
+  restated rows (kinds `restated_concept`, `restated_metric`). `coverage()` counts the latest
+  annual period in its published currency.
+- **One value with two starts keeps the earlier start.** A filing giving one tag and period the
+  same value twice (starts 1 and 2 January) no longer leaves the choice to the engine's row
+  order: Fifth Third 2019 Q4 and NetApp FY2021 Q4 gain a derived net income.
+- Single-currency issuers (671 of the 673 corpus issuers): F1 and store summaries unchanged but
+  for the two tie-break gains above (store: none); `f1_coverage` unchanged on the corpus.
+
+Other changes:
+
 - **Error texts of a run report are cut between words** (300 characters for a sample, 500 for a
   fatal), with " …" where they stop: a sample no longer ends with half of a host, an address or a
   path.

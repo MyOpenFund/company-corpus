@@ -73,8 +73,10 @@ def _eligible(d: Dictionary) -> set[str]:
 
 
 def _quarter_key(r: dict) -> tuple:
+    """One quarter of one concept, per unit (TASK-62: a filer that changed presentation
+    currency has a quarter in each currency, each derived from inputs in that currency)."""
     return (r["concept"], r["entity_scheme"], r["entity_value"], r["basis"], r["source_code"],
-            r["valid_date"])
+            r["unit"], r["valid_date"])
 
 
 def _derived_order(r: dict) -> tuple:
@@ -89,7 +91,7 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
     sorted by concept and ``valid_date``.
 
     Inputs pair when they share ``(concept, entity, basis, source_code, unit, period_start)``:
-    the fiscal year's start; for a ``chain_first`` concept, also ``original_tag``. A quarter already present for the concept, entity, basis, source and
+    the fiscal year's start; for a ``chain_first`` concept, also ``original_tag``. A quarter already present for the concept, entity, basis, source, unit and
     ``valid_date`` (filed or derived by an earlier pass) is never derived again, so the function
     is idempotent. That check comes before the band: an out-of-band pair whose quarter is
     already there counts nothing in ``quarters:not_a_quarter``.

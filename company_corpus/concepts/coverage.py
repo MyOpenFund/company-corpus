@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Collection, Iterable
 
+from .currency import currency_view, period_currencies
 from .dictionary import Dictionary, load_dictionary
 
 STATES = ("statement", "note", "inferred", "unknown", "derived", "absent", "conflict",
@@ -47,6 +48,10 @@ def coverage(rows: list[dict], on_statement: Collection[tuple[str, str]],
         return Counter({"coverage:no_annual_period": 1})
     end = max(r["valid_date"] for r in annual)
     at_end = [r for r in rows if r["valid_date"] == end and r["frequency"] in ("annual", "instant")]
+    # TASK-62: one row per unit; the period counts in its published currency (its first filing's)
+    published = period_currencies([(end, "annual")], {}, at_end).get((end, "annual"))
+    if published is not None:
+        at_end = currency_view(at_end, published)
     reference = max(at_end, key=lambda r: (r["known_at"], r["filing_ref"] or ""))["filing_ref"]
     found = {r["concept"]: r for r in at_end}
     out: Counter = Counter()

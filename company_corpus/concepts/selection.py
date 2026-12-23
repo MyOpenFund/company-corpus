@@ -28,7 +28,9 @@ A fact filed before its period ended (its ``known_at``, read as a date in the fi
 its ``valid_date``) is dropped for a concept whose ``filed_before_period_end`` rule is ``drop``,
 computed totals included, and kept for a ``keep`` concept (a dividend declared ahead of its
 quarter). The filing zone is EDGAR's (``DEFAULT_FILING_TZ``), a parameter; a filing made on the
-period's last day is on time. Known limit: ``facts_in`` and the restatement flag work per tag,
+period's last day is on time. One filing can give one tag and period the same value twice with
+two starts (1 and 2 January): the earlier start wins (the fiscal year's, which derived quarters
+pair on), never the engine's row order. Known limit: ``facts_in`` and the restatement flag work per tag,
 before the concept is known, so an early vintage can still be the ``replaced`` value of a later one.
 """
 from __future__ import annotations
@@ -44,6 +46,9 @@ RECIPE_NAME = "fundamentals_concepts"
 DEFAULT_FILING_TZ = "America/New_York"
 
 _PERIOD = "entity_scheme, entity_value, valid_date, frequency, basis, source_code"
+#: One concept's period in one unit: a filer that changed presentation currency files a period in
+#: both (the old as published, the new as a restated comparative), and each gets its own row.
+_PERIOD_UNIT = _PERIOD + ", unit"
 _OUT = ("concept, entity_scheme, entity_value, valid_date, frequency, basis, source_code, "
         "period_start, value, unit, original_tag, filing_ref, source_doc_id, known_at, location, "
         "conflict, review_status, on_statement")
@@ -98,17 +103,17 @@ total_{i} AS (
   WHERE f.original_tag = {_lit(m.total_tag)} AND list_contains(p.statements, {_lit(statement)}){on_time}
 ),
 base_{i} AS (
-  SELECT {_PERIOD}, filing_ref, arg_min(value, r.n) AS value
+  SELECT {_PERIOD_UNIT}, filing_ref, arg_min(value, r.n) AS value
   FROM picked JOIN (VALUES {first}) r(concept, n) USING (concept)
-  WHERE location = 'statement' AND taxonomy = {_lit(namespace)} GROUP BY {_PERIOD}, filing_ref
+  WHERE location = 'statement' AND taxonomy = {_lit(namespace)} GROUP BY {_PERIOD_UNIT}, filing_ref
 ),
 minus_{i} AS (
   SELECT f.entity_scheme, f.entity_value, f.valid_date, f.frequency, f.basis, f.source_code,
-         f.filing_ref, arg_min(f.value, r.n) AS value
+         f.unit, f.filing_ref, arg_min(f.value, r.n) AS value
   FROM facts_in f JOIN (VALUES {minus}) r(original_tag, n) USING (original_tag) {on_position}
   WHERE list_contains(p.statements, {_lit(statement)}){on_time}
   GROUP BY f.entity_scheme, f.entity_value, f.valid_date, f.frequency, f.basis, f.source_code,
-           f.filing_ref
+           f.unit, f.filing_ref
 ),
 computed_{i} AS (
   SELECT {_lit(c.key)} AS concept, t.entity_scheme, t.entity_value, t.valid_date, t.frequency,
@@ -117,11 +122,12 @@ computed_{i} AS (
          t.known_at, 'derived' AS location, FALSE AS conflict, {_lit(e.status)} AS review_status,
          TRUE AS on_statement
   FROM total_{i} t
-  JOIN base_{i} b USING ({_PERIOD}, filing_ref)
-  LEFT JOIN minus_{i} m USING ({_PERIOD}, filing_ref)
+  JOIN base_{i} b USING ({_PERIOD_UNIT}, filing_ref)
+  LEFT JOIN minus_{i} m USING ({_PERIOD_UNIT}, filing_ref)
   ANTI JOIN picked x ON x.concept = {_lit(c.key)} AND x.entity_scheme = t.entity_scheme
        AND x.entity_value = t.entity_value AND x.valid_date = t.valid_date
        AND x.frequency = t.frequency AND x.basis = t.basis AND x.source_code = t.source_code
+       AND x.unit = t.unit
 )"""
     return cte, f"SELECT {_OUT} FROM computed_{i}"
 
@@ -152,19 +158,21 @@ def selection_sql(dictionary: Dictionary | None = None, *, facts: str = "facts",
         extra.append(cte)
         selects.append(select)
     tol, restated = repr(d.conflict_tolerance), repr(d.restatement_tolerance)
-    key = "entity_scheme, entity_value, original_tag, valid_date, frequency, basis, source_code"
+    key = "entity_scheme, entity_value, original_tag, valid_date, frequency, basis, source_code, unit"
     return f"""WITH dict_tags(concept, original_tag, tag_rank, statement_only, on_several, review_status,
                taxonomy, taxonomy_rank, version_prefix, chain_first) AS (VALUES {_values(tags)}),
 dict_concepts(concept, statement, keep_early) AS (VALUES {_values(concepts)}),
 vintages AS (
   SELECT entity_scheme, entity_value, original_tag, period_start, frequency, basis, value, unit,
          filing_ref, source_doc_id, known_at, valid_date, source_code,
-         lag(value) OVER (PARTITION BY {key} ORDER BY known_at, filing_ref, value) AS replaced
+         lag(value) OVER (PARTITION BY {key} ORDER BY known_at, filing_ref, value,
+                          period_start DESC NULLS FIRST) AS replaced
   FROM {facts}
 ),
 facts_in AS (
   SELECT * FROM vintages
-  QUALIFY row_number() OVER (PARTITION BY {key} ORDER BY known_at DESC, filing_ref DESC, value DESC) = 1
+  QUALIFY row_number() OVER (PARTITION BY {key} ORDER BY known_at DESC, filing_ref DESC, value DESC,
+                                                   period_start NULLS LAST) = 1
 ),
 pos AS (SELECT s.entity_scheme, s.entity_value, s.filing_ref, s.tag, d.version_prefix,
                list(DISTINCT s.statement) AS statements
@@ -212,7 +220,7 @@ eligible AS (SELECT * FROM placed WHERE (keep_early OR NOT early)
 cands AS (
   SELECT * EXCLUDE (answering) FROM (
     SELECT *, first_value(taxonomy) OVER (
-             PARTITION BY concept, {_PERIOD}
+             PARTITION BY concept, {_PERIOD_UNIT}
              ORDER BY known_at DESC, filing_ref DESC, tier, taxonomy_rank) AS answering
     FROM eligible)
   WHERE taxonomy = answering
@@ -220,7 +228,7 @@ cands AS (
 ranked AS (
   SELECT *, row_number() OVER w AS rn, first_value(value) OVER w AS best
   FROM cands WHERE on_several = 'first'
-  WINDOW w AS (PARTITION BY concept, {_PERIOD}
+  WINDOW w AS (PARTITION BY concept, {_PERIOD_UNIT}
                ORDER BY CASE WHEN chain_first THEN tag_rank ELSE 0 END, tier, known_at DESC,
                         filing_ref DESC, tag_rank)
 ),
@@ -228,7 +236,7 @@ flagged AS (
   SELECT *, bool_or(CASE WHEN best = 0 THEN value <> 0
                          ELSE abs(value::DOUBLE - best::DOUBLE)
                               > {tol}::DOUBLE * abs(best::DOUBLE) END)
-              OVER (PARTITION BY concept, {_PERIOD}) AS conflict
+              OVER (PARTITION BY concept, {_PERIOD_UNIT}) AS conflict
   FROM ranked
 ),
 picked AS (
@@ -239,20 +247,19 @@ picked AS (
   FROM flagged WHERE rn = 1
 ),
 summed AS (
-  SELECT concept, {_PERIOD}, any_value(period_start) AS period_start, sum(value) AS value,
-         any_value(unit) AS unit,
+  SELECT concept, {_PERIOD_UNIT}, any_value(period_start) AS period_start, sum(value) AS value,
          coalesce(string_agg(original_tag, '+' ORDER BY tag_rank) FILTER (WHERE value <> 0),
                   string_agg(original_tag, '+' ORDER BY tag_rank)) AS original_tag,
          filing_ref, any_value(source_doc_id) AS source_doc_id, known_at, 'derived' AS location,
          FALSE AS conflict, any_value(review_status) AS review_status, TRUE AS on_statement
-  FROM (SELECT *, dense_rank() OVER (PARTITION BY concept, {_PERIOD}
+  FROM (SELECT *, dense_rank() OVER (PARTITION BY concept, {_PERIOD_UNIT}
                                      ORDER BY has_line DESC, known_at DESC, filing_ref DESC)
                   AS filing_rank
-        FROM (SELECT *, bool_or(value <> 0) OVER (PARTITION BY concept, {_PERIOD}, filing_ref,
+        FROM (SELECT *, bool_or(value <> 0) OVER (PARTITION BY concept, {_PERIOD_UNIT}, filing_ref,
                                                   known_at) AS has_line
               FROM cands WHERE on_several = 'sum' AND tier = 0))
   WHERE filing_rank = 1
-  GROUP BY concept, {_PERIOD}, filing_ref, known_at
+  GROUP BY concept, {_PERIOD_UNIT}, filing_ref, known_at
 ){''.join(extra)}
 SELECT *, {_lit(d.version)} AS dictionary_version FROM ({' UNION ALL '.join(selects)})"""
 

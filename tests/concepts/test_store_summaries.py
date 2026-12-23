@@ -66,16 +66,24 @@ def test_store_summaries_equal_f1(name, q4_rule):
     assert store.keys() == f1.keys() and f1, name
     for k, s in store.items():
         f = f1[k]
-        assert (s.publication_date, s.accession, s.currency) == \
-               (f.publication_date, f.accession, f.currency), (name, k)
-        assert {c: v["value"] for c, v in s.values.items()} == \
-               {c: v["value"] for c, v in f.values.items()}, (name, k)
-        assert s.derived.keys() == f.derived.keys(), (name, k)
-        for m, v in s.derived.items():
-            assert _same(v["value"], f.derived[m]["value"], 1e-9), (name, k, m)
-        assert s.ttm.keys() == f.ttm.keys(), (name, k)
-        for m, v in s.ttm.items():
-            assert _same(v["value"], f.ttm[m]["value"], 1e-6), (name, k, m)
+        assert s.currency_dropped == f.currency_dropped, (name, k)
+        assert (s.restated is None) == (f.restated is None), (name, k)
+        _equal_summaries(name, k, s, f)
+        if s.restated is not None:   # TASK-62: the restated block matches too
+            _equal_summaries(name, (k, "restated"), s.restated, f.restated)
+
+
+def _equal_summaries(name, k, s, f):
+    assert (s.publication_date, s.accession, s.currency) == \
+           (f.publication_date, f.accession, f.currency), (name, k)
+    assert {c: v["value"] for c, v in s.values.items()} == \
+           {c: v["value"] for c, v in f.values.items()}, (name, k)
+    assert s.derived.keys() == f.derived.keys(), (name, k)
+    for m, v in s.derived.items():
+        assert _same(v["value"], f.derived[m]["value"], 1e-9), (name, k, m)
+    assert s.ttm.keys() == f.ttm.keys(), (name, k)
+    for m, v in s.ttm.items():
+        assert _same(v["value"], f.ttm[m]["value"], 1e-6), (name, k, m)
 
 
 def _quarterly_ttm(summaries) -> dict:

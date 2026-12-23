@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 
 import pyarrow as pa
@@ -26,8 +27,10 @@ from ..opendata.fundamentals import (
     ingest_namespaces,
 )
 from .coverage import coverage, positioned_tags
+from .currency import (CurrencySplit, Evidence, currency_view, hiding_rows, period_currencies,
+                       row_currency, split_by_currency)
 from .dictionary import Dictionary, load_dictionary
-from .selection import run_selection
+from .selection import DEFAULT_FILING_TZ, run_selection
 
 #: The F1 engine's own bands, in days = end - start + 1 (its historical 80-100, 160-200, 250-290
 #: and 330-400 on end - start). Wider than the store's: a 10-KT transition stays an annual summary.
@@ -96,17 +99,17 @@ def positions_table(statements: Sequence[dict]) -> pa.Table:
 
 def select_for_f1(facts: dict, statements: Sequence[dict] = (),
                   dictionary: Dictionary | None = None) -> Selected:
-    """Selection over one issuer's companyfacts and statement positions, in the F1 bands, with
-    F1's issuer-wide reporting currency for monetary values."""
+    """Selection over one issuer's companyfacts and statement positions, in the F1 bands. Each
+    filing's money is in its own currency (the per-filing rule of ``as_filed_points``); the
+    selection keeps one row per unit, and :mod:`~company_corpus.concepts.currency` decides which
+    series a row belongs to (TASK-62: no issuer-wide currency filter any more)."""
     d = dictionary or load_dictionary()
     flat = flatten_with_namespace(facts, ingest_namespaces(d))
-    currency, counters = reporting_currency(flat), Counter()
-    specs = d.tag_specs()
+    counters = Counter()
     points = [p for p in as_filed_points(flat, F1_DURATION_BANDS, counters,
                                          DEFAULT_CURRENCY_ANCHOR_TAGS, dictionary=d,
                                          frequencies=F1_FREQUENCIES)
-              if p.filed is not None and _quantized(p.value) is not None
-              and (specs[f"{p.ns}:{p.tag}"].kind != "money" or currency is None or p.unit == currency)]
+              if p.filed is not None and _quantized(p.value) is not None]
     return Selected(run_selection(facts_table(points), positions_table(statements), d), points,
                     counters)
 
@@ -128,8 +131,9 @@ def _value(row: dict, d: Dictionary, namespaces: Sequence[str]) -> dict:
             "derived": derived_formula(row)}
 
 
-def group_periods(rows: Iterable[dict]) -> tuple[dict[tuple[date, str], dict[str, dict]],
-                                                 dict[date, dict[str, dict]], set[str]]:
+def group_periods(rows: Iterable[dict], *, hiding: Iterable[dict] | None = None
+                  ) -> tuple[dict[tuple[date, str], dict[str, dict]],
+                             dict[date, dict[str, dict]], set[str]]:
     """Selection rows grouped by period: duration rows by ``(valid_date, frequency)`` (ytd9
     excluded), instant rows by date, and the duration frequencies that get a summary.
 
@@ -138,6 +142,8 @@ def group_periods(rows: Iterable[dict]) -> tuple[dict[tuple[date, str], dict[str
     end hidden by :func:`~company_corpus.concepts.quarters.hidden_semiannual` (redundant with a
     quarter) is left out of ``duration``, every other one is kept, whatever the issuer does in
     other years, so the older semiannual years of a later quarterly filer get summaries.
+    ``hiding``: the rows that may hide a 6-month end, when not ``rows`` (TASK-62:
+    :func:`~company_corpus.concepts.currency.hiding_rows`).
     Quarterly periods get one when the issuer has at least one FILED quarter: a derived quarter
     alone (a semi-annual reporter with a 9-month YTD) gives no quarterly summary (spec 12 rules
     6, 10). Shared by :func:`build_summaries` and the store readers'
@@ -145,7 +151,7 @@ def group_periods(rows: Iterable[dict]) -> tuple[dict[tuple[date, str], dict[str
     from .quarters import hidden_semiannual  # quarters imports this module's bands
 
     rows = list(rows)
-    hidden = hidden_semiannual(rows)
+    hidden = hidden_semiannual(rows if hiding is None else list(hiding))
     duration: dict[tuple[date, str], dict[str, dict]] = {}
     instant: dict[date, dict[str, dict]] = {}
     for r in rows:
@@ -293,6 +299,38 @@ def _ambiguous_flows(rows: Sequence[dict],
     return out
 
 
+def f1_evidence(points: Iterable[Point], chain_tags: Collection[str]
+                ) -> dict[tuple[date, str], list[Evidence]]:
+    """The money each filing reported for each period once it had ended (F1 points of the
+    dictionary chains), by ``(end, frequency)`` and ``(end, "instant")``: what decides a period's
+    published currency (:func:`~company_corpus.concepts.currency.period_currencies`). Ordered as
+    F1 dates a period: by filing date, then point order."""
+    out: dict[tuple[date, str], list[Evidence]] = {}
+    for n, p in enumerate(points):
+        cur = row_currency(p.unit)
+        if cur is None or f"{p.ns}:{p.tag}" not in chain_tags or p.filed < p.end:
+            continue
+        out.setdefault((p.end, p.frequency), []).append(Evidence((p.filed, n), p.accn, cur))
+    return out
+
+
+def _duration_keys(rows: Iterable[dict]) -> list[tuple[date, str]]:
+    return sorted({(r["valid_date"], r["frequency"]) for r in rows if r["frequency"] != "instant"})
+
+
+def f1_split(selected: Selected, rows: Sequence[dict], d: Dictionary) -> CurrencySplit:
+    """The F1 path's split of ``rows`` (the selection with its derived quarters)."""
+    chain_tags = {full for t in d.tables for e in t.entries.values() for full in e.all_tags}
+    evidence = f1_evidence(selected.points, chain_tags)
+    currencies = period_currencies(_duration_keys(rows), evidence, rows)
+    return split_by_currency(rows, currencies, dated=_dated(currencies, evidence))
+
+
+def _dated(currencies, evidence) -> set[tuple[date, str]]:
+    """The periods a filing dates: money evidence for their flows or for their end's balances."""
+    return {k for k in currencies if evidence.get(k) or evidence.get((k[0], "instant"))}
+
+
 def build_summaries(facts: dict, *, company: str, company_current: str, name_for_date=None,
                     since_year: int | None = None, until_year: int | None = None,
                     sic: str | None = None, statements: Sequence[dict] = (),
@@ -309,64 +347,101 @@ def build_summaries(facts: dict, *, company: str, company_current: str, name_for
     a publication-date candidate of its period too, dated by the later of its two inputs' first
     filings (usually the 6M, 9M or FY point), so a derived Q4 gets a quarterly summary dated and
     accessioned by the 10-K. When every duration value of a period is derived, only those
-    candidates date it."""
+    candidates date it.
+
+    Currency (TASK-62): each period's values are in its first-published currency
+    (:mod:`~company_corpus.concepts.currency`); a value only filed in another currency is left
+    out and listed in ``currency_dropped``. A period first published in another currency than
+    the issuer's latest one carries the filer's restated figures in ``restated``."""
     d = dictionary or load_dictionary()
     selected = select_for_f1(facts, statements, d)
     specs = d.tag_specs()
     namespaces = sorted({s.ns for s in specs.values()})
     chain_tags = {full for t in d.tables for e in t.entries.values() for full in e.all_tags}
-    rows = with_quarters(selected.rows, d)
-    duration, instant, allowed = group_periods(rows)
+    all_rows = with_quarters(selected.rows, d)
+    split = f1_split(selected, all_rows, d)
     points_at: dict[tuple[date, str], list[Point]] = {}
     for p in selected.points:
         if f"{p.ns}:{p.tag}" in chain_tags:
             points_at.setdefault((p.end, p.frequency), []).append(p)
+    fallback_currency = _currency(facts, d)
 
-    def first_filing(r: dict, end: date) -> tuple[date, str, str | None]:
-        """A derived value's candidate: the later of its inputs' first filings (an input not
-        among the points: its selected row's filing)."""
-        candidates = []
-        for tag, input_end, input_freq, fallback in _derived_inputs(r, rows):
-            firsts = [p for p in points_at.get((input_end, input_freq), ())
-                      if f"{p.ns}:{p.tag}" == tag and p.filed >= input_end]
-            if firsts:
-                p = min(firsts, key=lambda p: p.filed)
-                candidates.append((p.filed, p.accn, p.form))
-            else:
-                form = next((p.form for ps in points_at.values() for p in ps
-                             if p.accn == fallback["filing_ref"]), None)
-                candidates.append((fallback["known_at"].date(), fallback["filing_ref"], form))
-        return max(candidates, key=lambda c: c[0])  # the later input first: it wins a tie
+    def summaries_of(rows: list[dict], *, restated: bool) -> dict[tuple[date, str], PeriodSummary]:
+        duration, _, allowed = group_periods(
+            rows, hiding=None if restated else hiding_rows(rows, split.currencies))
 
-    summaries: list[PeriodSummary] = []
-    for (end, freq), per_concept in duration.items():
-        if freq not in allowed:
-            continue
-        if since_year is not None and end.year < since_year:
-            continue
-        if until_year is not None and end.year > until_year:
-            continue
-        merged = {**per_concept, **instant.get(end, {})}
-        values = {key: _value(merged[key], d, namespaces) for key in d.concepts if key in merged}
-        # Filed points first: on a tie the earliest filed point wins, as before chantier 12.
-        derived = [first_filing(r, end) for r in per_concept.values() if r.get("derived")]
-        all_derived = len(derived) == len(per_concept)
-        flows = [] if all_derived else [(p.filed, p.accn, p.form)
-                                        for p in points_at.get((end, freq), ())]
-        reported = [c for c in (*flows, *derived) if c[0] >= end]
-        if not reported and not all_derived:  # no flow filed once it had ended: its balances
-            reported = [(p.filed, p.accn, p.form) for p in points_at.get((end, "instant"), ())
-                        if p.filed >= end]
-        if not reported:
-            continue
-        filed, accn, form = min(reported, key=lambda c: c[0])
-        pit = name_for_date(filed) if name_for_date else company
-        summaries.append(PeriodSummary(
-            period_end=end, frequency=_F1_LABEL.get(freq, freq), publication_date=filed,
-            sec_form=form or "XBRL", accession=accn, company=pit or company,
-            company_current=company_current, values=values, currency=_currency(facts, d), sic=sic,
-            debt_rule="concepts"))
-    summaries.sort(key=lambda s: (s.period_end or date.min, s.frequency), reverse=True)
+        def first_filing(r: dict, end: date) -> tuple[date, str, str | None]:
+            """A derived value's candidate: the later of its inputs' first filings (an input not
+            among the points: its selected row's filing). Inputs match the row's unit and are
+            looked up in every row: an input whose own period was published in another currency
+            still dates the quarter (no look-ahead)."""
+            candidates = []
+            for tag, input_end, input_freq, fallback in _derived_inputs(r, all_rows):
+                firsts = [p for p in points_at.get((input_end, input_freq), ())
+                          if f"{p.ns}:{p.tag}" == tag and p.filed >= input_end
+                          and p.unit == r["unit"]]
+                if firsts:
+                    p = min(firsts, key=lambda p: p.filed)
+                    candidates.append((p.filed, p.accn, p.form))
+                else:
+                    form = next((p.form for ps in points_at.values() for p in ps
+                                 if p.accn == fallback["filing_ref"]), None)
+                    candidates.append((fallback["known_at"].date(), fallback["filing_ref"], form))
+            return max(candidates, key=lambda c: c[0])  # the later input first: it wins a tie
+
+        out: dict[tuple[date, str], PeriodSummary] = {}
+        for (end, freq), per_concept in duration.items():
+            # a restated block joins a published summary: the published series decides which
+            # periods have one (a restated quarter alone never makes an issuer file quarters)
+            if freq not in allowed and not restated:
+                continue
+            if since_year is not None and end.year < since_year:
+                continue
+            if until_year is not None and end.year > until_year:
+                continue
+            currency = (split.latest if restated else split.currency_of(end, freq)) \
+                or fallback_currency
+            # a period's balances in its own currency (another period ending that day can be in
+            # another one), plus the share counts
+            merged = {**per_concept, **split.instants_in(end, currency)}
+            values = {key: _value(merged[key], d, namespaces) for key in d.concepts if key in merged}
+            if restated and not any(row_currency(v["unit"]) == currency for v in values.values()):
+                continue  # the filer never restated this period's money
+
+            def mine(p: Point, _cur=currency) -> bool:
+                # the published series is dated by its first filing in any currency, as before;
+                # a restated block by its first filing in the restated currency
+                return not restated or row_currency(p.unit) == _cur
+
+            # Filed points first: on a tie the earliest filed point wins, as before chantier 12.
+            derived = [first_filing(r, end) for r in per_concept.values() if r.get("derived")]
+            all_derived = len(derived) == len(per_concept)
+            flows = [] if all_derived else [(p.filed, p.accn, p.form)
+                                            for p in points_at.get((end, freq), ()) if mine(p)]
+            reported = [c for c in (*flows, *derived) if c[0] >= end]
+            if not reported and not all_derived:  # no flow filed once it had ended: balances
+                reported = [(p.filed, p.accn, p.form) for p in points_at.get((end, "instant"), ())
+                            if p.filed >= end and mine(p)]
+            if not reported:
+                continue
+            filed, accn, form = min(reported, key=lambda c: c[0])
+            pit = name_for_date(filed) if name_for_date else company
+            out[(end, freq)] = PeriodSummary(
+                period_end=end, frequency=_F1_LABEL.get(freq, freq), publication_date=filed,
+                sec_form=form or "XBRL", accession=accn, company=pit or company,
+                company_current=company_current, values=values, currency=currency, sic=sic,
+                debt_rule="concepts",
+                currency_dropped=() if restated else split.dropped.get((end, freq), ()))
+        return out
+
+    published = summaries_of(split.published, restated=False)
+    if split.restated:
+        restated = summaries_of(split.restated, restated=True)
+        for key, s in published.items():
+            if s.currency != split.latest:
+                s.restated = restated.get(key)
+    summaries = sorted(published.values(), key=lambda s: (s.period_end or date.min, s.frequency),
+                       reverse=True)
     return summaries
 
 
@@ -374,18 +449,103 @@ def _currency(facts: dict, d: Dictionary) -> str:
     return reporting_currency(flatten_with_namespace(facts, ingest_namespaces(d))) or "USD"
 
 
+def _comparative(rows: Sequence[dict], s: PeriodSummary, d: Dictionary,
+                 namespaces: Sequence[str]) -> PeriodSummary | None:
+    """The filer's same-currency comparative of ``s``'s period among one currency's ``rows``: a
+    summary used only as the prior year of an average (TASK-62 Q2), never published."""
+    freq = {v: k for k, v in _F1_LABEL.items()}.get(s.frequency, s.frequency)
+    merged = {r["concept"]: r for r in rows if r["valid_date"] == s.period_end
+              and r["frequency"] in (freq, "instant")}
+    if not any(row_currency(r["unit"]) for r in merged.values()):
+        return None  # shares only: nothing to average
+    values = {k: _value(merged[k], d, namespaces) for k in d.concepts if k in merged}
+    return PeriodSummary(period_end=s.period_end, frequency=s.frequency, publication_date=None,
+                         sec_form="", accession="", company=s.company,
+                         company_current=s.company_current, values=values, sic=s.sic,
+                         sector_known=s.sector_known, debt_rule=s.debt_rule)
+
+
+#: How far back a TTM metric or an average of a summary can read (a 12-month window, the 300
+#: days before it under ``sum_of_quarters``, a prior year up to 385 days): the summaries with a
+#: period of another currency in that span read that currency's comparatives point in time.
+_CROSSING_DAYS = 750
+
+
+def _known_on(r: dict, zone: ZoneInfo) -> date:
+    """The day a row was known, in ``zone`` (F1 and store rows alike)."""
+    at = r["known_at"]
+    at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+    return at.astimezone(zone).date()
+
+
+def attach_ttm_per_currency(selected_rows: Sequence[dict], summaries: Sequence[PeriodSummary], *,
+                            dictionary: Dictionary, q4_rule: Q4Rule = "ytd9",
+                            currencies: Mapping[tuple[date, str], str] | None = None,
+                            tz: str = DEFAULT_FILING_TZ) -> None:
+    """TTM metrics on ``summaries`` and their ``restated`` blocks, one currency at a time
+    (TASK-62): each series' TTM windows and averages read only rows in that series' currency, so
+    no sum, difference or average mixes two currencies. One currency: exactly the TTM of every
+    summary on all rows.
+
+    Around a change (Q2): a summary whose window or prior year (``_CROSSING_DAYS``) holds a
+    period published in another currency reads only the rows known on its own publication date
+    (read in ``tz``), its own period's excepted: the comparatives its dating filing, or an
+    earlier one, gave; without them, the metrics that need them stay empty. Its prior year then
+    comes from those values. A known limit: a row is the latest vintage, so a comparative
+    re-filed later with the same value is left out too (the metric is then empty, never wrong).
+
+    ``selected_rows`` are the selection rows before derived quarters (both paths);
+    ``currencies`` the issuer's published currency per period (``CurrencySplit.currencies``),
+    which says which periods are in another currency (without it: the summaries' currencies)."""
+    d = dictionary
+    namespaces = sorted({s.ns for s in d.tag_specs().values()})
+    targets: dict[str, list[PeriodSummary]] = {}
+    for s in summaries:
+        targets.setdefault(s.currency, []).append(s)
+        if s.restated is not None:
+            targets.setdefault(s.restated.currency, []).append(s.restated)
+    with_q = with_quarters(selected_rows, d)
+    zone = ZoneInfo(tz)
+    for currency, mine in sorted(targets.items()):
+        pre = currency_view(selected_rows, currency)
+        rows = currency_view(with_q, currency)
+        foreign = ({end for (end, _), c in currencies.items() if c != currency}
+                   if currencies is not None else
+                   {s.period_end for s in summaries if s.period_end and s.currency != currency})
+
+        def run(ttm_on: list[PeriodSummary], rows_c: list[dict], pre_c: list[dict]) -> None:
+            covered = {(x.frequency, x.period_end) for x in ttm_on}
+            comparatives = [c for s in summaries if (s.frequency, s.period_end) not in covered
+                            for c in [_comparative(rows_c, s, d, namespaces)] if c is not None]
+            _attach_ttm(_flow_series(ttm_rows(rows_c)), [*ttm_on, *comparatives],
+                        ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule,
+                        filed_series=_flow_series(filed_ttm_rows(rows_c)),
+                        ambiguous=_ambiguous_flows(pre_c, d))
+
+        crossing = [s for s in mine if s.period_end and s.publication_date and any(
+            e != s.period_end and 0 < (s.period_end - e).days <= _CROSSING_DAYS for e in foreign)]
+        ids = {id(s) for s in crossing}
+        run([s for s in mine if id(s) not in ids], rows, pre)
+        for s in crossing:
+            def known(r: dict, _s=s) -> bool:
+                return r["valid_date"] == _s.period_end or _known_on(r, zone) <= _s.publication_date
+            known_pre = [r for r in selected_rows if known(r)]
+            run([s], currency_view(with_quarters(known_pre, d), currency),
+                currency_view(known_pre, currency))
+
+
 def attach_ttm(facts: dict, summaries: list[PeriodSummary], *, statements: Sequence[dict] = (),
                dictionary: Dictionary | None = None, q4_rule: Q4Rule = "ytd9") -> None:
     """TTM metrics on F1 ``summaries``, from the selection plus its derived Q2/Q3 (spec rule 7:
     a quarterly TTM at Q2/Q3 of a year-to-date filer becomes computable). A TTM metric resting on
     them is marked in ``ttm_from_derived`` (spec 13 R3). A TTM metric that would rest on an
-    ambiguous quarter has no value and is marked in ``ttm_ambiguous`` (spec 14 §5.3)."""
+    ambiguous quarter has no value and is marked in ``ttm_ambiguous`` (spec 14 §5.3). One
+    currency at a time (:func:`attach_ttm_per_currency`)."""
     d = dictionary or load_dictionary()
-    selected = select_for_f1(facts, statements, d).rows
-    rows = with_quarters(selected, d)
-    _attach_ttm(_flow_series(ttm_rows(rows)), summaries, ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule,
-                filed_series=_flow_series(filed_ttm_rows(rows)),
-                ambiguous=_ambiguous_flows(selected, d))
+    selected = select_for_f1(facts, statements, d)
+    split = f1_split(selected, with_quarters(selected.rows, d), d)
+    attach_ttm_per_currency(selected.rows, summaries, dictionary=d, q4_rule=q4_rule,
+                            currencies=split.currencies)
 
 
 def f1_coverage(facts: dict, statements: Sequence[dict] = (),
