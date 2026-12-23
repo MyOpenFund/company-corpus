@@ -17,9 +17,10 @@ table does).
 from __future__ import annotations
 
 import html
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
 from .submission import parse_submission
 
@@ -303,7 +304,8 @@ def render_13f_html(holdings: list[Holding], agg: dict, *, filer: str, report: s
 
 def thirteenf_text(holdings: list[Holding], agg: dict, *, filer: str, report: str) -> str:
     lines = [f"{filer} — 13F holdings ({report})",
-             f"{agg['num_positions']} positions; total reported value {agg['total_value']:,}",
+             (f"{agg['num_positions']} positions; total reported value {agg['total_value']:,}"
+              f" (unit {agg.get('value_unit') or 'unknown'})"),
              "Largest positions:"]
     for h in agg["top"]:
         lines.append(f"  {h.issuer} ({h.cusip}): value {h.value:,}, {h.shares:,} {h.share_type}")
@@ -335,10 +337,24 @@ def thirteenf_value_unit(filing_date: date | None, period_of_report: date | None
     return "unknown"
 
 
-def thirteenf_rows(filer_cik: str, accession: str, holdings: list[Holding],
-                   filing_date: date | None,
-                   period_of_report: date | None = None) -> list[dict]:
-    unit = thirteenf_value_unit(filing_date, period_of_report)
+_FILED_AS_OF = re.compile(r"^FILED AS OF DATE:\s*(\d{8})\s*$", re.MULTILINE)
+
+
+def submission_filed_date(raw: str) -> date | None:
+    """The ``FILED AS OF DATE`` of a complete submission's SEC header, or None."""
+    m = _FILED_AS_OF.search(raw[:20000])
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1), "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def thirteenf_rows(filer_cik: str, accession: str, holdings: list[Holding], *,
+                   value_unit: str) -> list[dict]:
+    """One row per holding; ``value_unit`` from :func:`thirteenf_value_unit`."""
+    unit = value_unit
     return [{
         "cik": filer_cik, "accession": accession, "doc_type": "E2",
         "name_of_issuer": h.issuer, "cusip": h.cusip, "title_of_class": h.title_of_class,

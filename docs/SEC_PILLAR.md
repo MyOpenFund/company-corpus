@@ -351,7 +351,13 @@ python -m company_corpus ownership --universe sp_curated --write
 
 `ownership` parses **Form 3/4/5** (E1) and **13F** (E2) XML into readable summaries
 + a normalized `data/ownership/<cik>.jsonl` table; **SC 13D/G** (E3) pass through
-as text. Bounded to the curated tier by default (Form 4 alone is ~4.6M filings);
+as text. A 13F row's `value_unit` is `USD`, `USD_thousands` or `unknown`. The SEC rule keys on
+the filing date: reports filed from 2023-01-03 on, amendments of earlier quarters included,
+are in dollars, earlier ones in thousands (Form 13F FAQ Q62, Q36). A record with no filing date
+takes the submission header's `FILED AS OF DATE`, else its quarter where that settles it
+(from 2022-12-31 on: dollars), else `unknown`: never scale or sum an `unknown` value. Some
+filers kept reporting thousands after the cutover; the unit is the rule's, not a check of the
+filer. Bounded to the curated tier by default (Form 4 alone is ~4.6M filings);
 `--limit` caps a run. XBRL financials are detailed in
 [`FINANCIALS.md`](FINANCIALS.md).
 

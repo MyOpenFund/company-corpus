@@ -46,9 +46,10 @@ Other changes:
 
 - **A 13F without a filing date no longer stops the ownership run** (TASK-52.3). Comparing the
   missing date with the 2023-01-03 cutover raised, and the issuer's parsed rows and every issuer
-  after it were lost. Its `value_unit` now comes from the reporting quarter where that settles
-  it (a quarter from 2022-12-31 on is in dollars), else `unknown`, never a guess that may be
-  1000x off. The cutover itself was checked against the SEC rule: it keys on the filing date,
+  after it were lost. Its `value_unit` now comes from the submission header's `FILED AS OF
+  DATE`, else from the reporting quarter where that settles it (a quarter from 2022-12-31 on is
+  in dollars), else `unknown`, never a guess that may be 1000x off. The 13F text summary names
+  the unit, as the HTML does. The cutover itself was checked against the SEC rule: it keys on the filing date,
   amendments of earlier quarters included (Form 13F FAQ Q62 and Q36), as the code did.
 
 - **Error texts of a run report are cut between words** (300 characters for a sample, 500 for a

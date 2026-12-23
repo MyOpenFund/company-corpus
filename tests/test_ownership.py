@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from company_corpus.config import normalize_cik
 from company_corpus.models import FilingRecord
 from company_corpus.ownership import (
     find_ownership_doc,
@@ -128,7 +129,7 @@ def test_parse_13f_holdings_and_aggregates():
     assert agg["num_positions"] == 2
     assert agg["total_value"] == 3500000
     assert agg["top"][0].issuer == "MICROSOFT CORP"  # largest by value
-    rows = thirteenf_rows("0001067983", "acc-13f", holdings, date(2024, 5, 1))
+    rows = thirteenf_rows("0001067983", "acc-13f", holdings, value_unit="USD")
     assert len(rows) == 2 and rows[0]["doc_type"] == "E2"
 
 
@@ -194,26 +195,14 @@ def test_process_ownership_dry_run_writes_nothing(make_fetcher, config):
     assert not config.ownership_dir.exists()
 
 
-def test_thirteenf_rows_value_unit_boundary():
+def test_thirteenf_rows_carry_the_unit_they_are_given():
     from company_corpus.ownership import Holding, thirteenf_rows
 
     h = Holding(issuer="ACME CORP", title_of_class="COM", cusip="000000000",
                 value=1000, shares=10, share_type="SH")
-
-    pre_rows = thirteenf_rows("0001234567", "acc-pre", [h], date(2022, 12, 31))
-    assert len(pre_rows) == 1
-    assert pre_rows[0]["value_unit"] == "USD_thousands"
-    assert pre_rows[0]["value"] == 1000
-
-    boundary_rows = thirteenf_rows("0001234567", "acc-bnd", [h], date(2023, 1, 3))
-    assert len(boundary_rows) == 1
-    assert boundary_rows[0]["value_unit"] == "USD"
-    assert boundary_rows[0]["value"] == 1000
-
-    post_rows = thirteenf_rows("0001234567", "acc-post", [h], date(2024, 1, 1))
-    assert len(post_rows) == 1
-    assert post_rows[0]["value_unit"] == "USD"
-    assert post_rows[0]["value"] == 1000
+    for unit in ("USD_thousands", "USD", "unknown"):
+        rows = thirteenf_rows("0001234567", "acc", [h], value_unit=unit)
+        assert [(r["value"], r["value_unit"]) for r in rows] == [(1000, unit)]
 
 
 # ---- --limit caps NEW DOWNLOADS, never repairs (mirror of download_universe) ----
@@ -327,22 +316,61 @@ def test_value_unit_without_a_filing_date_never_guesses_thousands():
     assert thirteenf_value_unit(None, None) == "unknown"
 
 
-def test_a_13f_without_a_filing_date_keeps_the_issuers_other_rows(make_fetcher, config):
+def _undated_13f(st, cik: str, accession: str, period: date | None) -> None:
+    st.save_records([FilingRecord(cik=cik, form_type=FormType.E2, sec_form="13F-HR",
+                                  accession=accession, company="Berkshire",
+                                  period_of_report=period,
+                                  submission_url=f"https://sec/{accession}.txt")],
+                    dry_run=False)
+
+
+def _13f_units(config, cik: str) -> dict[str, str]:
+    import json
+    path = config.ownership_dir / f"{normalize_cik(cik)}.jsonl"
+    return {r["accession"]: r["value_unit"]
+            for r in map(json.loads, path.read_text().splitlines()) if r["doc_type"] == "E2"}
+
+
+def test_a_13f_without_a_filing_date_keeps_its_issuer_and_the_next(make_fetcher, config):
     st = Storage(config)
     _seed(st, cik="320193", form_type=FormType.E1, sec_form="4", accession="acc-f4",
           company="Apple Inc.", primary_doc_url="https://x/form4.xml",
           submission_url="https://sec/form4sub.txt")
-    undated = FilingRecord(cik="320193", form_type=FormType.E2, sec_form="13F-HR",
-                           accession="acc-13f", company="Berkshire",
-                           submission_url="https://sec/13fsub.txt")
-    st.save_records([undated], dry_run=False)
+    _undated_13f(st, "320193", "acc-old", date(2022, 9, 30))
+    _undated_13f(st, "320193", "acc-new", date(2023, 3, 31))
+    _undated_13f(st, "789019", "acc-next", None)
 
-    fetcher = make_fetcher({"form4sub.txt": FORM4_SUBMISSION, "13fsub.txt": THIRTEENF_SUBMISSION})
-    rep = process_ownership(["320193"], dry_run=False, config=config, fetcher=fetcher, storage=st)
+    bare = THIRTEENF_SUBMISSION  # its SEC header carries no FILED AS OF DATE
+    fetcher = make_fetcher({"form4sub.txt": FORM4_SUBMISSION, "acc-old.txt": bare,
+                            "acc-new.txt": bare, "acc-next.txt": bare})
+    rep = process_ownership(["320193", "789019"], dry_run=False, config=config,
+                            fetcher=fetcher, storage=st)
 
-    assert rep.parsed_insider == 1 and rep.parsed_13f == 1
-    import json
-    rows = [json.loads(x) for x in
-            (config.ownership_dir / "0000320193.jsonl").read_text().splitlines()]
-    assert len(rows) == 3
-    assert {r["value_unit"] for r in rows if r.get("doc_type") == "E2"} == {"unknown"}
+    assert rep.parsed_insider == 1 and rep.parsed_13f == 3
+    assert _13f_units(config, "320193") == {"acc-old": "unknown", "acc-new": "USD"}
+    assert _13f_units(config, "789019") == {"acc-next": "unknown"}
+    rec = next(r for r in st.load_manifest("320193").values() if r.accession == "acc-new")
+    summary = (config.data_dir / rec.text_path).read_text()
+    assert "unit USD" in summary, "the text a reader sees names the unit"
+
+
+def test_the_submission_header_dates_an_undated_13f(make_fetcher, config):
+    st = Storage(config)
+    _undated_13f(st, "320193", "acc-amend", date(2022, 3, 31))
+    _undated_13f(st, "320193", "acc-orig", date(2022, 3, 31))
+    header = "<SEC-HEADER>\nACCESSION NUMBER:\t\tx\nFILED AS OF DATE:\t\t{}\n</SEC-HEADER>"
+    amend = THIRTEENF_SUBMISSION.replace("<SEC-HEADER></SEC-HEADER>", header.format("20230215"))
+    orig = THIRTEENF_SUBMISSION.replace("<SEC-HEADER></SEC-HEADER>", header.format("20220512"))
+    fetcher = make_fetcher({"acc-amend.txt": amend, "acc-orig.txt": orig})
+    process_ownership(["320193"], dry_run=False, config=config, fetcher=fetcher, storage=st)
+    # An amendment of 2022 Q1 filed in 2023 is in dollars; the original is in thousands.
+    assert _13f_units(config, "320193") == {"acc-amend": "USD", "acc-orig": "USD_thousands"}
+
+
+def test_submission_filed_date():
+    from company_corpus.ownership import submission_filed_date
+
+    assert submission_filed_date("<SEC-HEADER>\nFILED AS OF DATE:\t\t20230215\n") \
+        == date(2023, 2, 15)
+    assert submission_filed_date("<SEC-HEADER></SEC-HEADER>") is None
+    assert submission_filed_date("FILED AS OF DATE: 20231399") is None
