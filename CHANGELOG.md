@@ -10,7 +10,10 @@ above it.
 
 - **A SIC code is four ASCII digits.** `entity_observations.sic` and F1's per-filing SIC no longer
   accept full-width or other Unicode digits (`\d` matched them), which the store's `sic_code`
-  check refuses: one such code would have quarantined a whole identity batch.
+  check refuses: one such code would have quarantined a whole identity batch. F1's fallback to
+  today's code (submissions JSON) is checked the same way (`normalize_sic`): an empty, `0000` or
+  invalid code now leaves the period's sector unknown (`sic`, `is_financial` null) instead of
+  reading as not financial. `_is_financial` reads ASCII digits only.
 - **F1 SIC point in time** (TASK-178): each period's `sic` (and `is_financial`, the sector flags)
   is the SIC of the filing that dates it, from `sub.txt` (kept on every statements row as `sic`),
   else of the issuer's latest earlier bulk filing; never a later code.

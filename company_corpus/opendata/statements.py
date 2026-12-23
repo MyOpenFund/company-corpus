@@ -295,14 +295,23 @@ def filing_sics(statements: Iterable[dict]) -> dict[str, tuple[date, str, str]]:
     nothing; a shorter code is padded (``100`` is ``0100``, agriculture)."""
     out: dict[str, tuple[date, str, str]] = {}
     for r in statements:
-        code, day = str(r.get("sic") or "").strip(), _day(r.get("filed") or "")
-        if day is None or not _SIC_CODE.fullmatch(code):
-            continue
-        code = code.zfill(4)
-        if code == "0000":
+        code, day = normalize_sic(r.get("sic")), _day(r.get("filed") or "")
+        if day is None or code is None:
             continue
         out.setdefault(r["accn"], (day, str(r.get("accepted") or ""), code))
     return out
+
+
+def normalize_sic(raw) -> str | None:
+    """A SIC code as four ASCII digits, or None: a string of 1-4 ASCII digits, trimmed and padded
+    (``100`` is ``0100``); ``0000``, an empty value, a number or any other digit is no code."""
+    if not isinstance(raw, str):
+        return None
+    code = raw.strip()
+    if not _SIC_CODE.fullmatch(code):
+        return None
+    code = code.zfill(4)
+    return None if code == "0000" else code
 
 
 def sic_as_of(sics: Mapping[str, tuple[date, str, str]], accession: str | None,

@@ -276,12 +276,9 @@ def _is_financial(sic: str | None) -> bool:
     Real estate (6500+) is intentionally excluded -- REITs report FFO-style
     metrics and are handled as ordinary issuers here.
     """
-    if not sic:
-        return False
-    try:
-        code = int(sic)
-    except (TypeError, ValueError):
-        return False
+    if not isinstance(sic, str) or not re.fullmatch(r"[0-9]{1,4}", sic):
+        return False      # ASCII digits only: int() also reads '６０２２', '+6022', '6_022'
+    code = int(sic)
     return 6000 <= code <= 6499
 
 
