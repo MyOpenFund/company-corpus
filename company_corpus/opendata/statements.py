@@ -285,7 +285,7 @@ def refresh_statements(ciks: Collection[str], *, config: Config, fetcher,
     return report
 
 
-_SIC_CODE = re.compile(r"\d{1,4}")
+_SIC_CODE = re.compile(r"[0-9]{1,4}")  # ASCII only: \d also matches full-width and other digits
 
 
 def filing_sics(statements: Iterable[dict]) -> dict[str, tuple[date, str, str]]:

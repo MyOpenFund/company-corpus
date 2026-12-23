@@ -25,6 +25,11 @@ def test_filing_sics_keeps_one_valid_code_per_filing():
                                  "d": (date(2023, 7, 1), "2023-07-01 17:00:00.0", "0062")}
 
 
+def test_non_ascii_digits_are_no_code():
+    """str.isdigit and \\d accept full-width and other Unicode digits; a SIC is four ASCII digits."""
+    assert filing_sics([_row("a", "20230101", "３５７１"), _row("b", "20230101", "٣٥")]) == {}
+
+
 def test_a_short_code_is_padded():
     """Agriculture codes start with 0 (0100): a code written as a number loses it."""
     assert filing_sics([_row("a", "20230101", "100")])["a"][2] == "0100"

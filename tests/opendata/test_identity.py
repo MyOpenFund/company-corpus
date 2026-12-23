@@ -145,6 +145,8 @@ def test_a_name_change_on_the_fetch_day_takes_the_sic_on_its_own_row(config):
     ("36A1", "sic_malformed"),
     (3571, "sic_malformed"),             # EDGAR gives a string; a number is not trusted
     ("0000", "sic_malformed"),           # no such SIC code
+    ("３５７１", "sic_malformed"),         # full-width digits: the store's sic_code check refuses them
+    ("٣٥٧١", "sic_malformed"),             # Arabic-Indic digits, likewise
 ])
 def test_no_sic_or_a_malformed_one_is_none_and_counted(config, raw, counter):
     res = _sic_rows(config, sic=raw)

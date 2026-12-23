@@ -8,6 +8,9 @@ above it.
 
 ## Unreleased
 
+- **A SIC code is four ASCII digits.** `entity_observations.sic` and F1's per-filing SIC no longer
+  accept full-width or other Unicode digits (`\d` matched them), which the store's `sic_code`
+  check refuses: one such code would have quarantined a whole identity batch.
 - **F1 SIC point in time** (TASK-178): each period's `sic` (and `is_financial`, the sector flags)
   is the SIC of the filing that dates it, from `sub.txt` (kept on every statements row as `sic`),
   else of the issuer's latest earlier bulk filing; never a later code.
