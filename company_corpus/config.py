@@ -154,6 +154,10 @@ class Config:
     no_shrink_fraction: float = 0.0   # largest fraction of a table's groups a write may drop
     lock_wait_seconds: float = 0.0    # 0.0 = a second writer fails immediately
     max_path_component_length: int = 128  # longest real identifier is a 20-char LEI
+    #: Manifests, F1 indexes and tables are flushed to stable storage (file, then its
+    #: directory) before and after the rename, so a power loss cannot leave one empty.
+    #: Artefacts derived from a stored submission are not: they can be rebuilt.
+    durable_records: bool = True
 
     # Self-check behaviour.
     #: ``verify`` skips unreferenced files whose path under ``raw/`` has a
