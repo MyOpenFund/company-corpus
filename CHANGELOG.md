@@ -12,33 +12,35 @@ currency per period (TASK-62; docs/FINANCIALS.md, migration note
   first filing carrying its flows. A translation into a new presentation currency never replaces
   a value as first published; a restatement in the same currency still does.
 - **One-time change back (Marc, 2026-12-22).** Where the new currency was the issuer's majority,
-  F1 published the years before the change in the new (restated) currency. Measured on 680
-  issuers (S&P 500 members since 2000 with a CIK and 90 foreign filers): **11 F1 periods of 4
-  issuers** go back to their first-published currency (CRH 2015-2019 EUR, Telix 2022-2024 AUD,
-  TRX Gold FY2019-2020 CAD, UBS 2018 Q2 CHF); their former values move to the restated block.
-  On the store path 10 periods of 5 issuers (Diageo FY2022-2023 and H1 2023 included: the store
-  took the latest vintage in any currency). Diageo FY2024-2025 and its half-years, which had no
-  money value (USD dropped), now have their USD values; per-share values of its GBP years are in
-  GBP (the USD comparative's EPS was published before).
+  F1 published the years before the change in the new (restated) currency. Measured old against
+  new on the 673-issuer corpus: **11 F1 periods of 2 issuers** go back to their first-published
+  currency (CRH 2015-2019 EUR, UBS Group 2015-2017 and three quarters of 2017-2018 CHF); their
+  former values move to the restated block. On the store path 3 periods of the same 2 issuers
+  (the store took the latest vintage in any currency). On 157 more issuers (S&P 500 members since
+  2000 and foreign filers outside the corpus), 4 more filers changed currency: Diageo (FY2024-25
+  and its half-years, which had no money value, now have their USD values; its GBP years show
+  GBP per-share values, where the USD comparative's EPS was published before), Telix 2022-2024
+  AUD, TRX Gold FY2019-20 CAD, UBS AG 2018 Q2 CHF.
 - **Restated block.** A period first published in another currency than the issuer's latest one
   carries `PeriodSummary.restated`: the filer's own figures for it in the latest currency, with
   their own first filing and date (never an FX conversion); F1 rows of kinds `restated`,
-  `restated_derived`, `restated_ttm`; an HTML table "Restated by the filer in <currency>". 5
-  issuers have one (Diageo, CRH, UBS, TRX Gold, Telix).
+  `restated_derived`, `restated_ttm`; an HTML table "Restated by the filer in <currency>". In the
+  corpus: CRH and UBS Group (7 periods).
 - `PeriodSummary.currency_dropped`: concepts with a value only in another currency than the
-  period's (TRX Gold, Telix: 3 periods).
-- TTM and averages are computed inside one currency; the first year after a change averages with
-  the filer's own same-currency comparative, else stays empty.
+  period's (none in the corpus; TRX Gold and Telix outside it: 3 periods).
+- TTM and averages are computed inside one currency; around a change they read the other
+  currency's periods only through comparatives known on the summary's own publication date (the
+  first year after a change averages with the filer's own comparative, else stays empty).
 - A filing whose currency differs from both neighbours' is held back as a convenience
-  translation (none on the 680 issuers).
+  translation (`HOLD_BACK_ISOLATED`; none on the 830 issuers measured).
 - `fundamentals_rows` outputs the published series only; `include_restated=True` adds the
   restated rows (kinds `restated_concept`, `restated_metric`). `coverage()` counts the latest
   annual period in its published currency.
 - **One value with two starts keeps the earlier start.** A filing giving one tag and period the
   same value twice (starts 1 and 2 January) no longer leaves the choice to the engine's row
   order: Fifth Third 2019 Q4 and NetApp FY2021 Q4 gain a derived net income.
-- Single-currency issuers (675 of the 680): F1 and store summaries unchanged, but for the two
-  tie-break gains above (store: none).
+- Single-currency issuers (671 of the 673 corpus issuers): F1 and store summaries unchanged but
+  for the two tie-break gains above (store: none); `f1_coverage` unchanged on the corpus.
 
 Other changes:
 

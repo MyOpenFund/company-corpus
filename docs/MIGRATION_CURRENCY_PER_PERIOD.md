@@ -9,9 +9,10 @@ currency, and what to do. Rules: [`FINANCIALS.md`](FINANCIALS.md#currency-per-pe
   values are in the currency of its first publication. Before, F1 kept one issuer-wide currency
   (the most frequent unit) and dropped money in any other, so either the years after a change had
   no money at all (Diageo FY2024-2025) or the years before it showed the restated figures in the
-  new currency. Measured on 680 issuers: 11 periods of 4 issuers go back to their first-published
-  currency (CRH 2015-2019, Telix 2022-2024, TRX Gold FY2019-2020, UBS 2018 Q2), Diageo's USD
-  years get their values. Single-currency issuers are unchanged.
+  new currency. Measured on the 673-issuer corpus: 11 periods of 2 issuers go back to their
+  first-published currency (CRH 2015-2019, UBS Group 2015-2018); outside the corpus Diageo's USD
+  years get their values and Telix, TRX Gold and UBS AG move back too. Single-currency issuers
+  are unchanged (two derived quarters gain a value from a tie-break fix).
 - **New F1 row kinds**: `restated`, `restated_derived`, `restated_ttm`, for the periods first
   published in another currency than the issuer's latest one. They carry their own `currency`,
   `accession` and `publication_date` (the first filing with the restated figures). A reader that
