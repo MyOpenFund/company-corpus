@@ -36,19 +36,23 @@ from datetime import date
 
 from ..financials import (DERIVED_BY_KEY, DERIVED_INPUT, DERIVED_TTM_BY_KEY, PeriodSummary,
                           _metric_unit, _sector_relevant)
+from .currency import row_currency
 from .dictionary import Dictionary, load_dictionary
 from .quarters import (AMBIGUOUS, _ambiguities, _derived_order, hidden_semiannual,
                        metrics_from_ambiguous, metrics_from_derived)
 from .summaries import _value, derived_formula, with_quarters
 
 __all__ = ["AMBIGUOUS", "AMBIGUOUS_INPUT", "DERIVED_INPUT", "KIND_CONCEPT", "KIND_METRIC",
-           "fundamentals_rows"]
+           "KIND_RESTATED_CONCEPT", "KIND_RESTATED_METRIC", "fundamentals_rows"]
 
 #: The ``derived`` marker of a metric gap row: the metric needs an ambiguous quarter (spec 14
 #: §5.4); its ``ambiguous_inputs`` say which.
 AMBIGUOUS_INPUT = "ambiguous input"
 KIND_CONCEPT = "concept"
 KIND_METRIC = "metric"
+#: TASK-62, with ``include_restated``: the rows of the restated series
+KIND_RESTATED_CONCEPT = "restated_concept"
+KIND_RESTATED_METRIC = "restated_metric"
 #: frequencies never output: derivation inputs only (the derived quarters, TTM)
 _DERIVATION_ONLY = frozenset({"ytd9"})
 #: PeriodSummary frequency labels -> the store's
@@ -179,7 +183,8 @@ def _one_entity(rows: list[dict]) -> tuple[str | None, str | None]:
 
 
 def fundamentals_rows(rows: Iterable[dict], summaries: Iterable[PeriodSummary], *,
-                      dictionary: Dictionary | None = None) -> list[dict]:
+                      dictionary: Dictionary | None = None,
+                      include_restated: bool = False) -> list[dict]:
     """One issuer's fundamentals view (spec 13 R4, R5): concept rows, then metric rows.
 
     ``rows``: the issuer's selection rows (as ``run_selection`` returns them), with or without
@@ -224,6 +229,14 @@ def fundamentals_rows(rows: Iterable[dict], summaries: Iterable[PeriodSummary], 
       ``{"concept", "period_end"}`` quarters it needs (a pointer, not candidates). Other metric
       rows have no ``ambiguous_inputs`` key.
 
+    Currency (TASK-62): the selection holds one row per unit. Only the rows of the published
+    series are output, each period in its summary's ``currency``. With ``include_restated``,
+    the restated series follows (the periods whose summary has a ``restated`` block): its
+    concept rows with ``kind`` :data:`KIND_RESTATED_CONCEPT` and metric rows with ``kind``
+    :data:`KIND_RESTATED_METRIC`, same fields, ``period_published`` / ``period_accession``
+    those of the restated block. Off by default, so a reader that treats every non-concept row
+    as a metric is not misled.
+
     Raises ``ValueError`` when ``rows`` hold more than one ``(entity_scheme, entity_value)``:
     the view is one issuer's.
 
@@ -234,6 +247,45 @@ def fundamentals_rows(rows: Iterable[dict], summaries: Iterable[PeriodSummary], 
     summaries = list(summaries)
     entity = _one_entity(rows)
     d = dictionary if dictionary is not None else load_dictionary()
+    restated_rows = _in_series(rows, [s.restated for s in summaries if s.restated is not None],
+                               only_listed=True) if include_restated else []
+    rows = _in_series(rows, summaries)
+    out = _view(rows, summaries, entity, d)
+    if include_restated:
+        restated = [s.restated for s in summaries if s.restated is not None]
+        for r in _view(restated_rows, restated, entity, d):
+            r["kind"] = KIND_RESTATED_CONCEPT if r["kind"] == KIND_CONCEPT else KIND_RESTATED_METRIC
+            out.append(r)
+    return out
+
+
+def _in_series(rows: list[dict], summaries: list[PeriodSummary], *,
+               only_listed: bool = False) -> list[dict]:
+    """The rows of one series (TASK-62): a money row is kept when its unit's currency is the
+    ``currency`` of the summary of its period (an instant: of the summary ending on its date),
+    and, for a period with no summary, the currency of the newest summary; rows without a
+    currency are always kept. ``only_listed``: rows of periods without a summary are dropped
+    (a restated series has summaries only where the filer restated). One currency: every row."""
+    by_period, by_end = _period_index(summaries)
+    newest = max((s for s in summaries if s.period_end), default=None,
+                 key=lambda s: (s.period_end, s.frequency == "annual"))
+    out = []
+    for r in rows:
+        cur = row_currency(r.get("unit"))
+        period = (by_end.get(r["valid_date"]) if r["frequency"] == "instant"
+                  else by_period.get((r["valid_date"], r["frequency"])))
+        if period is None and only_listed:
+            continue
+        if cur is None:
+            out.append(r)
+            continue
+        wanted = period.currency if period is not None else (newest.currency if newest else cur)
+        if cur == wanted:
+            out.append(r)
+    return out
+
+
+def _view(rows: list[dict], summaries: list[PeriodSummary], entity, d: Dictionary) -> list[dict]:
     quarters = with_quarters(rows, d)
     hidden = hidden_semiannual(quarters)  # an ambiguous quarter is no quarter for the hiding
     ambiguities = _ambiguities(rows, d)

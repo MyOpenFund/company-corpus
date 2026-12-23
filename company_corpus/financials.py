@@ -18,6 +18,7 @@ are resolved by taking the latest ``filed``.
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import itertools
 import math
@@ -811,6 +812,15 @@ class PeriodSummary:
     # TTM key -> the ambiguous quarters ``(concept, period_end)`` it needs (spec 14 §5.3): the key
     # is absent from ``ttm`` (a gap, never a pick) and would have a value with some candidate.
     ttm_ambiguous: dict[str, tuple[tuple[str, date], ...]] = field(default_factory=dict)
+    # TASK-62: the concepts with a value for this period in another currency only (none in
+    # ``currency``, the period's first-published one): left out of ``values``.
+    currency_dropped: tuple[str, ...] = ()
+    # TASK-62: the same period as the filer restated it in its latest presentation currency, when
+    # the period was first published in another one; None otherwise. A summary of its own: its
+    # ``currency``, ``values``, ``derived`` and ``ttm`` are the restated series', its
+    # ``publication_date`` and ``accession`` those of the first filing carrying the restated
+    # values. Never an FX conversion: a value the filer did not restate is absent.
+    restated: "PeriodSummary | None" = None
 
     @property
     def is_financial(self) -> bool | None:
@@ -1415,6 +1425,10 @@ def render_summary_html(summary: PeriodSummary) -> str:
         )
         if summary.ttm else ""
     )
+    restated = _restated_html(summary.restated) if summary.restated is not None else ""
+    dropped = (f"<p>Only filed in another currency than {html.escape(summary.currency)}, left "
+               f"out: {html.escape(', '.join(summary.currency_dropped))}</p>"
+               if summary.currency_dropped else "")
     return (
         f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title></head>"
         f"<body><h1>{html.escape(title)}</h1>"
@@ -1424,8 +1438,25 @@ def render_summary_html(summary: PeriodSummary) -> str:
         f"<b>Publication date (filed): {pub}</b><br>"
         f"Source form: {html.escape(summary.sec_form)} — accession {html.escape(summary.accession)}<br>"
         f"Data: SEC XBRL company facts</p>"
-        f"{reported}{derived_tbl}{ttm_tbl}</body></html>"
+        f"{reported}{dropped}{derived_tbl}{ttm_tbl}{restated}</body></html>"
     )
+
+
+def _restated_html(r: PeriodSummary) -> str:
+    """TASK-62: the period as the filer restated it in its latest presentation currency."""
+    pub = r.publication_date.isoformat() if r.publication_date else "n/a"
+    cur = html.escape(r.currency)
+    parts = [_metric_table(r.values.values(), f"Restated by the filer in {r.currency}"),
+             f"<p>The filer's own figures for this period in {cur}, first filed {pub} "
+             f"(accession {html.escape(r.accession)}); not a currency conversion.</p>"]
+    derived = r.derived
+    if derived:
+        parts.append(_metric_table((derived[k] for k in DERIVED_BY_KEY if k in derived),
+                                   f"Derived metrics in {cur} (computed)"))
+    if r.ttm:
+        parts.append(_metric_table((r.ttm[k] for k in DERIVED_TTM_BY_KEY if k in r.ttm),
+                                   f"Trailing-twelve-month metrics in {cur}"))
+    return "".join(parts)
 
 
 def rows_from_base(base: dict, summary: PeriodSummary) -> list[dict]:
@@ -1460,6 +1491,18 @@ def rows_from_base(base: dict, summary: PeriodSummary) -> list[dict]:
               "sector_relevant": v.get("sector_relevant", True),
               "derived": DERIVED_INPUT if key in summary.ttm_from_derived else None}
              for key, v in summary.ttm.items()]
+    r = summary.restated
+    if r is not None:
+        # TASK-62: the filer's own restated figures in its latest presentation currency, with
+        # their own currency, first filing and date; never an FX conversion
+        rbase = {**base, "currency": r.currency, "accession": r.accession,
+                 "publication_date": r.publication_date.isoformat() if r.publication_date else None}
+        if "form" in base:
+            rbase["form"] = r.sec_form
+        for row in rows_from_base(rbase, dataclasses.replace(r, restated=None)):
+            row["kind"] = {"reported": "restated", "derived": "restated_derived",
+                           "derived_ttm": "restated_ttm"}[row["kind"]]
+            rows.append(row)
     return rows
 
 

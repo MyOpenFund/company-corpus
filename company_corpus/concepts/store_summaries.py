@@ -49,20 +49,16 @@ from ..financials import (
     DERIVED_TTM,
     PeriodSummary,
     Q4Rule,
-    _attach_ttm,
-    _TTM_FLOW_KEYS,
 )
 from .dictionary import Dictionary, load_dictionary
 from .selection import DEFAULT_FILING_TZ
+from .currency import Evidence, period_currencies, row_currency, split_by_currency
 from .summaries import (
-    _ambiguous_flows,
     _derived_inputs,
     _F1_LABEL,
-    _flow_series,
     _value,
-    filed_ttm_rows,
+    attach_ttm_per_currency,
     group_periods,
-    ttm_rows,
     with_quarters,
 )
 
@@ -96,9 +92,8 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
     """
     d = dictionary or load_dictionary()
     zone = ZoneInfo(publication_tz)
-    rows = list(rows)
-    ambiguous = _ambiguous_flows(rows, d)
-    rows = with_quarters(rows, d)
+    selected = list(rows)
+    rows = with_quarters(selected, d)
 
     def utc(at: datetime) -> datetime:  # a naive known_at is UTC, as the store writes it
         return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
@@ -107,7 +102,6 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
         return utc(at).astimezone(zone).date()
 
     namespaces = sorted({s.ns for s in d.tag_specs().values()})
-    duration, instant, allowed = group_periods(rows)
     filed_at: dict[tuple[date, str], list[dict]] = {}
     if vintages is not None:
         chain_tags = {full for t in d.tables for e in t.entries.values() for full in e.all_tags}
@@ -118,56 +112,90 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
             if v["original_tag"] in chain_tags and (
                     not issuers or (v.get("entity_scheme"), v.get("entity_value")) in issuers):
                 filed_at.setdefault((v["valid_date"], v["frequency"]), []).append(v)
-        if duration and not filed_at:
+        if any(r["frequency"] != "instant" for r in rows) and not filed_at:
             raise ValueError("vintages hold no row of this issuer's selected tags: pass the "
                              "fundamentals rows the selection ran on")
-    def first_filing(r: dict, end: date) -> dict:
-        """A derived row's candidate: the later of its inputs' first filings among the vintages
-        (an input without vintages: its selected row)."""
-        candidates = []
-        for tag, input_end, input_freq, fallback in _derived_inputs(r, rows):
-            firsts = [v for v in filed_at.get((input_end, input_freq), ())
-                      if v["original_tag"] == tag and day(v["known_at"]) >= input_end]
-            candidates.append(min(firsts, key=lambda v: (utc(v["known_at"]), v["filing_ref"]))
-                              if firsts else fallback)
-        return max(candidates, key=lambda v: utc(v["known_at"]))  # the later input wins a tie
+    evidence: dict[tuple[date, str], list[Evidence]] = {}
+    for key, vs in filed_at.items():
+        for v in vs:
+            cur = row_currency(v.get("unit"))
+            if cur is not None and day(v["known_at"]) >= v["valid_date"]:
+                evidence.setdefault(key, []).append(
+                    Evidence((utc(v["known_at"]), v["filing_ref"]), v["filing_ref"], cur))
+    split = split_by_currency(rows, period_currencies(
+        sorted({(r["valid_date"], r["frequency"]) for r in rows if r["frequency"] != "instant"}),
+        evidence, rows))
 
-    out: list[PeriodSummary] = []
-    for (end, freq), per_concept in duration.items():
-        if freq not in allowed:
-            continue
-        merged = {**per_concept, **instant.get(end, {})}
-        # A derived quarter (chantier 12) is a candidate too, dated by the later of its inputs'
-        # first filings (their selected rows without vintages), so a derived Q4 is dated by the
-        # 10-K, or by a 9M first published after it (a new filer's comparative).
-        # A period whose duration values are all derived is dated by those candidates only.
-        derived = [first_filing(r, end) for r in per_concept.values() if r.get("derived")]
-        if len(derived) == len(per_concept):
-            candidates = derived
-        elif vintages is not None:
-            # As in F1: the flows date the period, its balances only when no flow was filed
-            # once it had ended.
-            candidates = [*filed_at.get((end, freq), ()), *derived]
-            if not any(day(r["known_at"]) >= end for r in candidates):
-                candidates = filed_at.get((end, "instant"), [])
-        else:
-            candidates = list(merged.values())
-        reported = [r for r in candidates if day(r["known_at"]) >= end]
-        if not reported:
-            continue
-        first = min(reported, key=lambda r: (utc(r["known_at"]), r["filing_ref"]))
-        values = {k: _value(merged[k], d, namespaces) for k in d.concepts if k in merged}
-        out.append(PeriodSummary(
-            period_end=end, frequency=_F1_LABEL.get(freq, freq),
-            publication_date=day(first["known_at"]), sec_form="XBRL",
-            accession=first["filing_ref"], company=company,
-            company_current=company_current or company, values=values,
-            currency=next((v["unit"] for v in values.values()
-                           if _CURRENCY_RE.match(v["unit"])), "USD"),
-            sic=sic, sector_known=sector_known, debt_rule="concepts"))
-    out.sort(key=lambda s: (s.period_end or date.min, s.frequency), reverse=True)
-    _attach_ttm(_flow_series(ttm_rows(rows)), out, ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule,
-                filed_series=_flow_series(filed_ttm_rows(rows)), ambiguous=ambiguous)
+    def summaries_of(series: list[dict], *, restated: bool) -> dict[tuple[date, str], PeriodSummary]:
+        duration, instant, allowed = group_periods(series)
+
+        def first_filing(r: dict, end: date) -> dict:
+            """A derived row's candidate: the later of its inputs' first filings among the
+            vintages (an input without vintages: its selected row). Inputs match its unit."""
+            candidates = []
+            for tag, input_end, input_freq, fallback in _derived_inputs(r, series):
+                firsts = [v for v in filed_at.get((input_end, input_freq), ())
+                          if v["original_tag"] == tag and day(v["known_at"]) >= input_end
+                          and v.get("unit") == r["unit"]]
+                candidates.append(min(firsts, key=lambda v: (utc(v["known_at"]), v["filing_ref"]))
+                                  if firsts else fallback)
+            return max(candidates, key=lambda v: utc(v["known_at"]))  # the later input wins a tie
+
+        out: dict[tuple[date, str], PeriodSummary] = {}
+        for (end, freq), per_concept in duration.items():
+            if freq not in allowed:
+                continue
+            merged = {**per_concept, **instant.get(end, {})}
+            values = {k: _value(merged[k], d, namespaces) for k in d.concepts if k in merged}
+            if restated:
+                currency = split.latest
+                if not any(row_currency(v["unit"]) == currency for v in values.values()):
+                    continue  # the filer never restated this period's money
+                candidates = [v for k in ((end, freq), (end, "instant"))
+                              for v in filed_at.get(k, ()) if row_currency(v.get("unit")) == currency]
+                reported = candidates or [r for r in merged.values()
+                                          if row_currency(r["unit"]) == currency]
+            else:
+                currency = split.currency_of(end, freq)
+                # A derived quarter (chantier 12) is a candidate too, dated by the later of its
+                # inputs' first filings (their selected rows without vintages), so a derived Q4 is
+                # dated by the 10-K, or by a 9M first published after it (a new filer's comparative).
+                # A period whose duration values are all derived is dated by those candidates only.
+                derived = [first_filing(r, end) for r in per_concept.values() if r.get("derived")]
+                if len(derived) == len(per_concept):
+                    candidates = derived
+                elif vintages is not None:
+                    # As in F1: the flows date the period, its balances only when no flow was filed
+                    # once it had ended.
+                    candidates = [*filed_at.get((end, freq), ()), *derived]
+                    if not any(day(r["known_at"]) >= end for r in candidates):
+                        candidates = filed_at.get((end, "instant"), [])
+                else:
+                    candidates = list(merged.values())
+                reported = [r for r in candidates if day(r["known_at"]) >= end]
+                if not reported:
+                    continue
+            first = min(reported, key=lambda r: (utc(r["known_at"]), r["filing_ref"]))
+            out[(end, freq)] = PeriodSummary(
+                period_end=end, frequency=_F1_LABEL.get(freq, freq),
+                publication_date=day(first["known_at"]), sec_form="XBRL",
+                accession=first["filing_ref"], company=company,
+                company_current=company_current or company, values=values,
+                currency=currency or next((v["unit"] for v in values.values()
+                                           if _CURRENCY_RE.match(v["unit"])), "USD"),
+                sic=sic, sector_known=sector_known, debt_rule="concepts",
+                currency_dropped=() if restated else split.dropped.get((end, freq), ()))
+        return out
+
+    published = summaries_of(split.published, restated=False)
+    if split.restated:
+        restated = summaries_of(split.restated, restated=True)
+        for key, s in published.items():
+            if s.currency != split.latest:
+                s.restated = restated.get(key)
+    out = sorted(published.values(), key=lambda s: (s.period_end or date.min, s.frequency),
+                 reverse=True)
+    attach_ttm_per_currency(selected, out, dictionary=d, q4_rule=q4_rule)
     return out
 
 

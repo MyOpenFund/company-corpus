@@ -227,11 +227,10 @@ def test_pin_note_value_from_another_taxonomy_answers_when_statement_only_tag_is
     assert r["original_tag"] == "us-gaap:Revenues" and r["value"] == 77 and r["location"] == "note"
 
 
-def test_a_currency_switcher_today_keeps_only_the_issuer_wide_currency_period():
-    """IFRS 20-F (EUR) FY2022, then US GAAP 10-K (USD) FY2023. F1 has ONE issuer-wide currency
-    (reporting_currency of all flattened facts) and drops monetary points in any other currency, so
-    a currency switcher does NOT get one summary per period today: this pins that limitation, it is
-    not the desired behaviour."""
+def test_a_currency_switcher_keeps_each_period_in_its_first_published_currency():
+    """IFRS 20-F (EUR) FY2022, then US GAAP 10-K (USD) FY2023. Before TASK-62 F1 had one
+    issuer-wide currency and FY2022 got no summary; now each period keeps the currency of its
+    first publication, and FY2022 has no restated block (the filer never restated it in USD)."""
     a2, a3 = "0000000001-23-000001", "0000000001-24-000001"
     facts = companyfacts({
         "ifrs-full:Assets": [{"unit": "EUR", "val": 50, "end": "2022-12-31", "accn": a2,
@@ -258,7 +257,6 @@ def test_a_currency_switcher_today_keeps_only_the_issuer_wide_currency_period():
     out = build_summaries(facts, company="T", company_current="T", statements=statements,
                           dictionary=D)
     annual = [s for s in out if s.frequency == "annual"]
-    # Today: one issuer-wide currency (the most frequent unit; ties go to USD). Here EUR and USD tie
-    # at 2 points each, so USD is the issuer currency and the EUR-only FY2022 period gets NO summary.
-    assert [(s.period_end.year, s.currency) for s in annual] == [(2023, "USD")]
-    assert annual[0].values["assets"]["unit"] == "USD"
+    assert [(s.period_end.year, s.currency) for s in annual] == [(2023, "USD"), (2022, "EUR")]
+    assert annual[0].values["assets"]["unit"] == "USD" and annual[1].values["assets"]["value"] == 50
+    assert annual[1].restated is None and annual[0].restated is None

@@ -32,12 +32,17 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timezone
 
 _ISO = re.compile(r"^[A-Z]{3}$")
 #: The order in which a period ending on a date gives its currency to that date's instants.
 INSTANT_OWNERS = ("annual", "semiannual", "quarterly", "ytd9")
 _SUMMARY_FREQUENCIES = ("annual", "semiannual", "quarterly")
+
+
+def _aware(at):
+    """A naive ``known_at`` is UTC, as the store writes it (rows may mix both)."""
+    return at.replace(tzinfo=timezone.utc) if getattr(at, "tzinfo", 1) is None else at
 
 
 def row_currency(unit: str | None) -> str | None:
@@ -102,7 +107,7 @@ def period_currencies(periods: Iterable[tuple[date, str]],
     def from_rows(items: Sequence[dict]) -> str | None:
         if not items:
             return None
-        r = min(items, key=lambda r: (r["known_at"], r["filing_ref"], r["unit"]))
+        r = min(items, key=lambda r: (_aware(r["known_at"]), r["filing_ref"], r["unit"]))
         return row_currency(r["unit"])
 
     out = {}

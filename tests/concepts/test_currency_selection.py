@@ -5,7 +5,6 @@ old one as first published, the new one as a restated comparative. The selection
 per concept, period and unit, and a translation never flags a restatement of the other unit."""
 from __future__ import annotations
 
-import json
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
