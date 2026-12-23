@@ -66,13 +66,12 @@ Other changes:
   found, to `<file>.corrupt` (durably) just before the rewrite (a save, a table merge, an F1
   prune), and reported by `verify` as `quarantined-lines`. Manifest and F1 index saves also
   count them in `SaveStats.quarantined` (printed as `quarantined=N`, or `would-quarantine=N` in
-  a dry run, when not zero); table merges and the prune are counted only by `verify`. A read alone, a dry run or a save that changes
-  nothing moves nothing.
+  a dry run, when not zero); table merges and the prune are counted only by `verify`. A read
+  alone, a dry run or a save that changes nothing moves nothing.
 - **Manifests, F1 indexes and tables are written durably by default** (DI-M3): file then
   directory flushed to stable storage around the atomic rename, as `filings-markdown` already
   did. `Config.durable_records=False` turns it off; artefacts rebuilt from a stored
   submission keep the plain atomic write.
-
 - **Error texts of a run report are cut between words** (300 characters for a sample, 500 for a
   fatal), with " …" where they stop: a sample no longer ends with half of a host, an address or a
   path.
