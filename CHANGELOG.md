@@ -64,8 +64,9 @@ Other changes:
   line of a manifest, F1 index or table that does not parse, so one torn line cannot take down
   an issuer; the next rewrite of that file then dropped it for good. It is now appended, as
   found, to `<file>.corrupt` (durably) just before the rewrite (a save, a table merge, an F1
-  prune), counted in `SaveStats.quarantined` (printed as `quarantined=N` when not zero), and
-  reported by `verify` as `quarantined-lines`. A read alone, a dry run or a save that changes
+  prune), and reported by `verify` as `quarantined-lines`. Manifest and F1 index saves also
+  count them in `SaveStats.quarantined` (printed as `quarantined=N`, or `would-quarantine=N` in
+  a dry run, when not zero); table merges and the prune are counted only by `verify`. A read alone, a dry run or a save that changes
   nothing moves nothing.
 - **Manifests, F1 indexes and tables are written durably by default** (DI-M3): file then
   directory flushed to stable storage around the atomic rename, as `filings-markdown` already
