@@ -81,6 +81,8 @@ def build_matrix(
                 latest = rec
             if rec.year is None:
                 continue
+            if rec.form_type.family == "A" and rec.sec_form.strip().upper().endswith("/A"):
+                continue  # an amendment (open10k imports them) is not the periodic report
             counts[(rec.form_type, rec.year)] += 1
         company = (latest.company_current or latest.company) if latest else ""
 

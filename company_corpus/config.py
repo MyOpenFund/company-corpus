@@ -32,6 +32,11 @@ _DEFAULT_RPS = 8.0
 MAX_FILINGS_MD_WORKERS = 16
 
 
+#: The annual report forms of the open 10-K dataset (never 20-F nor 40-F).
+DEFAULT_OPEN_10K_FORMS: tuple[str, ...] = (
+    "10-K", "10-K405", "10-KSB", "10KSB", "10KSB40", "10-KT", "10KT405")
+
+
 def _default_contact() -> str:
     # No hardcoded default: an unset env var means no contact is sent at all.
     return os.environ.get("COMPANY_CORPUS_CONTACT", "")
@@ -271,6 +276,31 @@ class Config:
     #: fetcher, so one SEC budget: ``requests_per_second`` holds across them; the main thread
     #: alone writes). ``1`` is the sequential run, byte for byte. An int within 1-16.
     filings_md_workers: int = 4
+
+    # The open 10-K dataset (``open-10k``, docs/OPEN_10K.md).
+    #: Hugging Face dataset, pinned to one commit: a revision is always a full commit hash.
+    open_10k_dataset: str = "alea-institute/kl3m-data-edgar-10-k"
+    open_10k_revision: str = "db0a4540aaf4b7409bb07f704d3e17d55bf4db90"
+    #: The tokenizer its texts are stored with, pinned the same way and checked by its hash.
+    open_10k_tokenizer: str = "alea-institute/kl3m-004-128k-cased"
+    open_10k_tokenizer_revision: str = "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+    open_10k_tokenizer_sha256: str = (
+        "9df7c7431fafda4697b5a27ef833e706b01b92c2876ba89b763272f4299d95c6")
+    #: Annual report forms imported, as the dataset writes them; each with its amendments (/A).
+    open_10k_forms: tuple[str, ...] = DEFAULT_OPEN_10K_FORMS
+    #: Exhibit types imported with the main document (type prefixes, matched like
+    #: ``exhibit_refuse_types``). EX-13 is the annual report to shareholders, where many
+    #: filings of the 1990s and 2000s keep their management discussion. ``()``: none.
+    open_10k_exhibit_types: tuple[str, ...] = ("EX-13",)
+    #: An acceptance time outside these New York hours (EDGAR's opening hours) is a
+    #: placeholder or an error: it counts as unknown.
+    open_10k_acceptance_hours: tuple[str, str] = ("06:00", "22:00")
+    #: ``open-10k import`` stops after this many data files in a row could not be read.
+    open_10k_max_consecutive_errors: int = 3
+    #: ``open-10k compare``: the gate asks that the median share of our words found in the
+    #: dataset's text reaches this.
+    open_10k_compare_min_recall: float = 0.98
+
     edgar_country_codes: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_EDGAR_COUNTRY_CODES))
 
@@ -372,10 +402,44 @@ class Config:
                 or not 1 <= self.filings_md_workers <= MAX_FILINGS_MD_WORKERS:
             raise ValueError("filings_md_workers must be an int within "
                              f"1-{MAX_FILINGS_MD_WORKERS}, got {self.filings_md_workers!r}")
+        self._check_open_10k()
         try:
             time.fromisoformat(self.store_known_at_fallback_time)
         except ValueError as exc:
             raise ValueError("store_known_at_fallback_time must be HH:MM:SS") from exc
+
+    def _check_open_10k(self) -> None:
+        for name in ("open_10k_revision", "open_10k_tokenizer_revision"):
+            if not re.fullmatch(r"[0-9a-f]{40}", str(getattr(self, name))):
+                raise ValueError(f"{name} must be a full commit hash (40 hex characters), got "
+                                 f"{getattr(self, name)!r}")
+        if not re.fullmatch(r"[0-9a-f]{64}", str(self.open_10k_tokenizer_sha256)):
+            raise ValueError("open_10k_tokenizer_sha256 must be a SHA-256 in hex")
+        self.open_10k_forms = tuple(self.open_10k_forms)
+        if not self.open_10k_forms or not set(self.open_10k_forms) <= set(DEFAULT_OPEN_10K_FORMS):
+            raise ValueError(f"open_10k_forms must be among {DEFAULT_OPEN_10K_FORMS}, got "
+                             f"{self.open_10k_forms!r}")
+        types = tuple(str(t).strip().upper() for t in self.open_10k_exhibit_types)
+        if not all(re.fullmatch(r"EX-\d[0-9A-Z.]*", t) for t in types):
+            raise ValueError(f"open_10k_exhibit_types must be exhibit types ('EX-13'), got "
+                             f"{self.open_10k_exhibit_types!r}")
+        self.open_10k_exhibit_types = tuple(dict.fromkeys(types))
+        try:
+            first, last = (time.fromisoformat(h) for h in self.open_10k_acceptance_hours)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("open_10k_acceptance_hours must be two HH:MM times") from exc
+        if first >= last:
+            raise ValueError("open_10k_acceptance_hours must be in order")
+        n = self.open_10k_max_consecutive_errors
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise ValueError(f"open_10k_max_consecutive_errors must be an int >= 1, got {n!r}")
+        if not 0.0 <= self.open_10k_compare_min_recall <= 1.0:
+            raise ValueError("open_10k_compare_min_recall must be within [0, 1]")
+
+    @property
+    def open_10k_dir(self) -> Path:
+        """Working files of the pinned dataset: file list, tokenizer, index, downloads."""
+        return self.data_dir / "open_10k" / self.open_10k_revision[:12]
 
     @property
     def user_agent(self) -> str:
