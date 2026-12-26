@@ -42,7 +42,8 @@ CONCEPT_KEYS = ("label", "statement", "instant", "kind", "filed_before_period_en
 CONCEPTS_FILE_KEYS = ("version", "conflict_tolerance", "restatement_tolerance",
                       "filed_before_period_end", "concepts")
 TABLE_KEYS = ("taxonomy", "namespace", "position_version_prefix", "concepts")
-ENTRY_KEYS = ("status", "on_several", "tags", "statement_only_tags", "computed", "rank")
+ENTRY_KEYS = ("status", "on_several", "tags", "statement_only_tags", "computed", "rank",
+              "broad_tags")
 
 
 class DictionaryError(ValueError):
@@ -82,6 +83,10 @@ class TagEntry:
     statement_only_tags: tuple[str, ...]  # "ns:Tag", count only on the concept's statement
     computed: ComputedTotal | None = None
     rank: str = "statement_first"         # one of RANKS
+    #: "ns:Tag" of the chain whose figure is broader than the concept (TASK-63: the IFRS combined
+    #: capex line also covers investment property and other non-current assets). Never the
+    #: chain's first tag; every value one of them gives is flagged ``broad_definition``.
+    broad_tags: tuple[str, ...] = ()
 
     @property
     def all_tags(self) -> tuple[str, ...]:
@@ -178,6 +183,22 @@ def _known_keys(raw: dict, allowed: Sequence[str], where: str) -> None:
         raise DictionaryError(f"{where}: unknown key(s) {', '.join(unknown)}")
 
 
+def _broad_tags(e: dict, where: str, namespace: str, chain: tuple[str, ...]) -> tuple[str, ...]:
+    raw = e.get("broad_tags", [])
+    if not isinstance(raw, list) or not all(isinstance(t, str) for t in raw):
+        raise DictionaryError(f"{where}: broad_tags must be a list of tags")
+    if raw and e.get("on_several") != "first":
+        raise DictionaryError(f"{where}: broad_tags need on_several first")
+    out = tuple(_full(t, namespace) for t in raw)
+    for full in out:
+        if full not in chain:
+            raise DictionaryError(f"{where}: broad tag {full} is not in its chain")
+        if full == chain[0]:
+            raise DictionaryError(f"{where}: broad tag {full} is the first tag: a broad tag is a "
+                                  "fallback only")
+    return out
+
+
 def _parse_concepts(raw: dict) -> dict[str, ConceptDef]:
     _known_keys(raw, CONCEPTS_FILE_KEYS, "concepts.json")
     default = _early_rule(raw.get("filed_before_period_end"), "concepts.json")
@@ -246,7 +267,9 @@ def _parse_table(name: str, raw: dict, concepts: dict[str, ConceptDef],
             if ns not in allowed:
                 raise DictionaryError(f"{where}: tag {full} is outside namespace {namespace}")
             seen[full] = where
-        entries[key] = TagEntry(key, e["status"], e["on_several"], tags, only, computed, rank)
+        broad = _broad_tags(e, where, namespace, (*tags, *only))
+        entries[key] = TagEntry(key, e["status"], e["on_several"], tags, only, computed, rank,
+                                broad)
     return TagTable(name, raw.get("taxonomy") or namespace, namespace, prefix, entries)
 
 

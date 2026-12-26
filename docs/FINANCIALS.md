@@ -108,7 +108,7 @@ instant, `kind` = `money`, `money/shares` or `shares`, `filed_before_period_end`
 tolerances), and one table per
 taxonomy, `concepts/tags/<table>.json`, holds that taxonomy's tags (its `taxonomy`, `namespace`, its
 `position_version_prefix`, and per concept a `status`, `on_several`, preference-ordered `tags`,
-`statement_only_tags`, `computed` and `rank`). The loaded tables are `us_gaap` and `ifrs_full`
+`statement_only_tags`, `computed`, `rank` and `broad_tags`). The loaded tables are `us_gaap` and `ifrs_full`
 (`DEFAULT_TABLES`). A full tag `ns:Tag` belongs to one table; the same bare name in two namespaces is
 two tags; a table may borrow `dei:` cover-page tags. Each concept has one meaning, a
 preference-ordered list of tags per taxonomy, and the statement it belongs on. In `tags/us_gaap.json`
@@ -125,22 +125,31 @@ Figures of different meanings are different concepts: `payables` and `payables_a
 NCI-inclusive figure lives in `equity_total`, so ROE and book value never divide parent income by
 parent+NCI equity.
 
-**IFRS capex and cfo additions (TASK-63, dictionary 3.1.0; awaiting the owner's decision).**
-- `capex` takes
+**IFRS combined capex line, flagged as a broad definition (TASK-63, dictionary 3.1.0; the
+owner's choice of 2026-12-27).**
+- `capex` (ifrs-full) takes
   `PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets`
-  after the PP&E-only line. It is broader than `PaymentsToAcquireProductiveAssets` (it also covers
-  investment property and other non-current assets).
-- `cfo` takes `CashFlowsFromUsedInOperatingActivitiesContinuingOperations` after the total.
-- The chain order decides only within one filing and statement tier: a second tag on the face, or
-  in a later filing, beats the first in a note or an earlier filing. Prudential H1 2018 `cfo` goes
-  from -731 m (the total, 2018 6-K) to 980 m (continuing operations, re-presented in the 2019 6-K
-  after the M&G demerger), and a series can mix the two.
-- Measured on the chantier 10 blind set (47 STOXX 600 issuers): 25 empty truth values become right
-  within 1%, 2 differ from the reader (Telefónica capex: a net face line under a company tag
-  against the standard tag's gross payments). Across all 851 summaries: about 240 values added
-  (older periods), 1 value changed (Prudential H1 2018), 22 summaries newly flagged `conflict`
-  where both tags are filed with different values (Unilever, SAP, Sanofi, Novartis, Eni `cfo`;
-  BAT `capex`), no summary re-dated.
+  after the PP&E-only line. That line may include investment property and other non-current
+  assets, so it is broader than the concept (and than the US `PaymentsToAcquireProductiveAssets`).
+  It is listed in the entry's `broad_tags`: every value it gives carries `broad_definition: true`
+  on the selection row, the view's concept row and the summary value; a derived quarter is broad
+  when either input is (a FY from the combined line less a 9M from the PP&E-only one mixes the two
+  scopes), a concept gap row when any candidate is. A reader that wants PP&E-only capex drops those
+  values.
+- A broad tag is never the first of its chain, and only a `first` entry takes one. The chain order
+  decides only within one filing and statement tier, as for any tag: the combined line on the face
+  of a later filing would still beat a PP&E-only line in a note, flagged.
+- Not flagged: metrics computed from a broad capex (free cash flow, FCF margin, capex intensity)
+  and the TTM block. A reader filters them through the period's `capex` value.
+- `cfo` stays the reported total: the IFRS continuing-operations line
+  (`CashFlowsFromUsedInOperatingActivitiesContinuingOperations`) is not mapped (IFRS 5: the
+  cash-flow total includes discontinued operations; a separate concept later, TASK-201).
+- Measured on the chantier 10 blind set (47 STOXX 600 issuers, main against this change): 22 empty
+  truth values filled, 20 within 1% and 2 differing from the reader (Telefónica: a net face line
+  under a company tag against the standard tag's gross payments); all 22 flagged. Across all 851
+  summaries: 160 capex values added (12 issuers, every one flagged), none changed or removed, no
+  summary re-dated, 29 TTM FCF margins added; 3 summaries newly flagged `conflict` where both lines
+  are filed with different values (BAT half-years 2023-2025; the PP&E-only value still answers).
 
 Of the 48 concepts reviewed for US GAAP, 41 are reviewed in the `ifrs_full` table (as reviewed on
 NatWest, AstraZeneca and JBS) and 7 are absent from it or `not_reviewed` there (`short_term_debt` is
@@ -227,6 +236,7 @@ credit line) still replaces the sum. Each result carries:
 | `on_statement` | the line is on the concept's statement, in the filing's own or borrowed positions |
 | `conflict` | Another candidate differs by more than `conflict_tolerance` (1%), or the value replaced an earlier one of the same tag by more than `restatement_tolerance` (50%). Both are in the dictionary file. |
 | `review_status` | `reviewed` or `not_reviewed` |
+| `broad_definition` | The value comes from one of the entry's `broad_tags`: a line broader than the concept (dictionary 3.1.0; today only the IFRS combined capex line). False for sums and computed totals. |
 | `dictionary_version` | The dictionary used |
 
 ### Facts filed before their period ended
@@ -424,8 +434,8 @@ Rules:
 
 **Marker.** A derived row copies its later input and sets `frequency = "quarterly"`,
 `period_start` (the day after the earlier input ends), `value`, `location = "derived"`,
-`original_tag = "derived:<later input's tag>"` and `derived` (the formula); `conflict` is either
-input's, `on_statement` both inputs'. Filed rows carry no `derived` key. In a `PeriodSummary`,
+`original_tag = "derived:<later input's tag>"` and `derived` (the formula); `conflict` and
+`broad_definition` are either input's, `on_statement` both inputs'. Filed rows carry no `derived` key. In a `PeriodSummary`,
 every value has `derived` (the formula, or null for a filed value) and its `tag` is the later
 input's filed tag; `metrics_from_derived(summary)` names the point-in-time metrics that rest on a
 derived value (free cash flow, FCF margin, capex intensity...). Those metrics' rows carry

@@ -190,16 +190,20 @@ def test_the_ifrs_table_changes_no_us_selection(name):
 
 
 # TASK-63: IFRS tags of the same meaning as tags the US-GAAP table already takes (chantier 10 blind
-# check: 25 of its 79 empties). Tags that would change a concept's meaning stay out (on the card).
+# check). Marc, 2026-12-27: capex takes the combined purchase line only as a fallback, flagged as a
+# broad definition; cfo stays the reported total (continuing operations: TASK-201).
+COMBINED = ("PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwill"
+            "InvestmentPropertyAndOtherNoncurrentAssets")
+PPE = "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"
+
+
 def test_the_same_meaning_ifrs_tags_are_mapped_and_the_others_are_not():
     ifrs = load_dictionary().table("ifrs-full").entries
     assert ifrs["revenue"].statement_only_tags == ("ifrs-full:Revenue",)
-    assert ifrs["cfo"].tags == ("ifrs-full:CashFlowsFromUsedInOperatingActivities",
-                                "ifrs-full:CashFlowsFromUsedInOperatingActivitiesContinuingOperations")
-    assert ifrs["capex"].tags == (
-        "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
-        "ifrs-full:PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwill"
-        "InvestmentPropertyAndOtherNoncurrentAssets")
+    assert ifrs["cfo"].tags == ("ifrs-full:CashFlowsFromUsedInOperatingActivities",)
+    assert ifrs["cfo"].broad_tags == ()
+    assert ifrs["capex"].tags == (f"ifrs-full:{PPE}", f"ifrs-full:{COMBINED}")
+    assert ifrs["capex"].broad_tags == (f"ifrs-full:{COMBINED}",)
     # RevenueFromContractsWithCustomers has the US-GAAP twin's meaning, but a chain tag dates a
     # period wherever it is filed: JBS's 6-K of 2025-11-13 carries a FY2024 figure the selection
     # never uses (not on its income statement), and FY2024 would be dated four months before the
@@ -207,9 +211,14 @@ def test_the_same_meaning_ifrs_tags_are_mapped_and_the_others_are_not():
     assert "ifrs-full:RevenueFromContractsWithCustomers" not in ifrs["revenue"].all_tags
     held_back = {"net_income": "ProfitLoss", "equity": "Equity", "revenue": "RevenueFromSaleOfGoods",
                  "eps_diluted": "DilutedEarningsLossPerShareFromContinuingOperations",
-                 "capex": "PurchaseOfOtherLongtermAssetsClassifiedAsInvestingActivities"}
+                 "capex": "PurchaseOfOtherLongtermAssetsClassifiedAsInvestingActivities",
+                 "cfo": "CashFlowsFromUsedInOperatingActivitiesContinuingOperations"}
     for concept, tag in held_back.items():
         assert f"ifrs-full:{tag}" not in ifrs[concept].all_tags, (concept, tag)
+    # no other entry of either table is broad
+    d = load_dictionary()
+    assert [(t.name, e.concept) for t in d.tables for e in t.entries.values() if e.broad_tags] == [
+        ("ifrs_full", "capex")]
 
 
 def _ifrs_run(facts, positions):
@@ -233,37 +242,40 @@ def _ifrs_run(facts, positions):
                                                    pa.Table.from_pylist(pos, schema=POSITION_SCHEMA))}
 
 
-def test_operating_cash_flow_prefers_the_total_over_continuing_operations():
+def test_capex_takes_the_combined_purchase_line_only_flagged_as_broad():
+    alone = _ifrs_run([(COMBINED, 12335)], [(COMBINED, "CF")])
+    assert alone["capex"]["value"] == 12335 and alone["capex"]["broad_definition"] is True
+    both = _ifrs_run([(PPE, 11000), (COMBINED, 12335)], [(PPE, "CF"), (COMBINED, "CF")])
+    assert both["capex"]["value"] == 11000            # the PP&E-only line first, as in US GAAP
+    assert both["capex"]["broad_definition"] is False
+    ppe = _ifrs_run([(PPE, 11000), ("CashFlowsFromUsedInOperatingActivities", 2500)],
+                    [(PPE, "CF"), ("CashFlowsFromUsedInOperatingActivities", "CF")])
+    assert ppe["capex"]["broad_definition"] is False and ppe["cfo"]["broad_definition"] is False
+
+
+def test_cfo_ignores_the_continuing_operations_total():
+    """cfo stays the reported total (IFRS 5: it includes discontinued operations): a filer that
+    files only the continuing-operations line has no cfo (its own concept later, TASK-201)."""
     alone = _ifrs_run([("CashFlowsFromUsedInOperatingActivitiesContinuingOperations", 2450)],
                       [("CashFlowsFromUsedInOperatingActivitiesContinuingOperations", "CF")])
-    assert alone["cfo"]["value"] == 2450
-    both = _ifrs_run([("CashFlowsFromUsedInOperatingActivities", 2500),
-                      ("CashFlowsFromUsedInOperatingActivitiesContinuingOperations", 2450)],
-                     [("CashFlowsFromUsedInOperatingActivities", "CF"),
-                      ("CashFlowsFromUsedInOperatingActivitiesContinuingOperations", "CF")])
-    assert both["cfo"]["value"] == 2500
+    assert "cfo" not in alone
 
 
-def test_capex_takes_the_combined_purchase_line_when_ppe_alone_is_not_filed():
-    combined = ("PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwill"
-                "InvestmentPropertyAndOtherNoncurrentAssets")
-    alone = _ifrs_run([(combined, 12335)], [(combined, "CF")])
-    assert alone["capex"]["value"] == 12335
-    both = _ifrs_run([("PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", 11000),
-                      (combined, 12335)],
-                     [("PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "CF"),
-                      (combined, "CF")])
-    assert both["capex"]["value"] == 11000            # the PP&E-only line first, as in US GAAP
-
-
-def test_rio_tinto_capex_is_its_combined_purchase_line():
+def test_rio_tinto_capex_is_its_combined_purchase_line_flagged_broad():
     """FY2025 20-F (trimmed real data): 'Purchases of property, plant and equipment and intangible
     assets' 12,335 m on the cash flow statement, no PP&E-only line."""
     r = pick(selected("rio_tinto"), "capex", "2025-12-31", "annual")
     assert millions(r) == 12335 and r["location"] == "statement"
+    assert r["broad_definition"] is True
 
 
-def test_prudential_cfo_is_its_continuing_operations_total():
-    """FY2025 20-F (trimmed real data): only the continuing-operations total is filed, 2,450 m."""
-    r = pick(selected("prudential"), "cfo", "2025-12-31", "annual")
-    assert millions(r) == 2450 and r["original_tag"].endswith("ContinuingOperations")
+def test_rio_tinto_summary_publishes_the_broad_flag():
+    from company_corpus.concepts.summaries import build_summaries
+
+    fx = fixture("rio_tinto")
+    out = build_summaries(fx["facts"], company="R", company_current="R",
+                          statements=fx["statements"])
+    fy = [s for s in out if s.period_end.isoformat() == "2025-12-31" and s.frequency == "annual"]
+    assert fy and fy[0].values["capex"]["broad_definition"] is True
+    others = [v for s in out for k, v in s.values.items() if k != "capex"]
+    assert others and not any(v["broad_definition"] for v in others)

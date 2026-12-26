@@ -1125,3 +1125,32 @@ def test_a_statement_first_concept_still_pairs_across_tags():
     rows = ytd_year()
     rows[-1] = {**rows[-1], "original_tag": "us-gaap:OtherCapexTag"}
     assert len(derived(with_derived_quarters(rows, load_dictionary()))) == 3
+
+
+# TASK-63: a derived quarter is a broad definition when either input is (the FY from the combined
+# IFRS capex line less a 9M from the PP&E-only line mixes the two scopes).
+def test_a_derived_quarter_is_broad_when_either_input_is():
+    rows = ytd_year(broad_definition=False)
+    rows[3]["broad_definition"] = True                # the FY from the broad line
+    got = by_end(with_derived_quarters(rows))
+    assert got["2024-12-31"]["broad_definition"] is True          # FY - 9M
+    assert got["2024-06-30"]["broad_definition"] is False         # 6M - Q1
+    assert got["2024-09-30"]["broad_definition"] is False         # 9M - 6M
+    rows = ytd_year(broad_definition=False)
+    rows[0]["broad_definition"] = True                # the Q1 (earlier input of 6M - Q1)
+    assert by_end(with_derived_quarters(rows))["2024-06-30"]["broad_definition"] is True
+
+
+def test_a_row_without_the_flag_derives_an_unflagged_quarter():
+    """Rows written before dictionary 3.1.0 have no ``broad_definition``: read as False."""
+    got = by_end(with_derived_quarters(ytd_year()))
+    assert all(r["broad_definition"] is False for r in got.values())
+
+
+def test_the_summary_value_carries_the_broad_flag():
+    d = load_dictionary()
+    r = row("capex", "annual", "2024-01-01", "2024-12-31", 5, "2025-02-05", "FY",
+            broad_definition=True)
+    assert _value(r, d, ["us-gaap"])["broad_definition"] is True
+    plain = row("capex", "annual", "2024-01-01", "2024-12-31", 5, "2025-02-05", "FY")
+    assert _value(plain, d, ["us-gaap"])["broad_definition"] is False

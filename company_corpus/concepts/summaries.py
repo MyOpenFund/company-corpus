@@ -121,13 +121,16 @@ def _plain(value: Decimal) -> int | float:
 def _value(row: dict, d: Dictionary, namespaces: Sequence[str]) -> dict:
     """One summary value. A derived quarter (chantier 12) reports its later input's filed tag,
     without the ``derived:`` prefix (the formula is in ``derived``): the engine compares tags by
-    equality (e.g. the mixed equity base gate of ``compute_derived``)."""
+    equality (e.g. the mixed equity base gate of ``compute_derived``). ``broad_definition``
+    (TASK-63): the value comes from a line broader than the concept (a row without the key, as
+    written before dictionary 3.1.0, reads False)."""
     tag = row["original_tag"].removeprefix("derived:")
     for ns in namespaces:
         tag = tag.replace(f"{ns}:", "")
     return {"value": _plain(row["value"]), "unit": row["unit"],
             "label": d.concepts[row["concept"]].label, "tag": tag, "location": row["location"],
             "conflict": row["conflict"], "on_statement": row["on_statement"],
+            "broad_definition": bool(row.get("broad_definition")),
             "derived": derived_formula(row)}
 
 

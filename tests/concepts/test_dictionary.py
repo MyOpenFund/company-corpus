@@ -195,3 +195,34 @@ def test_a_stray_top_level_key_is_refused(where):
     (concepts if where == "concepts.json" else tables[0][1])["conflict_tolerence"] = 0.02
     with pytest.raises(DictionaryError, match=f"{where}: unknown key.*conflict_tolerence"):
         parse_dictionary(concepts, tables)
+
+
+# TASK-63: a tag broader than its concept answers only as a fallback, and every value it gives is
+# flagged ``broad_definition`` (Marc, 2026-12-27, the IFRS combined capex line).
+@pytest.mark.parametrize("broad, message", [
+    (["PaymentsForCapitalImprovements"], None),
+    (["PaymentsToAcquirePropertyPlantAndEquipment"], "first tag"),
+    (["us-gaap:Revenues"], "not in its chain"),
+    ("PaymentsForCapitalImprovements", "list"),
+])
+def test_broad_tags_are_later_tags_of_the_entry_chain(broad, message):
+    concepts, tables = copy.deepcopy(_raw())
+    tables[0][1]["concepts"]["capex"]["broad_tags"] = broad
+    if message is None:
+        e = parse_dictionary(concepts, tables).table("us-gaap").entries["capex"]
+        assert e.broad_tags == ("us-gaap:PaymentsForCapitalImprovements",)
+    else:
+        with pytest.raises(DictionaryError, match=rf"us_gaap: capex: .*{message}"):
+            parse_dictionary(concepts, tables)
+
+
+def test_broad_tags_need_a_first_entry():
+    concepts, tables = copy.deepcopy(_raw())
+    entry = tables[0][1]["concepts"]["debt_components"]
+    entry["broad_tags"] = [entry["tags"][1]]
+    with pytest.raises(DictionaryError, match="debt_components: broad_tags need on_several first"):
+        parse_dictionary(concepts, tables)
+
+
+def test_an_entry_without_broad_tags_has_none():
+    assert load_dictionary().table("us-gaap").entries["capex"].broad_tags == ()

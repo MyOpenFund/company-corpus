@@ -128,6 +128,8 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
     (``derived:`` + the later input's) and ``derived`` (the formula). ``conflict`` is the OR of
     the inputs' and ``on_statement`` the AND: more truthful than the blanket FALSE/TRUE of the
     derived totals (spec §4 reuses their convention for ``location`` and ``original_tag`` only).
+    ``broad_definition`` is the OR of the inputs' (TASK-63; a row without the key reads False): a
+    FY from a broad line less a 9M from the narrow one mixes the two scopes.
     Filed rows carry no ``derived`` key.
     """
     d = dictionary if dictionary is not None else load_dictionary()
@@ -273,7 +275,9 @@ def _candidates(rows: list[dict], d: Dictionary,
                              original_tag=_TAG_PREFIX + later["original_tag"], derived=formula,
                              conflict=bool(earlier.get("conflict")) or bool(later.get("conflict")),
                              on_statement=bool(earlier.get("on_statement"))
-                             and bool(later.get("on_statement")))
+                             and bool(later.get("on_statement")),
+                             broad_definition=bool(earlier.get("broad_definition"))
+                             or bool(later.get("broad_definition")))
                     order = (rank, earlier["valid_date"], earlier["period_start"],
                              str(later.get("filing_ref") or ""),
                              str(later.get("source_doc_id") or ""),

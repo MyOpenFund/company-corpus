@@ -168,11 +168,11 @@ def compare(name: str) -> Counter:
     return counts
 
 
-def test_fixtures_are_the_29_concept_fixtures():
+def test_fixtures_are_the_28_concept_fixtures():
     # 23 + general_motors (chantier 13 task 5) + applied_materials and bxp (chantier 9 leftovers)
-    # + diageo (TASK-62, a filer that changed presentation currency) + rio_tinto and prudential
-    # (TASK-63, IFRS same-meaning tags)
-    assert len(FIXTURE_NAMES) == 29
+    # + diageo (TASK-62, a filer that changed presentation currency) + rio_tinto (TASK-63, the IFRS
+    # combined capex line)
+    assert len(FIXTURE_NAMES) == 28
 
 
 #: TASK-62: the view outputs only the published series (each period in its first-published

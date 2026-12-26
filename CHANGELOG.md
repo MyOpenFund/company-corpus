@@ -8,6 +8,14 @@ above it.
 
 ## Unreleased
 
+- **IFRS capex takes the combined purchase line, flagged as a broad definition** (TASK-63,
+  dictionary 3.1.0). `capex` (ifrs-full) falls back on the PP&E, intangibles, investment property
+  and other non-current assets line after the PP&E-only line. A tag table entry may list
+  `broad_tags`; every value such a tag gives carries the new `broad_definition` field (selection
+  rows and the `fundamentals_concepts` Recipe, view concept rows, summary values; OR of the inputs
+  in a derived quarter), so a reader can drop it. `cfo` is unchanged (the reported total). Blind
+  set: 22 empty values filled (20 within 1%), 160 capex values added across 851 summaries, none
+  changed, none re-dated, 3 newly in `conflict`.
 - **A held-back filing no longer dates a period** (2026-12-23 review, finding 2). When the currency
   guard holds a filing back (EUR, USD, EUR), the period takes the next filing's values in its own
   currency but kept the held-back filing's `publication_date` and `accession`: values first filed a
