@@ -153,7 +153,7 @@ class FilingRecord:
     primary_doc_url: str = ""             # the report document itself
     submission_url: str = ""              # the complete-submission .txt
 
-    provenance: str = "edgar_index"       # edgar_index | edgar_fts | edgar_submissions | wayback
+    provenance: str = "edgar_index"       # edgar_index | edgar_fts | edgar_submissions | wayback | kl3m_edgar_10k
     submission_sha256: str | None = None  # hash of the stored submission (integrity/dedup)
     #: Hash of the primary document as the authority served it (the bytes decomposed out of
     #: the submission; family F: the summary HTML). The contract row's ``sha256``. It stays
@@ -201,6 +201,17 @@ class FilingRecord:
     @property
     def year(self) -> int | None:
         return self.filing_date.year if self.filing_date else None
+
+    @property
+    def markdown_source(self) -> str | None:
+        """Where the Markdown's text comes from: ``"sec"`` (our conversion of the originals), or
+        the open dataset it was imported from (``open10k``), as its ``sources`` say; None
+        without Markdown. Derived, never stored: a stored copy would outlive an overwrite
+        through the sticky merge."""
+        if not self.markdown_path:
+            return None
+        return next((s["dataset"] for s in self.sources or ()
+                     if s.get("kept") == "markdown" and s.get("dataset")), "sec")
 
     def to_row(self, *, artifact_preference: Sequence[str] = DEFAULT_VAULT_ARTIFACT_PREFERENCE
                ) -> dict:
@@ -271,6 +282,8 @@ class FilingRecord:
                              if self.sources is not None else None), False)):
             if value is not None or keep_null:
                 row[name] = value
+        if self.markdown_source not in (None, "sec"):
+            row["markdown_source"] = self.markdown_source
         return row
 
     @classmethod

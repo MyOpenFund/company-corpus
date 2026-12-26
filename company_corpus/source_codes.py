@@ -192,7 +192,7 @@ _ALIASES: dict[str, str] = {
 #: corpus's own decision. Callers route these to the run report's
 #: :meth:`company_corpus.runreport.RunReport.record_local_refusal` counter,
 #: which counts them as failures of the run under no source row at all.
-LOCAL_SOURCES: frozenset[str] = frozenset({"storage", "f1_prune", "filings_md"})
+LOCAL_SOURCES: frozenset[str] = frozenset({"storage", "f1_prune", "filings_md", "open_10k"})
 
 
 def is_local_source(name: "str | None") -> bool:

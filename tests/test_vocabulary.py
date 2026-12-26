@@ -41,7 +41,7 @@ def test_doc_types_are_the_vault_families_only():
 
 def test_provenances_are_the_sec_ones():
     assert build_vocabulary()["provenances"] == list(SEC_PROVENANCES) == [
-        "edgar_index", "edgar_fts", "edgar_submissions", "wayback"]
+        "edgar_index", "edgar_fts", "edgar_submissions", "wayback", "kl3m_edgar_10k"]
 
 
 def test_the_vault_golden_excerpt_is_part_of_this_vocabulary():
