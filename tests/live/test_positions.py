@@ -12,7 +12,7 @@ from company_corpus.live.filings import FilingRef
 from company_corpus.live.positions import (
     MAX_SCHEMAS, _tag_version, _walk, classify_report, filing_positions,
 )
-from company_corpus.live.sec import SecNotFound
+from company_corpus.live.sec import SecNotAFile, SecNotFound, SecUnavailable, is_sec_down
 from company_corpus.opendata.statements import KEPT_STATEMENTS, statement_rows
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "live"
@@ -259,8 +259,6 @@ def test_missing_index_returns_empty():
 
 
 @pytest.mark.parametrize("name, body", [
-    ("index.json", b"{not json"),
-    ("index.json", b'{"directory": []}'),
     ("FilingSummary.xml", b"<FilingSummary><MyReports>"),
     (PRE, b"<link:linkbase xmlns:link='x'><unclosed>"),
     ("FilingSummary.xml", b'<?xml version="1.0" encoding="shift_jis"?><FilingSummary/>'),
@@ -273,6 +271,59 @@ def test_malformed_files_give_no_positions_and_a_counter(name, body):
     assert counters["positions:malformed"] == 1
 
 
+HTML_PAGE = b"\n  <!DOCTYPE html>\n<html><head><title>SEC.gov | Request</title></head><body></body></html>"
+
+
+@pytest.mark.parametrize("name, body", [
+    ("index.json", b""), ("index.json", b"{not json"), ("index.json", b'{"directory": []}'),
+    ("index.json", HTML_PAGE), ("index.json", b"\xef\xbb\xbf<HTML><body>maintenance</body>"),
+    ("FilingSummary.xml", b""), ("FilingSummary.xml", b"  \r\n"),
+    ("FilingSummary.xml", HTML_PAGE), (PRE, b""), (PRE, HTML_PAGE),
+    # fix wave (Fable review of #56): pages that do not start with "<html"
+    ("FilingSummary.xml", b"<!-- edge -->\n<!DOCTYPE html><html><body>busy</body></html>"),
+    ("FilingSummary.xml", b'<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"/>'),
+    ("FilingSummary.xml", "<!DOCTYPE html><html></html>".encode("utf-16")),
+    ("FilingSummary.xml", b"<head><title>Error</title></head>"),
+    ("FilingSummary.xml", b"Request Rate Threshold Exceeded"),
+    (PRE, b'{"error": "unavailable"}'), (PRE, b"\x1f\x8b\x08\x00compressed"),
+    ("index.json", b"Request Rate Threshold Exceeded"),
+])
+def test_a_200_answer_that_is_not_the_file_is_an_error_not_a_blind_filing(name, body):
+    """index.json and FilingSummary.xml are written by EDGAR, never by the filer, and no accepted
+    XBRL file is empty or an HTML page: such a 200 answer comes from the SEC or a proxy in
+    between, so it raises ``SecNotAFile`` (a ``SecUnavailable``: the SEC is down for this
+    filing) instead of counting ``positions:malformed`` (2026-12-23 review, rule 3)."""
+    counters = Counter()
+    with pytest.raises(SecNotAFile) as info:
+        filing_positions(REF, FakeSec(_routes(**{name: body})), counters=counters)
+    assert isinstance(info.value, SecUnavailable) and is_sec_down(info.value)
+    assert info.value.url == f"{FOLDER}/{name}"
+    assert not counters
+
+
+@pytest.mark.parametrize("name, body", [
+    (PRE, "<?xml version='1.0'?><link:linkbase xmlns:link='x'/>".encode("utf-16")),
+    (PRE, b"\xef\xbb\xbf\n  <!-- by a filer agent --><link:linkbase xmlns:link='x'/>"),
+    ("FilingSummary.xml", b"<FilingSummary><MyReports>"),  # truncated XML: still malformed
+    # HTML words inside valid XML, never at its first tag (second review of #56)
+    (PRE, b"<!-- see <html> report --><link:linkbase xmlns:link='x'/>"),
+    (PRE, b"<?xml version='1.0'?><xs:schema xmlns:xs='x'><xs:annotation><xs:documentation>"
+          b"<![CDATA[<html><body>notes</body></html>]]></xs:documentation></xs:annotation>"),
+    (PRE, b"<xs:schema xmlns:xs='x'><xs:documentation><body xmlns='http://www.w3.org/1999/xhtml'>"
+          b"</body></xs:documentation></xs:schema>"),
+])
+def test_xml_that_starts_as_xml_is_never_taken_for_a_page(name, body):
+    counters = Counter()
+    assert filing_positions(REF, FakeSec(_routes(**{name: body})), counters=counters) == []
+    assert set(counters) <= {"positions:malformed", "positions:no_presentation"} and counters
+
+
+def test_not_a_file_survives_pickling():
+    import pickle
+    exc = pickle.loads(pickle.dumps(SecNotAFile("https://x/index.json", "empty body")))
+    assert exc.url == "https://x/index.json" and "empty body" in str(exc)
+
+
 def test_doctype_is_refused_before_parsing():
     bomb = (b'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "aaaaaaaaaa">'
             b'<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]><FilingSummary>&b;</FilingSummary>')
@@ -283,7 +334,7 @@ def test_doctype_is_refused_before_parsing():
              declared.encode("utf-16-le"), declared.encode("utf-16-be"),  # BOM-less, declared
              undeclared.encode("utf-16-le"), undeclared.encode("utf-16-be")]  # BOM-less, no declaration
     # Were the entities expanded, the summary would parse and count no_statement_reports instead.
-    for body in (bomb, external, *utf16, b"\xff\xfe\x00", b'<!DOCTYPE FilingSummary><FilingSummary/>'):
+    for body in (bomb, external, *utf16, b'<!DOCTYPE FilingSummary><FilingSummary/>'):
         counters = Counter()
         assert filing_positions(REF, FakeSec(_routes(**{"FilingSummary.xml": body})), counters=counters) == []
         assert counters == Counter({"positions:malformed": 1}), body[:40]
