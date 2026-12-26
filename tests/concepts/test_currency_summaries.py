@@ -53,7 +53,8 @@ def _merge(*parts):
 
 _PLACES = {"Assets": "BS", "EquityAttributableToOwnersOfParent": "BS", "Revenue": "IS",
            "ProfitLossAttributableToOwnersOfParent": "IS", "ProfitLoss": "IS",
-           "CashFlowsFromUsedInOperatingActivities": "CF"}
+           "CashFlowsFromUsedInOperatingActivities": "CF", "AdjustedWeightedAverageShares": "IS",
+           "DilutedEarningsLossPerShare": "IS"}
 
 
 def _statements(facts):
@@ -468,16 +469,43 @@ def test_ttm_after_a_change_ignores_new_currency_comparatives_filed_later():
 A21 = "0000000001-22-000001"
 
 
+def _shares(accn, filed, fy, *, shares=1000, eps=None, unit="USD"):
+    """A report's diluted share count (no currency) and EPS for fiscal year ``fy``."""
+    s_, e = f"{fy}-01-01", f"{fy}-12-31"
+    out = {"ifrs-full:AdjustedWeightedAverageShares": [
+        _pt("shares", shares, e, accn, filed, start=s_)]}
+    if eps is not None:
+        out["ifrs-full:DilutedEarningsLossPerShare"] = [
+            _pt(f"{unit}/shares", eps, e, accn, filed, start=s_)]
+    return out
+
+
+def _held_back_case(*, shares: bool, comparative: bool = True, balances_only: bool = False,
+                    eps: bool = True):
+    """FY2021 EUR, FY2022 USD (held back), FY2023 EUR with an EUR comparative of FY2022."""
+    if balances_only:  # the USD report and the comparative carry FY2022 balances only
+        fy22 = {"ifrs-full:Assets": [_pt("USD", 77, "2022-12-31", A22, "2023-03-01")]}
+        comp = {"ifrs-full:Assets": [_pt("EUR", 66, "2022-12-31", A23, "2024-03-01")]}
+    else:
+        fy22 = _year("USD", A22, "2023-03-01", 2022, assets=77, revenue=13)
+        comp = _year("EUR", A23, "2024-03-01", 2022, assets=66, revenue=11)
+    parts = [_year("EUR", A21, "2022-03-01", 2021, assets=55, revenue=10), fy22,
+             _year("EUR", A23, "2024-03-01", 2023, assets=70, revenue=12)]
+    if comparative:
+        parts.append(comp)
+    if shares:  # every real report carries its share count and EPS
+        parts += [_shares(A21, "2022-03-01", 2021, eps=1 if eps else None, unit="EUR"),
+                  _shares(A22, "2023-03-01", 2022, eps=2 if eps else None, unit="USD"),
+                  _shares(A23, "2024-03-01", 2023, eps=3 if eps else None, unit="EUR")]
+    return _merge(*parts)
+
+
 def test_a_held_back_filing_never_dates_the_period_it_does_not_fill():
     """EUR, one USD annual report, EUR again: the guard holds the USD report back, so FY2022
     takes the EUR comparative of the 2024 report. That comparative was first filed on
     2024-03-01, so FY2022 is dated by it, never by the held-back report of 2023-03-01 (a year
     of look-ahead), on both paths (2026-12-23 review, finding 2)."""
-    facts = _merge(_year("EUR", A21, "2022-03-01", 2021, assets=55, revenue=10),
-                   _year("USD", A22, "2023-03-01", 2022, assets=77, revenue=13),
-                   _year("EUR", A23, "2024-03-01", 2023, assets=70, revenue=12),
-                   _year("EUR", A23, "2024-03-01", 2022, assets=66, revenue=11))  # comparative
-    out = both(facts)
+    out = both(_held_back_case(shares=False))
     fy22 = out[(2022, "annual")]
     assert (fy22.currency, money(fy22, "assets"), money(fy22, "revenue")) == \
         ("EUR", (66, "EUR"), (11, "EUR"))
@@ -485,3 +513,48 @@ def test_a_held_back_filing_never_dates_the_period_it_does_not_fill():
     fy21 = out[(2021, "annual")]
     assert (fy21.publication_date, fy21.accession) == (date(2022, 3, 1), A21)
     assert out[(2023, "annual")].publication_date == date(2024, 3, 1)
+
+
+@pytest.mark.parametrize("balances_only", [False, True])
+def test_a_share_count_in_the_held_back_filing_never_dates_the_period(balances_only):
+    """The held-back report also gives FY2022's share count (no currency) and EPS (USD/shares),
+    as every real report does: neither dates FY2022, whose money was first filed in EUR on
+    2024-03-01 (review of the first fix). With balances only and a share count, the same (an
+    EPS there would be the period's only flow money, so the guard would keep its USD)."""
+    case = _held_back_case(shares=True, balances_only=balances_only, eps=not balances_only)
+    fy22 = both(case)[(2022, "annual")]
+    assert fy22.currency == "EUR" and money(fy22, "assets") == (66, "EUR")
+    assert (fy22.publication_date, fy22.accession) == (date(2024, 3, 1), A23)
+
+
+def test_a_held_back_filing_alone_on_its_period_keeps_it():
+    """No later filing gives FY2022 (no comparative): the guard has nothing else to take, so
+    FY2022 stays as the USD report published it, dated by that report."""
+    fy22 = both(_held_back_case(shares=True, comparative=False))[(2022, "annual")]
+    assert (fy22.currency, money(fy22, "revenue")) == ("USD", (13, "USD"))
+    assert (fy22.publication_date, fy22.accession) == (date(2023, 3, 1), A22)
+
+
+def test_a_share_count_in_an_unsettled_filing_never_dates_the_period():
+    """The ambiguous filing (as much EUR as USD, no balance sheet) also gives the share count:
+    it publishes no money for FY2022, so it does not date it either."""
+    s, e = "2022-01-01", "2022-12-31"
+    facts = _merge({"ifrs-full:Revenue": [_pt("EUR", 9, e, A22, "2023-03-01", start=s)],
+                    "ifrs-full:ProfitLoss": [_pt("USD", 2, e, A22, "2023-03-01", start=s)]},
+                   _shares(A22, "2023-03-01", 2022),
+                   _year("EUR", A23, "2024-03-01", 2023, assets=60, revenue=10),
+                   _year("EUR", A23, "2024-03-01", 2022, assets=55, revenue=9),
+                   _shares(A23, "2024-03-01", 2023))
+    fy22 = both(facts)[(2022, "annual")]
+    assert fy22.currency == "EUR" and money(fy22, "revenue") == (9, "EUR")
+    assert (fy22.publication_date, fy22.accession) == (date(2024, 3, 1), A23)
+
+
+def test_a_period_with_only_share_counts_is_still_dated():
+    """A period whose only values have no currency keeps its first filing as its date (on each
+    path: their currency default for such a period differs, out of scope here)."""
+    facts = _merge(_year("EUR", A21, "2022-03-01", 2021, assets=55, revenue=10),
+                   _shares(A22, "2023-03-01", 2022))
+    for out in (_f1(facts), _store(facts)):
+        fy22 = out[(2022, "annual")]
+        assert (fy22.publication_date, fy22.accession) == (date(2023, 3, 1), A22)
