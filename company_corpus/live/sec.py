@@ -33,7 +33,8 @@ class SecError(Exception):
     * :class:`SecRefused` (``RuntimeError``): HTTP 403 "undeclared automated tool" page: every
       request would be refused, so callers propagate it;
     * :class:`SecUnavailable` (``RuntimeError``): connection errors, timeouts, HTTP 429 and 5xx
-      after every retry, or a ``Retry-After`` above ``retry_after_max_s``;
+      after every retry, or a ``Retry-After`` above ``retry_after_max_s``; its subclass
+      :class:`SecNotAFile`: a 200 answer for a filing file that cannot be that file;
     * :class:`SecNotFound` (``LookupError``): HTTP 404 for this URL;
     * :class:`SecHttpError` (``RuntimeError``): any other non-2xx answer (400, 401, a 403
       without the undeclared-tool page, 410...), after a single request: it concerns this URL.
@@ -52,6 +53,24 @@ class SecUnavailable(SecError, RuntimeError):
     """The SEC stayed unreachable or throttled after every retry."""
 
 
+class SecNotAFile(SecUnavailable):
+    """The SEC answered 200 for a filing file with a body that cannot be that file: an empty
+    body, an HTML page, an XML file that does not start as XML (plain text, JSON, compressed
+    bytes), or an ``index.json`` that is not EDGAR's folder listing. Such a page comes
+    from the SEC or a proxy in between, never from the filer (EDGAR writes ``index.json`` and
+    ``FilingSummary.xml`` and accepts no empty or HTML XBRL file), so it counts as the SEC being
+    down for that filing: a ``SecUnavailable``, which ``is_sec_down`` and every caller catching
+    ``SecUnavailable`` already treat as such. ``url`` holds the requested URL; a caching
+    :class:`SecGet` that stored the body must evict it."""
+
+    def __init__(self, url: str, why: str):
+        super().__init__(url, why)  # both in ``args``: the error pickles and copies
+        self.url, self.why = url, why
+
+    def __str__(self) -> str:
+        return f"{self.url}: 200 answer that is not the file ({self.why})"
+
+
 class SecNotFound(SecError, LookupError):
     """The SEC answered 404 for the requested URL."""
 
@@ -66,7 +85,7 @@ class SecHttpError(SecError, RuntimeError):
 
 def is_sec_down(exc: BaseException) -> bool:
     """True when the SEC refused or could not answer, so a filing left without its positions
-    could change a figure: ``SecUnavailable``, ``SecRefused``, or a ``SecHttpError`` other than
+    could change a figure: ``SecUnavailable`` (``SecNotAFile`` included), ``SecRefused``, or a ``SecHttpError`` other than
     410 (a rate-limit page is a 403 without the "undeclared" words). False for a file that is
     gone (``SecNotFound``, ``SecHttpError`` 410) and for anything that is not an SEC error."""
     if isinstance(exc, (SecUnavailable, SecRefused)):

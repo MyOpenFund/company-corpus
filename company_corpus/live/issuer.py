@@ -9,7 +9,7 @@ exists here, so ``manifest_doc_ids`` is empty and every row counts ``filing_not_
 Statement positions are rebuilt per filing (``filing_positions``) for the report forms of
 ``POSITIONS_FORMS`` whose ``report_date`` falls in the window, and ordered like the FSDS file
 ``statements`` writes. In ``issuer_tables`` a filing whose files stay unreachable
-(``SecUnavailable``) or get an HTTP error other than 404 (``SecHttpError``) counts
+(``SecUnavailable``, or ``SecNotAFile``: a 200 answer that is not the file) or get an HTTP error other than 404 (``SecHttpError``) counts
 ``positions:fetch_failed`` and has no positions of its own: the selection borrows those of an
 earlier filing. A missing positions file (404) counts ``positions:no_index``,
 ``positions:no_filing_summary``... (``filing_positions`` reads it as "no file").

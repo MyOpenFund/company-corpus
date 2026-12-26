@@ -12,6 +12,7 @@ pytest.importorskip("open_data_store")
 from company_corpus.live import issuer as live_issuer
 from company_corpus.live.sec import (
     SecHttpError,
+    SecNotAFile,
     SecNotFound,
     SecRefused,
     SecUnavailable,
@@ -77,7 +78,7 @@ def test_issuer_tables_output_is_frozen(config, monkeypatch, case):
     (SecUnavailable("x"), True), (SecRefused("x"), True),
     (SecHttpError(400, "x"), True), (SecHttpError(401, "x"), True),
     (SecHttpError(403, "rate limited"), True), (SecHttpError(410, "x"), False),
-    (SecNotFound("x"), False), (ValueError("x"), False)])
+    (SecNotAFile("u", "x"), True), (SecNotFound("x"), False), (ValueError("x"), False)])
 def test_is_sec_down(exc, down):
     from company_corpus.live.sec import is_sec_down
     assert is_sec_down(exc) is down
@@ -139,7 +140,8 @@ def test_forms_restrict_the_accessions(config, monkeypatch):
 
 
 @pytest.mark.parametrize("exc", [SecUnavailable("throttled"), SecHttpError(400, "x"),
-                                 SecHttpError(401, "x"), SecHttpError(403, "rate limited")])
+                                 SecHttpError(401, "x"), SecHttpError(403, "rate limited"),
+                                 SecNotAFile("https://www.sec.gov/x/index.json", "an HTML page")])
 def test_raise_propagates_the_sec_down_failures_with_the_accession(config, monkeypatch, exc):
     with pytest.raises(type(exc)) as info:
         _sp(config, monkeypatch, failures={Q24: exc})  # "raise" is the default
@@ -147,7 +149,8 @@ def test_raise_propagates_the_sec_down_failures_with_the_accession(config, monke
 
 
 @pytest.mark.parametrize("exc", [SecUnavailable("throttled"), SecHttpError(403, "x"),
-                                 SecHttpError(410, "gone"), SecNotFound("gone")])
+                                 SecHttpError(410, "gone"), SecNotFound("gone"),
+                                 SecNotAFile("https://www.sec.gov/x/index.json", "empty")])
 def test_blind_counts_every_fetch_failure(config, monkeypatch, exc):
     res = _sp(config, monkeypatch, failures={Q24: exc}, on_sec_down="blind")
     assert res.counters["positions:fetch_failed"] == 1
@@ -238,3 +241,33 @@ def test_the_window_equals_issuer_tables_on_the_same_bytes(config, monkeypatch):
     t = _live(config, FakeSec(_corpus(config)), positions_from=lo, positions_to=hi)
     res = _sp(config, monkeypatch, period_from=lo, period_to=hi, on_sec_down="blind")
     assert res.table.equals(t.filing_statements) and res.selected == [K24, Q24]
+
+
+# ---- rule 3 of the 2026-12-23 review: a 200 answer that is not a filing is an error ----
+class _HtmlArchives:
+    """Serves the submissions as recorded and a 200 HTML page for every filing file."""
+
+    def __init__(self, sec):
+        self.sec = sec
+
+    def get_bytes(self, url, *, max_age_s=None):
+        if "/Archives/edgar/data/" in url:
+            return b"<!DOCTYPE html><html><body>Your request is being processed</body></html>"
+        return self.sec.get_bytes(url, max_age_s=max_age_s)
+
+
+def test_raise_fails_when_the_sec_answers_200_with_a_page_that_is_not_a_filing(config):
+    from company_corpus.live.issuer import statement_positions
+    archive, sec = _archive(config)
+    with pytest.raises(SecNotAFile) as info:
+        statement_positions(archive, _HtmlArchives(sec), config=config, now=NOW)
+    assert info.value.accession == K24 and info.value.url.endswith("/index.json")
+
+
+def test_blind_keeps_such_a_filing_blind_and_says_why(config):
+    from company_corpus.live.issuer import statement_positions
+    archive, sec = _archive(config)
+    res = statement_positions(archive, _HtmlArchives(sec), config=config, now=NOW,
+                              on_sec_down="blind")
+    assert res.table.num_rows == 0 and res.counters["positions:fetch_failed"] == 3
+    assert res.blind == {a: "positions:fetch_failed SecNotAFile" for a in (K24, Q24, K23)}
