@@ -99,6 +99,20 @@ def test_an_unreadable_filing_is_named(tmp_path):
     assert not rep.gate and ACC in rep.unreadable[0]
 
 
+def test_a_text_of_ours_without_words_closes_it(both):
+    rep = both("| | |", ten_k(2005))
+    assert not rep.gate and any("no word" in r for r in rep.reasons)
+
+
+def test_a_damaged_manifest_is_not_an_absence(tmp_path):
+    a = put(tmp_path / "a", ten_k(2005))
+    b = put(tmp_path / "b", ten_k(2005), dataset="d@1")
+    with a.manifest_file(GONE).open("a") as fh:
+        fh.write('{"doc_id": "cut')
+    rep = compare_corpora(ours=a, dataset=b)
+    assert not rep.gate and len(rep.unreadable) == 1
+
+
 def test_report_files(both, tmp_path):
     rep = both(ten_k(2005), ten_k(2005))
     a, b = write_report(rep, tmp_path / "out")

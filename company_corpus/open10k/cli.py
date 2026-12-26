@@ -8,6 +8,7 @@ run partial: exit 3. ``compare`` exits 1 when its gate is closed.
 from __future__ import annotations
 
 import argparse
+import re
 import statistics
 from pathlib import Path
 
@@ -31,21 +32,30 @@ def _numbers(value: str) -> list[int]:
     return out
 
 
+def _years(value: str) -> tuple[int, int]:
+    """``2008`` or ``1999-2008``: a list or a reversed range would select other years than
+    those written."""
+    m = re.fullmatch(r"(\d{4})(?:-(\d{4}))?", value.strip())
+    first, last = (int(m.group(1)), int(m.group(2) or m.group(1))) if m else (1, 0)
+    if first > last:
+        raise argparse.ArgumentTypeError(f"a year or a range such as 1999-2008, got {value!r}")
+    return first, last
+
+
 def add_parser(sub, *, non_negative) -> None:
     p = sub.add_parser("open-10k", help="annual reports from a free public dataset, vanished "
                                         "companies included (docs/OPEN_10K.md)")
     do = p.add_subparsers(dest="open10k_cmd", required=True)
 
-    ix = do.add_parser("index", help="read the dataset's identifier columns once (about 130 MB)")
+    do.add_parser("index", help="read the dataset's identifier columns once (about 130 MB)")
     im = do.add_parser("import", help="write the filings of the given companies (dry run by default)")
     who = im.add_mutually_exclusive_group(required=True)
     who.add_argument("--ciks", help="comma-separated CIKs")
     who.add_argument("--members", type=Path,
                      help="CSV with a cik column, and optionally name and quarter (ISO date)")
-    im.add_argument("--years", default=None, help="filing-year filter, e.g. 1999-2008 or 2008")
-    for q in (ix, im):
-        q.add_argument("--files", type=_numbers, default=None,
-                       help="only these data files, e.g. 5,9")
+    im.add_argument("--years", type=_years, default=None, help="filing-year filter, e.g. 1999-2008 or 2008")
+    im.add_argument("--files", type=_numbers, default=None,
+                    help="only the filings of these data files, e.g. 5,9")
     im.add_argument("--limit", type=non_negative, default=None, help="cap the filings written")
     im.add_argument("--overwrite", action="store_true",
                     help="write again the dataset texts already there (never an SEC text)")
@@ -75,22 +85,21 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _index(args: argparse.Namespace, config: Config) -> int:
-    n = build_index(Hub(config), config, files=args.files)
+    n = build_index(Hub(config), config)
     print(f"open-10k index — {n} data file(s) indexed, in {config.open_10k_dir}")
     return 0
 
 
 def _import(args: argparse.Namespace, config: Config) -> int:
-    from ..cli import _feed_local_refusals, _feed_report, _parse_years, _run_id
+    from ..cli import _feed_local_refusals, _feed_report, _run_id
 
     hub, storage = Hub(config), Storage(config)
     members = load_members(args.members) if args.members else members_of(
         c for c in args.ciks.split(",") if c.strip())
-    years = _parse_years(args.years) if args.years else None
-    build_index(hub, config, files=args.files)
+    build_index(hub, config)
     plan = make_plan(config, storage, members, data_files=hub.files(), files=args.files, overwrite=args.overwrite,
                      fill_existing=args.fill_existing,
-                     years=(min(years), max(years)) if years else (None, None))
+                     years=args.years or (None, None))
     if members.unnumbered:
         print(f"open-10k import — {len(members.unnumbered)} company name(s) of the list have no "
               f"SEC number and are left out: {'; '.join(members.unnumbered[:10])}")
@@ -101,7 +110,7 @@ def _import(args: argparse.Namespace, config: Config) -> int:
                         "refused": len(plan.refused), "files": len(plan.files()),
                         "companies_absent": plan.companies_absent,
                         "companies_without_number": members.unnumbered,
-                        "holes": len(plan.holes) if plan.holes is not None else None,
+                        "holes": len(plan.holes),
                         "date_conflict_items": plan.date_conflicts}}
     if not args.write:
         print("  dry run: no text downloaded, nothing written to the corpus")
@@ -124,7 +133,10 @@ def _import(args: argparse.Namespace, config: Config) -> int:
             "hours_known": rep.hours_known, "archives_corrupt": archive.corrupt,
             "aborted": rep.aborted, "wall_seconds": round(rep.wall_seconds, 1)}}}
     _feed_report(report, "sec", seen=plan.counts["found"], new=rep.written)
-    _feed_local_refusals(report, rep.refused_items)
+    # A filing the index alone refuses is refused by every run: once the rest is up to date, it
+    # must not degrade each of them (it stays in the plan's counts and on screen).
+    if plan.filings or not plan.counts["up_to_date"]:
+        _feed_local_refusals(report, rep.refused_items)
     _feed_local_refusals(report, rep.file_errors)
     if rep.file_errors and report is not None:
         # The dataset's host is no authority of the registry: the partial run is said here.
@@ -146,9 +158,10 @@ def _print_plan(plan: Plan, hub: Hub) -> None:
     if plan.companies_absent:
         print(f"  companies without any filing: {len(plan.companies_absent)}: "
               + " ".join(plan.companies_absent[:20]))
-    if plan.holes is not None:
-        print(f"  company-years without an annual report in the dataset: {len(plan.holes)}"
-              + (": " + " ".join(f"{k}/{y}" for k, y in plan.holes[:20]) if plan.holes else ""))
+    print(f"  company-years without an annual report in the dataset: {len(plan.holes)}"
+          + (": " + " ".join(f"{k}/{y}" for k, y in plan.holes[:20]) if plan.holes else ""))
+    for p, reason in plan.refused[:20]:
+        print(f"  refused: {p.cik} {p.accession} {reason}")
 
 
 def _print_import(rep: ImportReport, archive: SecArchive) -> None:

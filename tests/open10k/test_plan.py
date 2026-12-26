@@ -99,13 +99,27 @@ def test_holes(plan):
     p = plan(files, dated)
     assert p.holes == [(GONE, 2006), (GONE, 2008), (KEPT, 2007)] and p.companies_absent == [KEPT]
     assert plan(files, dated, years=(2008, 2009)).holes == [(GONE, 2008)]
-    assert plan(files, dated, files=[0]).holes is None
 
 
 def test_years_and_files(plan):
     files = [[doc(acc(1), GONE)], [doc(acc(2, 6), GONE, day=date(2006, 3, 1))]]
     assert [f.accession for f in plan(files, years=(2006, 2006)).filings] == [acc(2, 6)]
     assert [f.accession for f in plan(files, files=[0]).filings] == [acc(1)]
+
+
+def test_a_filing_is_read_whole_even_for_one_file(plan):
+    files = [[doc(acc(1), GONE)], [doc(acc(1), GONE, seq=2, type_="GRAPHIC", text="x"),
+                                   doc(acc(1), GONE, seq=3, type_="EX-13")]]
+    for n in (0, 1):
+        p = plan(files, files=[n])
+        assert p.filings == [] and [r for _, r in p.refused] == ["split_across_files"]
+
+
+def test_a_document_in_another_file_is_listed(plan):
+    files = [[doc(acc(1), GONE)], [doc(acc(1), GONE, seq=2, type_="GRAPHIC", text="x")]]
+    assert plan(files, files=[1]).filings == []  # its main document is in the other file
+    p = plan(files, files=[0])
+    assert [d.sequence for d in p.filings[0].documents] == [1, 2]
 
 
 def test_members_file(tmp_path):

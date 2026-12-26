@@ -313,6 +313,17 @@ def test_filling_a_row_keeps_what_it_says(world):
     assert got.markdown_source.startswith("kl3m") and "Ours Inc" in files_of(w, got)[1]["title"]
 
 
+def test_a_name_known_before_stays(world, tmp_path):
+    csv = tmp_path / "m.csv"
+    csv.write_text("quarter,cik,name\n2005-01-31,101,Then Corp\n")
+    w = world([[doc(A1, GONE)]])
+    run(w, load_members(csv))
+    run(w, overwrite=True)
+    got = rows(w)[A1]
+    assert (got.company, got.company_current) == ("Then Corp", "Then Corp")
+    assert files_of(w, got)[1]["title"].startswith("Then Corp 10-K")
+
+
 class NoNetwork:
     thread_safe = True
 
