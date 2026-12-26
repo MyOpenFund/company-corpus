@@ -246,14 +246,16 @@ def _index_names(body: bytes, url: str) -> list[str]:
 #: How much of a body is read to tell a page from a filing file.
 SNIFF_BYTES = 2048
 _HTML_TAG = re.compile(rb"<(?:!doctype\s+html|html|head|body)[\s>/]")
+_LEADING = re.compile(rb"\s*(?:<\?.*?\?>|<!--.*?-->)", re.S)  # an XML prolog or a comment
 
 
 def _not_the_file(body: bytes, *, xml: bool) -> str | None:
-    """Why a 200 body cannot be a filing file, else ``None``: empty, an HTML page (an ``html``,
-    ``head`` or ``body`` tag or an HTML doctype in its first :data:`SNIFF_BYTES`, after a comment
-    or an XML prolog too, in UTF-8 or UTF-16), or, for an XML file, a body that does not start
-    with ``<`` (plain text, JSON, compressed bytes). XML that starts as XML but does not parse
-    (a truncated file) is not caught here: that stays ``positions:malformed``."""
+    """Why a 200 body cannot be a filing file, else ``None``: empty, an HTML page (its first tag,
+    after any XML prolog and comments, is ``html``, ``head``, ``body`` or an HTML doctype; read
+    in the first :data:`SNIFF_BYTES`, UTF-8 or UTF-16), or, for an XML file, a body that does
+    not start with ``<`` (plain text, JSON, compressed bytes). HTML words further in (a comment,
+    CDATA or XHTML in a schema's documentation) never count. XML that starts as XML but does not
+    parse (a truncated file) is not caught here: that stays ``positions:malformed``."""
     head = body[:SNIFF_BYTES]
     for bom in (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff"):
         if head.startswith(bom):
@@ -262,7 +264,10 @@ def _not_the_file(body: bytes, *, xml: bool) -> str | None:
     head = head.replace(b"\x00", b"").lstrip().lower()  # UTF-16 read as ASCII, for the sniff only
     if not head:
         return "empty body"
-    if _HTML_TAG.search(head):
+    at = 0
+    while m := _LEADING.match(head, at):
+        at = m.end()
+    if _HTML_TAG.match(head[at:].lstrip()):
         return "an HTML page"
     if xml and not head.startswith(b"<"):
         return "not XML"

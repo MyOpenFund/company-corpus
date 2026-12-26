@@ -305,6 +305,12 @@ def test_a_200_answer_that_is_not_the_file_is_an_error_not_a_blind_filing(name, 
     (PRE, "<?xml version='1.0'?><link:linkbase xmlns:link='x'/>".encode("utf-16")),
     (PRE, b"\xef\xbb\xbf\n  <!-- by a filer agent --><link:linkbase xmlns:link='x'/>"),
     ("FilingSummary.xml", b"<FilingSummary><MyReports>"),  # truncated XML: still malformed
+    # HTML words inside valid XML, never at its first tag (second review of #56)
+    (PRE, b"<!-- see <html> report --><link:linkbase xmlns:link='x'/>"),
+    (PRE, b"<?xml version='1.0'?><xs:schema xmlns:xs='x'><xs:annotation><xs:documentation>"
+          b"<![CDATA[<html><body>notes</body></html>]]></xs:documentation></xs:annotation>"),
+    (PRE, b"<xs:schema xmlns:xs='x'><xs:documentation><body xmlns='http://www.w3.org/1999/xhtml'>"
+          b"</body></xs:documentation></xs:schema>"),
 ])
 def test_xml_that_starts_as_xml_is_never_taken_for_a_page(name, body):
     counters = Counter()
