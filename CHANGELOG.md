@@ -10,8 +10,8 @@ above it.
 
 - **A 200 answer that is not a filing is an error** (2026-12-23 review, rule 3, Marc's yes on
   2026-12-26). `filing_positions` raises the new `SecNotAFile` (a `SecUnavailable`) when the SEC,
-  or a proxy in between, answers 200 for a positions file with an empty body, an HTML page (also
-  after a comment or an XML prolog), an XML file that does not start with `<` (text, JSON,
+  or a proxy in between, answers 200 for a positions file with an empty body, an HTML page (its
+  first tag, after any XML prolog and comments), an XML file that does not start with `<` (text, JSON,
   compressed bytes), or an `index.json` that is not EDGAR's folder listing. Before, such a filing
   counted `positions:malformed` and `statement_positions(on_sec_down="raise")` returned normally
   without its positions; it now fails with `exc.accession` and `exc.url`.
