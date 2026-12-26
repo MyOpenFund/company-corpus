@@ -63,33 +63,42 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
-def _read_texts(path: Path, wanted: list[Document]) -> Iterator[tuple[Document, list[int]]]:
-    """The token ids of ``wanted``, by row, one row group in memory at a time. Each row is
-    first compared with the index."""
+#: What the plan was made from, read again in the data file, whose hash is checked.
+_CHECKED = ("accession", "form", "filing_date", "ciks", "sequence", "document_type", "filename",
+            "n_tokens", "text_sha256")
+
+
+def _expected(p: PlannedFiling, d: Document) -> dict:
+    return {"accession": p.accession, "form": p.form, "filing_date": p.filing_date,
+            "ciks": list(p.ciks), "sequence": d.sequence, "document_type": d.type,
+            "filename": d.filename, "n_tokens": d.n_tokens, "text_sha256": d.text_sha256}
+
+
+def _read_texts(path: Path, filings: list[PlannedFiling]) -> Iterator[tuple[Document, list[int]]]:
+    """The token ids of the wanted documents, by row, one row group in memory at a time. The
+    whole index row is first compared with the file's: a wrong index may give a filing another
+    date or another company as well as another text."""
+    wanted = {d.row: (p, d) for p in filings for d in p.wanted}
     with pq.ParquetFile(path) as f:
         starts = [0]
         for g in range(f.num_row_groups):
             starts.append(starts[-1] + f.metadata.row_group(g).num_rows)
-        wanted = sorted(wanted, key=lambda d: d.row)
-        if wanted and wanted[-1].row >= starts[-1]:
-            raise IndexMismatch(f"{path.name}: row {wanted[-1].row} is past its end")
-        for g, docs in groupby(wanted, key=lambda d: bisect_right(starts, d.row) - 1):
-            table = f.read_row_group(g, columns=["tokens", "sequence", "text_sha256"])
-            for d in docs:
-                at = d.row - starts[g]
-                if (table["sequence"][at].as_py(), table["text_sha256"][at].as_py()) \
-                        != (d.sequence, d.text_sha256):
-                    raise IndexMismatch(f"{path.name}, row {d.row}: not the document of the index")
-                values = table["tokens"][at].values
-                yield d, values.to_numpy(zero_copy_only=False).tolist() if values is not None else []
-
-
-def _check_accessions(path: Path, filings: list[PlannedFiling]) -> None:
-    accessions = pq.read_table(path, columns=["accession"])["accession"]
-    for p in filings:
-        for d in p.wanted:
-            if d.row >= len(accessions) or accessions[d.row].as_py() != p.accession:
-                raise IndexMismatch(f"{path.name}, row {d.row}: not a document of {p.accession}")
+        if max(wanted) >= starts[-1]:
+            raise IndexMismatch(f"{path.name}: row {max(wanted)} is past its end")
+        checked = f.read(columns=list(_CHECKED))
+        for row, (p, d) in wanted.items():
+            found, expected = checked.slice(row, 1).to_pylist()[0], _expected(p, d)
+            if found != expected:
+                keys = [k for k in _CHECKED if found[k] != expected[k]]
+                raise IndexMismatch(f"{path.name}, row {row}: the index gives another "
+                                    f"{', '.join(keys)} for {p.accession}")
+        del checked
+        for g, rows in groupby(sorted(wanted), key=lambda r: bisect_right(starts, r) - 1):
+            tokens = f.read_row_group(g, columns=["tokens"])["tokens"]
+            for row in rows:
+                values = tokens[row - starts[g]].values
+                yield wanted[row][1], [] if values is None else values.to_numpy(
+                    zero_copy_only=False).tolist()
 
 
 def import_filings(plan: Plan, *, config: Config, hub: Hub, storage: Storage, members: Members,
@@ -118,7 +127,6 @@ def import_filings(plan: Plan, *, config: Config, hub: Hub, storage: Storage, me
             ours = False
             try:
                 ours = _obtain(hub, data_file, path, report)
-                _check_accessions(path, filings)
                 _import_file(path, filings, table, config=config, storage=storage,
                              members=members, archive=archive, report=report, run_id=run_id)
                 report.files_read += 1
@@ -160,26 +168,30 @@ def _import_file(path: Path, filings: list[PlannedFiling], table: TokenTable, *,
     waiting: dict[int, list[PlannedFiling]] = {}  # last wanted row -> filings complete there
     for p in filings:
         waiting.setdefault(max(d.row for d in p.wanted), []).append(p)
-    documents = list({d.row: d for p in filings for d in p.wanted}.values())
     texts: dict[int, tuple[str, bool] | DecodeError] = {}
     records: list[FilingRecord] = []
-    for d, ids in _read_texts(path, documents):
-        texts[d.row] = _decode(table, d, ids)
-        for p in waiting.pop(d.row, ()):
-            failed = next(((x, texts[x.row]) for x in p.wanted
-                           if isinstance(texts[x.row], DecodeError)), None)
-            if failed:
-                bad, exc = failed
-                _refuse(report, storage, p, exc.reason, f"{bad.name}: {exc}", run_id)
-                continue
-            records.append(_write(p, {x.sequence: texts[x.row] for x in p.wanted}, config=config,
-                                  storage=storage, members=members, archive=archive, report=report))
-        # Only the texts a waiting filing still needs stay in memory.
-        needed = {x.row for ps in waiting.values() for p in ps for x in p.wanted}
-        texts = {row: t for row, t in texts.items() if row in needed}
-    # Rows last, one save per company: a filing without its row is redone by the next run.
-    storage.save_records(records, dry_run=False, durable=True)
-    report.written += len(records)
+    try:
+        for d, ids in _read_texts(path, filings):
+            texts[d.row] = _decode(table, d, ids)
+            for p in waiting.pop(d.row, ()):
+                failed = next(((x, texts[x.row]) for x in p.wanted
+                               if isinstance(texts[x.row], DecodeError)), None)
+                if failed:
+                    bad, exc = failed
+                    _refuse(report, storage, p, exc.reason, f"{bad.name}: {exc}", run_id)
+                    continue
+                records.append(_write(p, {x.sequence: texts[x.row] for x in p.wanted},
+                                      config=config, storage=storage, members=members,
+                                      archive=archive, report=report))
+            # Only the texts a waiting filing still needs stay in memory.
+            needed = {x.row for ps in waiting.values() for p in ps for x in p.wanted}
+            texts = {row: t for row, t in texts.items() if row in needed}
+    finally:
+        # Rows after the files, one save per company, and also when the run is stopping: a text
+        # already replaced must not leave its row with the hashes of the former one.
+        if records:
+            storage.save_records(records, dry_run=False, durable=True)
+            report.written += len(records)
 
 
 def _decode(table: TokenTable, d: Document, ids: list[int]) -> tuple[str, bool] | DecodeError:

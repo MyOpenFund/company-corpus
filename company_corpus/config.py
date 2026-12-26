@@ -295,6 +295,14 @@ class Config:
     #: An acceptance time outside these New York hours (EDGAR's opening hours) is a
     #: placeholder or an error: it counts as unknown.
     open_10k_acceptance_hours: tuple[str, str] = ("06:00", "22:00")
+    #: EDGAR dates a filing accepted after this New York time at the next business day: an
+    #: acceptance on a day before the filing date is real only after it, and at most
+    #: ``open_10k_acceptance_max_days_before`` days before (a long week-end).
+    open_10k_acceptance_cutoff: str = "17:30"
+    open_10k_acceptance_max_days_before: int = 7
+    #: A dated company list gives a filing the name of its last date before it, when that date is
+    #: at most this many days old (a quarterly list: a quarter, and some margin).
+    open_10k_name_max_age_days: int = 100
     #: ``open-10k import`` stops after this many data files in a row could not be read.
     open_10k_max_consecutive_errors: int = 3
     #: ``open-10k compare``: the gate asks that the median share of our words found in the
@@ -430,6 +438,14 @@ class Config:
             raise ValueError("open_10k_acceptance_hours must be two HH:MM times") from exc
         if first >= last:
             raise ValueError("open_10k_acceptance_hours must be in order")
+        try:
+            time.fromisoformat(self.open_10k_acceptance_cutoff)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("open_10k_acceptance_cutoff must be a HH:MM time") from exc
+        for name in ("open_10k_name_max_age_days", "open_10k_acceptance_max_days_before"):
+            days = getattr(self, name)
+            if isinstance(days, bool) or not isinstance(days, int) or days < 0:
+                raise ValueError(f"{name} must be an int >= 0, got {days!r}")
         n = self.open_10k_max_consecutive_errors
         if isinstance(n, bool) or not isinstance(n, int) or n < 1:
             raise ValueError(f"open_10k_max_consecutive_errors must be an int >= 1, got {n!r}")

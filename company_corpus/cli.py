@@ -47,6 +47,10 @@ store-batches         sec        issuers examined             issuers emitted   
 statements            sec        issuers examined             issuers written         bulk files failed
                                                               (dry-run: 0)            (any failure
                                                                                       degrades: truncated)
+open-10k import       sec        filings found                filings written         (refused filings and
+                                 in the dataset               (dry-run: to write)     unreadable data files:
+                                                                                      local refusals; such a
+                                                                                      file degrades the run)
 migrate-contract      sec        manifest rows read           rows rewritten + F1     (none: a refused
                                                               rows moved (dry-run:    issuer is a local
                                                               what would be)          refusal, see below)
@@ -157,6 +161,7 @@ from .registers.financials import (
     build_sk_financials,
     build_sk_financials_from_files,
 )
+from .open10k import cli as open10k_cli
 from .openfigi import coverage_hint, map_identifiers
 from .runreport import RunReport as DoctrineReport
 from .source_codes import is_local_source, source_code_for
@@ -199,7 +204,7 @@ REPORTING_CMDS = {
     "discover", "discover-index", "download", "render-pdf", "xbrl",
     "ownership", "enrich-openfigi", "eu-financials", "register-financials",
     "eu-acquire", "build-universe", "store-batches", "statements", "migrate-contract",
-    "filings-markdown",
+    "filings-markdown", "open-10k",
 }
 
 
@@ -1937,6 +1942,8 @@ def build_parser() -> argparse.ArgumentParser:
     mc.add_argument("--write", action="store_true",
                     help="rewrite the files (else dry-run: counts only, reads the manifests)")
     mc.set_defaults(func=_cmd_migrate_contract)
+
+    open10k_cli.add_parser(sub, non_negative=_non_negative_int)
 
 
     return p

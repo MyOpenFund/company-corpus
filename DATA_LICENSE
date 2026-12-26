@@ -23,6 +23,14 @@ authorities' own terms.
 The source code of this repository is separately licensed under the MIT
 license — see [LICENSE](LICENSE).
 
+## Texts imported by `open-10k`
+
+`open-10k import` writes texts taken from the KL3M EDGAR 10-K dataset, KL3M Data Project, ALEA
+Institute (https://huggingface.co/datasets/alea-institute/kl3m-data-edgar-10-k), licensed CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). Changes made: tokens decoded, line breaks
+normalised, sections located. The filings remain the filers' own. No such text is part of this
+repository.
+
 ## Recorded fixtures under `tests/fixtures/`
 
 The directories below hold recorded HTML/JSON/XBRL responses reproduced
