@@ -21,7 +21,7 @@ from ..storage import _atomic_write_text
 
 HUB = "https://huggingface.co"
 CLIENT = "open-dataset-client/1.0"
-_DATA_FILE = re.compile(r"data/train-(\d{5})-of-\d{5}\.parquet")
+_DATA_FILE = re.compile(r"data/train-(\d{5})-of-(\d{5})\.parquet")
 _BLOCK = 1 << 20
 #: Free space kept beside the file being downloaded.
 _SPARE_BYTES = 200_000_000
@@ -75,15 +75,17 @@ class Hub:
             listing = json.loads(cached.read_text(encoding="utf-8"))
         else:
             listing = json.loads(self._get(self.tree_url()))
-        out = []
+        out, announced = [], set()
         for entry in listing:
             m = _DATA_FILE.fullmatch(entry.get("path", ""))
             if m:
+                announced.add(int(m.group(2)))
                 out.append(DataFile(int(m.group(1)), entry["path"], entry["lfs"]["size"],
                                     entry["lfs"]["oid"]))
         out.sort(key=lambda f: f.number)
-        if not out or [f.number for f in out] != list(range(len(out))):
-            raise DataFileError("the dataset's file list is empty or has a gap")
+        if announced != {len(out)} or [f.number for f in out] != list(range(len(out))):
+            raise DataFileError(f"the dataset's file list is not complete: {len(out)} file(s), "
+                                f"{sorted(announced)} announced")
         if not cached.is_file():
             _atomic_write_text(cached, json.dumps(listing, indent=1) + "\n")
         return out

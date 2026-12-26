@@ -12,6 +12,7 @@ from company_corpus.config import Config
 from company_corpus.filings_md.pipeline import markdown_universe
 from company_corpus.models import FilingRecord
 from company_corpus.open10k import pipeline
+from company_corpus.open10k.build import NORMALIZATION
 from company_corpus.open10k.index import IndexMismatch, index_file
 from company_corpus.open10k.pipeline import import_filings
 from company_corpus.open10k.plan import load_members, make_plan, members_of
@@ -40,7 +41,7 @@ def run(w, members=None, *, reindex=True, archive_dir=None, limit=None, keep_fil
         w.index()
     members = members or members_of([GONE, KEPT])
     storage = Storage(w.config)
-    plan = make_plan(w.config, storage, members, **kw)
+    plan = make_plan(w.config, storage, members, data_files=w.hub.files(), **kw)
     sec = SecArchive(Config(data_dir=archive_dir) if archive_dir else w.config)
     rep = import_filings(plan, config=w.config, hub=w.hub, storage=storage, members=members,
                          archive=sec, limit=limit, keep_files=keep_files)
@@ -129,7 +130,7 @@ def test_a_normalised_text_is_flagged(world):
     assert run(w).normalised == 1
     rec = rows(w)[A1]
     conv = files_of(w, rec)[1]["conversion"]
-    assert (conv["text_exact"], conv["normalization"], conv["fraction_slashes"]) == (False, "NFKC", 1)
+    assert (conv["text_exact"], conv["normalization"], conv["fraction_slashes"]) == (False, NORMALIZATION, 1)
     assert rec.sources[0]["text_exact"] is False
 
 
@@ -191,6 +192,34 @@ def test_a_crash_before_the_rows_are_saved(world, monkeypatch):
     assert verify(w.config, check_hashes=True) == []
 
 
+def test_a_crash_while_texts_are_replaced_leaves_sound_rows(world, monkeypatch):
+    w = world(two_files())
+    run(w)
+    real, seen = pipeline._write, []
+
+    def full_disk(planned, *a, **kw):
+        seen.append(planned)
+        if len(seen) == 3:
+            raise OSError(28, "No space left on device")
+        return real(planned, *a, **kw)
+
+    monkeypatch.setattr(pipeline, "_write", full_disk)
+    w.config.open_10k_exhibit_types = ()  # so that the new texts differ
+    with pytest.raises(OSError):
+        run(w, overwrite=True)
+    assert verify(w.config, check_hashes=True) == []
+    assert "ANNUAL REPORT" not in files_of(w, rows(w)[A1])[0]
+
+
+def test_an_hour_already_known_stays_in_both_places(world, tmp_path):
+    w = world([[doc(A1, GONE)]])
+    archive(tmp_path / "main", stamps={A1: "2005-03-01T21:05:00.000Z"})
+    run(w, archive_dir=tmp_path / "main")
+    run(w, overwrite=True)
+    rec = rows(w)[A1]
+    assert rec.accepted_at == files_of(w, rec)[1]["accepted_at"] == "2005-03-01T16:05:00-05:00"
+
+
 def test_an_index_of_another_file_stops_the_run(world):
     w = world(two_files())
     w.index()
@@ -200,7 +229,10 @@ def test_an_index_of_another_file_stops_the_run(world):
     assert rows(w) == {}
 
 
-@pytest.mark.parametrize("other", [doc(A2, GONE), doc(A1, GONE, seq=2), doc(A1, GONE, text="other")])
+@pytest.mark.parametrize("other", [
+    doc(A2, GONE), doc(A1, GONE, seq=2, type_="10-K"), doc(A1, GONE, text="other"),
+    doc(A1, GONE, day=date(2005, 3, 2), text=ten_k(2005)), doc(A1, KEPT), doc(A1, [GONE, KEPT]),
+    doc(A1, GONE, form="10-K/A", type_="10-K"), doc(A1, GONE, filename="x.htm")])
 def test_every_key_of_the_index_is_checked(world, other):
     w = world([[doc(A1, GONE)]])
     w.index()
@@ -245,7 +277,7 @@ def test_limit(world):
 
 def test_name_and_hour_come_from_the_day(world, tmp_path):
     csv = tmp_path / "m.csv"
-    csv.write_text("quarter,cik,name\n2006-01-31,101,Then Corp\n2020-01-31,101,Now Corp\n")
+    csv.write_text("quarter,cik,name\n2006-02-10,101,Then Corp\n2020-01-31,101,Now Corp\n")
     w = world(two_files())
     run(w, load_members(csv))
     got = rows(w)

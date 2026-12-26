@@ -18,7 +18,7 @@ from ..models import FilingRecord
 from ..storage import Storage
 from ..taxonomy import FormType
 from .hub import DataFile
-from .index import IndexMismatch, index_dir, index_file
+from .index import IndexMismatch, index_file
 
 
 @dataclass
@@ -29,12 +29,18 @@ class Members:
     ciks: list[str]
     names: dict[str, list[tuple[date, str]]] = field(default_factory=dict)
     years: dict[str, set[int]] = field(default_factory=dict)
+    #: Names of the list's lines without a SEC number: companies that cannot be imported.
+    unnumbered: list[str] = field(default_factory=list)
 
-    def name_as_of(self, cik: str, day: date) -> str | None:
-        """The list's name at its last date not after ``day``; None before its first date."""
+    def name_as_of(self, cik: str, day: date, *, max_age_days: int) -> str | None:
+        """The list's name at its last date not after ``day``. None before its first date (a
+        name nobody knew yet), and when that date is more than ``max_age_days`` old: the
+        company left the list, and may have changed its name since."""
         names = self.names.get(cik, [])
         n = bisect_right([d for d, _ in names], day)
-        return names[n - 1][1] if n else None
+        if not n or (day - names[n - 1][0]).days > max_age_days:
+            return None
+        return names[n - 1][1]
 
     def latest_name(self, cik: str) -> str | None:
         names = self.names.get(cik)
@@ -54,6 +60,11 @@ def load_members(path: Path) -> Members:
             raise ValueError(f"{path}: no cik column")
         for n, row in enumerate(reader, start=2):
             raw = (row["cik"] or "").strip()
+            if not raw:
+                name = (row.get("name") or "").strip() or f"line {n}"
+                if name not in out.unnumbered:
+                    out.unnumbered.append(name)
+                continue
             if not re.fullmatch(r"[0-9]{1,10}", raw):
                 raise ValueError(f"{path}, line {n}: not a SEC number: {raw!r}")
             cik = normalize_cik(raw)
@@ -119,7 +130,7 @@ class Plan:
     #: found, held, held_without_text, up_to_date, date_conflicts, without_cik.
     counts: Counter = field(default_factory=Counter)
     date_conflicts: list[dict] = field(default_factory=list)
-    companies_absent: list[str] = field(default_factory=list)
+    companies_absent: list[str] = field(default_factory=list)  # empty for a partial index
     #: (company, year) without an original annual report in the dataset; None for a partial index.
     holes: list[tuple[str, int]] | None = None
 
@@ -147,12 +158,14 @@ def choose_documents(form: str, documents: tuple[Document, ...],
     return (*main, *(d for d in documents if d not in main and _type_matches(d.type, exhibit_types)))
 
 
-def _filings(config: Config, ciks: list[str], *, files: Collection[int] | None,
+def _filings(config: Config, ciks: list[str], *, numbers: Collection[int],
              years: tuple[int | None, int | None]) -> tuple[list[tuple], int]:
     """The dataset's filings naming one of ``ciks``, documents by sequence, and the number of
     filings in scope that name no company at all."""
-    paths = [str(p) for p in ([index_file(config, n) for n in sorted(files)]
-                              if files is not None else sorted(index_dir(config).glob("?????.parquet")))]
+    missing = [n for n in sorted(numbers) if not index_file(config, n).is_file()]
+    if missing or not numbers:
+        raise IndexMismatch(f"data files not indexed: {missing or 'all'} (run `open-10k index`)")
+    paths = [str(index_file(config, n)) for n in sorted(numbers)]
     forms = [f + tail for f in config.open_10k_forms for tail in ("", "/A")]
     low, high = years
     con = duckdb.connect()
@@ -176,18 +189,20 @@ def _filings(config: Config, ciks: list[str], *, files: Collection[int] | None,
     return found, anonymous
 
 
-def make_plan(config: Config, storage: Storage, members: Members, *,
+def make_plan(config: Config, storage: Storage, members: Members, *, data_files: list[DataFile],
               years: tuple[int | None, int | None] = (None, None),
               files: Collection[int] | None = None, overwrite: bool = False,
               fill_existing: bool = False) -> Plan:
-    """What an import would do. ``files`` limits it to some data files (then no list of holes).
+    """What an import would do. ``data_files`` is the dataset's list (``Hub.files``): every one
+    must be indexed, or :class:`IndexMismatch`. ``files`` limits it to some data files (then no list of holes).
 
     A filing whose Markdown is the SEC's (ours) is ``held``: never touched, whatever the options.
     A row without Markdown is ``held_without_text`` and left alone, unless ``fill_existing``. A
     dataset text already on disk with its hashes, of this revision and with the same documents,
     is ``up_to_date``, unless ``overwrite``."""
     plan, asked = Plan(), set(members.ciks)
-    found, plan.counts["without_cik"] = _filings(config, members.ciks, files=files, years=years)
+    found, plan.counts["without_cik"] = _filings(config, members.ciks, years=years, numbers=(
+        [f.number for f in data_files] if files is None else files))
     manifests: dict[str, dict[str, FilingRecord]] = {}
     originals: dict[str, set[int]] = {}
     for accession, form, day, ciks, docs in found:
@@ -220,8 +235,8 @@ def make_plan(config: Config, storage: Storage, members: Members, *,
             else:
                 plan.filings.append(planned)
     plan.filings.sort(key=lambda p: (p.file, p.wanted[0].row, p.cik))
-    plan.companies_absent = [c for c in members.ciks if c not in originals]
     if files is None:
+        plan.companies_absent = [c for c in members.ciks if c not in originals]
         plan.holes = _holes(members, originals, years)
     return plan
 

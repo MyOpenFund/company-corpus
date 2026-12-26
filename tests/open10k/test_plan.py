@@ -22,7 +22,8 @@ def plan(world):
         w.index()
         storage = Storage(w.config)
         storage.save_records(prior, dry_run=False)
-        return make_plan(w.config, storage, members or members_of([GONE, KEPT]), **kw)
+        return make_plan(w.config, storage, members or members_of([GONE, KEPT]),
+                         data_files=w.hub.files(), **kw)
     return go
 
 
@@ -109,11 +110,14 @@ def test_years_and_files(plan):
 
 def test_members_file(tmp_path):
     path = tmp_path / "m.csv"
-    path.write_text("quarter,cik,name\n2010-06-30,101,New Co\n2007-03-31,101,Old Co\n,202,\n")
+    path.write_text("quarter,cik,name\n2010-06-30,101,New Co\n2007-03-31,101,Old Co\n,202,\n"
+                    "2007-03-31,,Lost Co\n2007-06-30,,Lost Co\n")
     m = load_members(path)
+    assert m.unnumbered == ["Lost Co"]
     assert m.ciks == [GONE, KEPT] and m.years == {GONE: {2007, 2010}, KEPT: set()}
-    assert m.name_as_of(GONE, date(2007, 3, 30)) is None  # not known yet: never a later name
-    assert m.name_as_of(GONE, date(2009, 1, 1)) == "Old Co"
+    assert m.name_as_of(GONE, date(2007, 3, 30), max_age_days=100) is None  # not known yet
+    assert m.name_as_of(GONE, date(2007, 7, 9), max_age_days=100) == "Old Co"
+    assert m.name_as_of(GONE, date(2007, 7, 10), max_age_days=100) is None  # left the list
     assert m.latest_name(GONE) == "New Co" and m.latest_name(KEPT) is None
     path.write_text("cik\nABC\n")
     with pytest.raises(ValueError, match="line 2"):

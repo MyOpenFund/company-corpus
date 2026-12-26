@@ -62,24 +62,44 @@ def test_known_at_without_a_date_is_unknown():
     assert filing_known_at(rec(filing_date=None), Config(), now=NOW) == (None, None)
 
 
-def test_acceptance_from_the_archive_on_disk(tmp_path):
-    archive(tmp_path, stamps={"a": "2005-07-01T21:05:00.000Z", "midnight": "2001-01-02T05:00:00.000Z",
-                              "summer": "2001-07-02T05:30:00.000Z", "late": "2005-07-02T02:30:00.000Z",
-                              "none": None},
-            page={"old": "1999-03-30T15:00:00.000Z"})
-    got = SecArchive(Config(data_dir=tmp_path)).acceptance(CIK)
-    assert got["a"] == "2005-07-01T17:05:00-04:00"
-    assert got["old"] == "1999-03-30T10:00:00-05:00"
-    assert [got[k] for k in ("midnight", "summer", "late", "none")] == [None] * 4
+@pytest.mark.parametrize("stamp, day, expected", [
+    ("2005-07-01T21:05:00.000Z", date(2005, 7, 1), "2005-07-01T17:05:00-04:00"),
+    ("1999-03-30T15:00:00.000Z", date(1999, 3, 30), "1999-03-30T10:00:00-05:00"),
+    ("2005-07-01T22:30:00.000Z", date(2005, 7, 5), "2005-07-01T18:30:00-04:00"),  # long week-end
+    ("2001-01-02T05:00:00.000Z", date(2001, 1, 2), None),  # midnight in New York
+    ("1999-03-30T00:00:00.000Z", date(1999, 3, 30), None),  # midnight UTC: the evening before
+    ("2001-07-02T05:30:00.000Z", date(2001, 7, 2), None),  # EDGAR is closed
+    ("2005-07-02T02:30:00.000Z", date(2005, 7, 1), None),  # 22:30
+    ("2005-06-30T15:00:00.000Z", date(2005, 7, 1), None),  # the day before, in the morning
+    ("2005-06-01T22:30:00.000Z", date(2005, 7, 1), None),  # a month before
+    ("2005-07-03T15:00:00.000Z", date(2005, 7, 1), "2005-07-03T11:00:00-04:00"),  # later: kept
+    ("2005-07-02T05:30:00.000Z", date(2005, 7, 1), "2005-07-02T01:30:00-04:00"),
+    (None, date(2005, 7, 1), None)])
+def test_a_doubtful_hour_never_makes_a_filing_public_earlier(tmp_path, stamp, day, expected):
+    archive(tmp_path, stamps={"a": stamp})
+    got = SecArchive(Config(data_dir=tmp_path)).accepted_at(CIK, "a", day)
+    assert got == expected
+    if stamp and expected is None:  # the end of the filing day is used, later than the stamp
+        known, _ = filing_known_at(rec(filing_date=day), Config(), now=NOW)
+        assert known >= datetime.fromisoformat(stamp)
+
+
+def test_older_pages_unlisted_filings_and_the_ones_asked_for(tmp_path):
+    archive(tmp_path, stamps={"new": "2005-07-01T21:05:00.000Z"}, page={"old": "1999-03-30T15:00:00.000Z"})
+    a = SecArchive(Config(data_dir=tmp_path), accessions={"old"})
+    assert a.accepted_at(CIK, "old", date(1999, 3, 30)) == "1999-03-30T10:00:00-05:00"
+    assert a.accepted_at(CIK, "new", date(2005, 7, 1)) is None
+    assert a.accepted_at(CIK, "absent", date(2005, 7, 1)) is None
 
 
 def test_no_archive_or_a_damaged_one_gives_nothing(tmp_path):
     a = SecArchive(Config(data_dir=tmp_path))
-    assert a.acceptance(CIK) == {} and a.name(CIK, date(2005, 1, 1)) is None
+    assert a.accepted_at(CIK, "a", date(2005, 7, 1)) is None and a.name(CIK, date(2005, 1, 1)) is None
     d = archive(tmp_path, stamps={"a": "2005-07-01T21:05:00.000Z"})
     (d / f"CIK{CIK}.json").write_text("{}")
     a = SecArchive(Config(data_dir=tmp_path))
-    assert a.acceptance(CIK) == {} and a.current_name(CIK) is None and a.corrupt == [CIK]
+    assert a.accepted_at(CIK, "a", date(2005, 7, 1)) is None
+    assert a.current_name(CIK) is None and a.corrupt == [CIK]
 
 
 def test_the_name_is_the_one_of_the_day(tmp_path):

@@ -15,6 +15,9 @@ from .tokens import fraction_slashes
 
 PROVENANCE = "kl3m_edgar_10k"
 LICENSE = "CC BY 4.0"
+#: Said of a text whose hash is not the published one. The dataset's card gives the cause; from the
+#: stored tokens alone it cannot be proven.
+NORMALIZATION = "NFKC (per the dataset's card, not verified)"
 CREDIT = "KL3M Data Project, ALEA Institute"
 #: Forms cut with the 10-K's Items. The 10-KSB numbers its Items otherwise (Item 6 is the
 #: management discussion, Item 7 the accounts): under these rules they would be mislabelled.
@@ -26,14 +29,15 @@ def _sections_form(form: str) -> str:
     return "10-K" if base in _TEN_K_ITEMS else base
 
 
-def record_for(planned: PlannedFiling, *, members: Members, archive: SecArchive) -> FilingRecord:
+def record_for(planned: PlannedFiling, *, config: Config, members: Members, archive: SecArchive) -> FilingRecord:
     """The filing's row before its text: the stored one when another producer wrote it (its
     metadata win), else a new one. The name is the one of the filing day, or empty."""
     prior = planned.prior
     if prior is not None and prior.provenance != PROVENANCE:
         return prior
     cik, day = planned.cik, planned.filing_date
-    company = archive.name(cik, day) or members.name_as_of(cik, day) or ""
+    company = archive.name(cik, day) or members.name_as_of(
+        cik, day, max_age_days=config.open_10k_name_max_age_days) or ""
     folder = f"{EDGAR_ARCHIVES}/{int(cik)}/{planned.accession.replace('-', '')}"
     main = planned.wanted[0]
     return FilingRecord(
@@ -49,9 +53,12 @@ def build_filing(planned: PlannedFiling, texts: dict[int, tuple[str, bool]], *, 
                  members: Members, archive: SecArchive) -> tuple[FilingRecord, str, dict]:
     """``texts``: per sequence, the decoded text and whether it is exactly the published one.
     Returns the record (``accepted_at`` and ``sources`` set), the Markdown and the sidecar."""
-    rec = record_for(planned, members=members, archive=archive)
-    accepted = archive.acceptance(planned.cik).get(planned.accession)
-    rec.accepted_at = rec.accepted_at or accepted
+    rec = record_for(planned, config=config, members=members, archive=archive)
+    # The hour known from the archive, else the one a former import wrote in the row: the merge
+    # of the manifest would keep it there, and the sidecar must say the same.
+    accepted = archive.accepted_at(planned.cik, planned.accession, rec.filing_date or planned.filing_date)
+    rec.accepted_at = rec.accepted_at or accepted or (
+        planned.prior.accepted_at if planned.prior is not None else None)
     source = dataset_id(config)
     kept = {d.sequence for d in planned.wanted}
 
@@ -84,7 +91,7 @@ def build_filing(planned: PlannedFiling, texts: dict[int, tuple[str, bool]], *, 
         "package_version": __version__, "dataset": config.open_10k_dataset,
         "revision": config.open_10k_revision, "tokenizer": config.open_10k_tokenizer,
         "license": LICENSE, "credit": CREDIT, "text_exact": exact,
-        "normalization": None if exact else "NFKC",
+        "normalization": None if exact else NORMALIZATION,
         "fraction_slashes": sum(fraction_slashes(texts[d.sequence][0]) for d in planned.wanted
                                 if not texts[d.sequence][1])}
     sidecar["ciks"] = list(planned.ciks)
