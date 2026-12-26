@@ -77,6 +77,28 @@ def test_a_file_that_cannot_be_read_degrades_the_run(go):
     assert "train-00001" in run["local_refusals"]["samples"][0]
 
 
+def test_a_filing_the_plan_refuses_does_not_degrade_every_run(go, capsys):
+    w = go.world
+    w.set_files([[doc(A1, GONE)], [doc(A1, GONE, seq=2, type_="EX-13"), doc("0000000101-05-000002", GONE)]])
+    (w.config.open_10k_dir / "files.json").unlink()
+    for p in (w.config.open_10k_dir / "index").glob("*"):
+        p.unlink()
+    w.index()
+    code, run = go("import", "--ciks", GONE, "--write")
+    assert (code, run["totals"]["docs_new"], run["totals"]["docs_failed"]) == (0, 1, 1)
+    trail = w.config.discovery_errors_path.read_text()
+    code, run = go("import", "--ciks", GONE, "--write")
+    assert (code, run["outcome"], run["details"]["open_10k"]["plan"]["refused"]) == (0, "ok", 1)
+    assert w.config.discovery_errors_path.read_text() == trail
+    assert f"refused: {GONE} {A1} split_across_files" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("years", ["2008-1999", "2006,2010", "99", ""])
+def test_years_that_would_mean_other_years_are_refused(years):
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["open-10k", "import", "--ciks", "1", "--years", years])
+
+
 def test_compare_exits_1_when_the_gate_is_closed(go, tmp_path, capsys):
     code, _ = go("compare", "--against", str(tmp_path / "none"))
     assert code == 1 and "gate: closed (no filing held in both)" in capsys.readouterr().out

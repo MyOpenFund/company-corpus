@@ -110,8 +110,10 @@ def import_filings(plan: Plan, *, config: Config, hub: Hub, storage: Storage, me
     does not match its file raises :class:`IndexMismatch`."""
     started = time.monotonic()
     report = ImportReport(planned=len(plan.filings) + len(plan.refused))
+    settled = not plan.filings and plan.counts["up_to_date"] > 0  # a rerun: already in the trail
     for planned, reason in plan.refused:
-        _refuse(report, storage, planned, reason, reason.replace("_", " "), run_id)
+        _refuse(report, None if settled else storage, planned, reason,
+                reason.replace("_", " "), run_id)
     todo = plan.filings if limit is None else plan.filings[:limit]
     report.left = len(plan.filings) - len(todo)
     if todo:
@@ -225,10 +227,11 @@ def _write(planned: PlannedFiling, texts: dict[int, tuple[str, bool]], *, config
     return rec
 
 
-def _refuse(report: ImportReport, storage: Storage, planned: PlannedFiling, reason: str,
+def _refuse(report: ImportReport, storage: Storage | None, planned: PlannedFiling, reason: str,
             message: str, run_id: str | None) -> None:
     item = {"source": SOURCE, "context": planned.doc_id, "status": "refused", "reason": reason,
             "cik": planned.cik, "accession": planned.accession, "error": message}
     report.refused[reason] += 1
     report.refused_items.append(item)
-    storage.record_errors([item], run_id=run_id)
+    if storage is not None:
+        storage.record_errors([item], run_id=run_id)

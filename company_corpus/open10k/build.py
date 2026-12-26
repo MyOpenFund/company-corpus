@@ -37,13 +37,15 @@ def record_for(planned: PlannedFiling, *, config: Config, members: Members, arch
         return prior
     cik, day = planned.cik, planned.filing_date
     company = archive.name(cik, day) or members.name_as_of(
-        cik, day, max_age_days=config.open_10k_name_max_age_days) or ""
+        cik, day, max_age_days=config.open_10k_name_max_age_days) or (
+            prior.company if prior is not None else "")  # a name known before stays
     folder = f"{EDGAR_ARCHIVES}/{int(cik)}/{planned.accession.replace('-', '')}"
     main = planned.wanted[0]
     return FilingRecord(
         cik=cik, form_type=FormType.A1, sec_form=planned.form, accession=planned.accession,
         title=f"{company or f'CIK {cik}'} {planned.form}", company=company,
-        company_current=archive.current_name(cik) or members.latest_name(cik) or "",
+        company_current=archive.current_name(cik) or members.latest_name(cik) or (
+            prior.company_current if prior is not None else ""),
         filing_date=day, provenance=PROVENANCE,
         primary_doc_url=f"{folder}/{main.filename}" if main.filename else "",
         submission_url=f"{folder}/{planned.accession}.txt")

@@ -7,7 +7,7 @@ hash is checked, so a wrong index cannot attach a text to another filing.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -39,12 +39,10 @@ def _quoted(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def build_index(hub: Hub, config: Config, *, files: Collection[int] | None = None,
+def build_index(hub: Hub, config: Config, *,
                 source: Callable[[DataFile], str] | None = None) -> int:
-    """Index the data files not indexed yet (all, or the numbers in ``files``); returns how many
-    were. ``source`` gives a file's path or URL: by default a local copy, else its URL."""
-    todo = [f for f in hub.files() if (files is None or f.number in files)
-            and not index_file(config, f.number).is_file()]
+    """Index the data files not indexed yet; returns how many were. ``source`` gives a file's path or URL: by default a local copy, else its URL."""
+    todo = [f for f in hub.files() if not index_file(config, f.number).is_file()]
     if not todo:
         return 0
     index_dir(config).mkdir(parents=True, exist_ok=True)

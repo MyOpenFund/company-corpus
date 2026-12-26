@@ -24,7 +24,8 @@ plain list. No request goes to the SEC, and requests to Hugging Face carry no co
 
 - **The hour of filing is not in the dataset.** `accepted_at` is null, unless an SEC submissions
   archive on disk has it (`--submissions-from DATA_DIR`). A time that cannot be real (midnight,
-  EDGAR closed, a day before the filing date other than the evening before) stays null. `company_corpus.known_at.filing_known_at(record)` gives the moment a
+  EDGAR closed, a day before the filing date, except an evening after 17:30 at
+  most 7 days before) is not used. An hour already in a row is never removed. `company_corpus.known_at.filing_known_at(record)` gives the moment a
   filing may be used and its basis: `acceptance`, or `filing_day_end`, 23:59:59 New York on the
   filing day, never before the real time.
 - **`text_exact: false` means normalised text.** The dataset publishes the hash of each original
@@ -67,21 +68,24 @@ text; `filings-markdown --overwrite` replaces it.
    keeps it; a copy already in `files/` is used if its hash is right).
 
 Rerun the same command after any interruption: a filing counts as done only once its row is saved.
-Files with nothing left to write are not downloaded. `--files 5,9` or `--limit N` cut a run in parts.
+Files with nothing left to write are not downloaded. `--files 5,9`, `--limit N` or
+`--years 1999-2008` (a year or a range) cut a run in parts.
 
 A document that cannot be proven refuses its filing: `unknown_token`, `not_utf8`,
 `length_mismatch`, `hash_mismatch`, `empty`; `no_primary` and `split_across_files` come from the
 plan. Each is in `discovery_errors.jsonl` (`source: open_10k`). Exit codes: 0; 3 when a data file
 could not be read (its filings wait for the next run); 1 when the run stopped (three such files in a
-row, or an index that does not match: delete `index/`).
+row, or an index that does not match: delete `index/`). A filing the plan itself refuses is named by
+every run, and is a failure of the run only until the rest is up to date.
 
 An hour or a name that arrives later in the SEC archive reaches the rows only with `--overwrite`.
 
 ## Compare before mixing
 
-`compare` reads the filings held in both corpora: share of our words found in the dataset's main
+`compare` reads the filings held in both corpora and changes none (it writes its report, by default
+under `DATA/open_10k/`): share of our words found in the dataset's main
 document and the reverse, Items on each side, filing dates. `compare.csv` has one line per filing,
-`compare.json` the summary by period. The gate is open (exit 0) when every filing could be read, no
+`compare.json` the summary by period. The gate is open (exit 0) when every filing could be read and holds words, no
 date differs, and the median share of our words found reaches
 `Config.open_10k_compare_min_recall` (0.98).
 

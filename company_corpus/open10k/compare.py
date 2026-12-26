@@ -1,6 +1,6 @@
 """``open-10k compare``: the dataset's texts against ours, on filings held in both corpora.
 
-Read only. It answers one question before the two are mixed: does the dataset's text of a filing
+It reads both corpora and changes no filing. It answers one question before the two are mixed: does the dataset's text of a filing
 hold the words ours holds, in the same Items, under the same date? Only the main document is
 compared: our Markdown carries every text exhibit, the dataset's only some.
 """
@@ -20,7 +20,7 @@ from pathlib import Path
 from ..config import Config
 from ..filings_md.convert import _ESCAPE, _IMAGE, _LINK, _LIST_MARKER, _TAG
 from ..models import FilingRecord
-from ..storage import Storage, _atomic_write_text
+from ..storage import ManifestUnreadable, Storage, _atomic_write_text
 
 #: A word: letters and digits, inner separators kept (``1,234.5``, ``company's``). Marks around
 #: it do not count: the two converters place ``$``, ``%`` and brackets differently.
@@ -117,9 +117,14 @@ def compare_corpora(*, ours: Config, dataset: Config, ciks: Iterable[str] | None
     mine, other, report = Storage(ours), Storage(dataset), CompareReport()
     for cik in (ciks if ciks is not None
                 else sorted(p.stem for p in dataset.manifest_dir.glob("*.jsonl"))):
-        a = {r.accession: r for r in mine.load_manifest(cik).values() if r.markdown_source == "sec"}
-        b = {r.accession: r for r in other.load_manifest(cik).values()
-             if r.markdown_source not in (None, "sec")}
+        try:  # strictly: a damaged line read as "no such filing" would hide it from the gate
+            a, b = ({r.accession: r for r in s.load_manifest(
+                cik, strict=s.config.manifest_file(cik).exists()).values()} for s in (mine, other))
+        except ManifestUnreadable as exc:
+            report.unreadable.append(str(exc))
+            continue
+        a = {k: r for k, r in a.items() if r.markdown_source == "sec"}
+        b = {k: r for k, r in b.items() if r.markdown_source not in (None, "sec")}
         report.only_ours += len(a.keys() - b.keys())
         report.only_dataset += len(b.keys() - a.keys())
         for accession in sorted(a.keys() & b.keys()):
@@ -137,7 +142,10 @@ def _judge(report: CompareReport, min_recall: float) -> None:
     if not rows:
         report.reasons.append("no filing held in both")
     if report.unreadable:
-        report.reasons.append(f"{len(report.unreadable)} filing(s) could not be read")
+        report.reasons.append(f"{len(report.unreadable)} filing(s) or manifest(s) could not be read")
+    blank = sum(r.ours_found is None for r in rows)
+    if blank:
+        report.reasons.append(f"{blank} filing(s) of ours have no word in their main document")
     differ = sum(r.ours_date != r.dataset_date for r in rows)
     if differ:
         report.reasons.append(f"{differ} filing date(s) differ")

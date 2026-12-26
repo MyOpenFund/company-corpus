@@ -130,9 +130,9 @@ class Plan:
     #: found, held, held_without_text, up_to_date, date_conflicts, without_cik.
     counts: Counter = field(default_factory=Counter)
     date_conflicts: list[dict] = field(default_factory=list)
-    companies_absent: list[str] = field(default_factory=list)  # empty for a partial index
-    #: (company, year) without an original annual report in the dataset; None for a partial index.
-    holes: list[tuple[str, int]] | None = None
+    companies_absent: list[str] = field(default_factory=list)
+    #: (company, year) without an original annual report in the dataset.
+    holes: list[tuple[str, int]] = field(default_factory=list)
 
     def files(self) -> list[int]:
         return sorted({p.file for p in self.filings})
@@ -158,14 +158,15 @@ def choose_documents(form: str, documents: tuple[Document, ...],
     return (*main, *(d for d in documents if d not in main and _type_matches(d.type, exhibit_types)))
 
 
-def _filings(config: Config, ciks: list[str], *, numbers: Collection[int],
+def _filings(config: Config, ciks: list[str], *, data_files: list[DataFile],
              years: tuple[int | None, int | None]) -> tuple[list[tuple], int]:
     """The dataset's filings naming one of ``ciks``, documents by sequence, and the number of
     filings in scope that name no company at all."""
-    missing = [n for n in sorted(numbers) if not index_file(config, n).is_file()]
+    numbers = [f.number for f in data_files]
+    missing = [n for n in numbers if not index_file(config, n).is_file()]
     if missing or not numbers:
         raise IndexMismatch(f"data files not indexed: {missing or 'all'} (run `open-10k index`)")
-    paths = [str(index_file(config, n)) for n in sorted(numbers)]
+    paths = [str(index_file(config, n)) for n in numbers]
     forms = [f + tail for f in config.open_10k_forms for tail in ("", "/A")]
     low, high = years
     con = duckdb.connect()
@@ -194,15 +195,16 @@ def make_plan(config: Config, storage: Storage, members: Members, *, data_files:
               files: Collection[int] | None = None, overwrite: bool = False,
               fill_existing: bool = False) -> Plan:
     """What an import would do. ``data_files`` is the dataset's list (``Hub.files``): every one
-    must be indexed, or :class:`IndexMismatch`. ``files`` limits it to some data files (then no list of holes).
+    must be indexed, or :class:`IndexMismatch`. ``files`` keeps the filings of some data files only; the
+    documents of a filing are read from the whole index all the same, for a filing may span two.
 
     A filing whose Markdown is the SEC's (ours) is ``held``: never touched, whatever the options.
     A row without Markdown is ``held_without_text`` and left alone, unless ``fill_existing``. A
     dataset text already on disk with its hashes, of this revision and with the same documents,
     is ``up_to_date``, unless ``overwrite``."""
     plan, asked = Plan(), set(members.ciks)
-    found, plan.counts["without_cik"] = _filings(config, members.ciks, years=years, numbers=(
-        [f.number for f in data_files] if files is None else files))
+    found, plan.counts["without_cik"] = _filings(config, members.ciks, years=years,
+                                                    data_files=data_files)
     manifests: dict[str, dict[str, FilingRecord]] = {}
     originals: dict[str, set[int]] = {}
     for accession, form, day, ciks, docs in found:
@@ -212,6 +214,8 @@ def make_plan(config: Config, storage: Storage, members: Members, *, data_files:
             seen = originals.setdefault(cik, set())
             if not form.endswith("/A"):
                 seen.add(day.year)
+            if files is not None and not {d.file for d in wanted or documents} & set(files):
+                continue
             planned = PlannedFiling(cik, accession, form, day, tuple(ciks), documents, wanted)
             plan.counts["found"] += 1
             if cik not in manifests:
@@ -235,9 +239,8 @@ def make_plan(config: Config, storage: Storage, members: Members, *, data_files:
             else:
                 plan.filings.append(planned)
     plan.filings.sort(key=lambda p: (p.file, p.wanted[0].row, p.cik))
-    if files is None:
-        plan.companies_absent = [c for c in members.ciks if c not in originals]
-        plan.holes = _holes(members, originals, years)
+    plan.companies_absent = [c for c in members.ciks if c not in originals]
+    plan.holes = _holes(members, originals, years)
     return plan
 
 
