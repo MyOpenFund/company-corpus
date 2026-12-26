@@ -408,10 +408,25 @@ def build_summaries(facts: dict, *, company: str, company_current: str, name_for
             if restated and not any(row_currency(v["unit"]) == currency for v in values.values()):
                 continue  # the filer never restated this period's money
 
-            def mine(p: Point, _cur=currency) -> bool:
-                # the published series is dated by its first filing in any currency, as before;
-                # a restated block by its first filing in the restated currency
-                return not restated or row_currency(p.unit) == _cur
+            # A period is dated by the first filing of what it shows: a restated block by its
+            # first filing in the restated currency, the published series by its first filing
+            # with money in its own currency. A point with no currency (a share count) dates it
+            # only from such a filing: a filing the guard held back, or whose currency did not
+            # settle, never dates the period another filing fills (that would date values first
+            # filed a year later by the earlier report: review 2026-12-23). Money filed before the
+            # period ended dates nothing, so it does not count either. A period with no money at
+            # all is dated by its points as they are.
+            own = {p.accn for k in ((end, freq), (end, "instant"))
+                   for p in points_at.get(k, ())
+                   if p.filed >= end and row_currency(p.unit) == currency}
+
+            def mine(p: Point, _cur=currency, _own=own) -> bool:
+                c = row_currency(p.unit)
+                if _cur is None:
+                    return not restated or c is None  # no money anywhere: as before
+                if restated or c is not None:
+                    return c == _cur
+                return not _own or p.accn in _own
 
             # Filed points first: on a tie the earliest filed point wins, as before chantier 12.
             derived = [first_filing(r, end) for r in per_concept.values() if r.get("derived")]

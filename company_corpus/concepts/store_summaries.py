@@ -161,10 +161,22 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
             if restated and not any(row_currency(v["unit"]) == currency for v in values.values()):
                 continue  # the filer never restated this period's money
 
-            def mine(v: dict, _cur=currency) -> bool:
-                # the published series is dated by its first filing in any currency, as before;
-                # a restated block by its first filing in the restated currency
-                return not restated or row_currency(v.get("unit")) == _cur
+            # As in F1: a restated block is dated by its first filing in the restated currency,
+            # the published series by its first filing with money in its own currency; a value
+            # with no currency (a share count) dates it only from such a filing, so a held-back
+            # or unsettled filing never dates it. A period with no money: its values as they are.
+            pool = ([*filed_at.get((end, freq), ()), *filed_at.get((end, "instant"), ())]
+                    if vintages is not None else list(merged.values()))
+            own = {v["filing_ref"] for v in pool
+                   if day(v["known_at"]) >= end and row_currency(v.get("unit")) == currency}
+
+            def mine(v: dict, _cur=currency, _own=own) -> bool:
+                c = row_currency(v.get("unit"))
+                if _cur is None:
+                    return not restated or c is None  # no money anywhere: as before
+                if restated or c is not None:
+                    return c == _cur
+                return not _own or v["filing_ref"] in _own
 
             # A derived quarter (chantier 12) is a candidate too, dated by the later of its
             # inputs' first filings (their selected rows without vintages), so a derived Q4 is
