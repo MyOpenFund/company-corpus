@@ -61,7 +61,8 @@ values on 100 % of the rows the positions decide:
   ``InputFiles`` lists first, then the others by name), the first one embedding a
   ``presentationLink`` being walked alike. Each extra file tried is one more request; at most
   ``max_schemas`` schemas are tried (default ``MAX_SCHEMAS`` = 4). A malformed file in that
-  sequence does not stop it: the next one is read. A filing where no file carries a presentation
+  sequence does not stop it: the next one is read; a 200 answer that is not a file
+  (``SecNotAFile``, below) does stop it. A filing where no file carries a presentation
   link counts ``positions:malformed`` when one of them was malformed, else
   ``positions:no_presentation``;
 * ``index.json`` names holding ``/`` or ``..`` are dropped: only files of the filing folder
@@ -75,10 +76,12 @@ DOCTYPE gives no positions (``[]``) and one ``positions:<reason>`` count in ``co
 (``SecUnavailable``, ``SecRefused``, ``SecHttpError``) propagate, and so does ``SecNotAFile`` (a
 ``SecUnavailable``): a 200 answer that cannot be the file (an empty body, an HTML page, an
 ``index.json`` that is not EDGAR's folder listing) comes from the SEC or a proxy, never from the
-filer, so it is not counted ``malformed`` (2026-12-23 review, rule 3). XML is parsed by expat (the parser
-``xml.etree.ElementTree`` uses) into an ``ElementTree``, with handlers that refuse a DOCTYPE or an
-entity declaration as soon as expat reports it, whatever the document's encoding: no entity is ever
-declared, so none is expanded and nothing external is loaded.
+filer, so it is not counted ``malformed`` (2026-12-23 review, rule 3). A caching ``SecGet``
+that stored such a body (filing files are fetched with ``max_age_s=None``) must evict
+``exc.url``, or every later read of the filing fails the same way.
+XML is parsed by expat (the parser ``xml.etree.ElementTree`` uses) into an ``ElementTree``, with
+handlers that refuse a DOCTYPE or an entity declaration as soon as expat reports it, whatever the
+document's encoding: no entity is ever declared, so none is expanded and nothing external is loaded.
 """
 from __future__ import annotations
 
@@ -240,17 +243,29 @@ def _index_names(body: bytes, url: str) -> list[str]:
         raise SecNotAFile(url, f"index.json is not EDGAR's folder listing: {exc}") from exc
 
 
-_HTML_START = (b"<!doctype html", b"<html")
+#: How much of a body is read to tell a page from a filing file.
+SNIFF_BYTES = 2048
+_HTML_TAG = re.compile(rb"<(?:!doctype\s+html|html|head|body)[\s>/]")
 
 
-def _not_the_file(body: bytes) -> str | None:
-    """Why a 200 body cannot be a filing file (empty, or an HTML page), else ``None``. A filer's
-    XML that does not parse is not caught here: that stays ``positions:malformed``."""
-    head = body.removeprefix(b"\xef\xbb\xbf").lstrip()[:16].lower()
+def _not_the_file(body: bytes, *, xml: bool) -> str | None:
+    """Why a 200 body cannot be a filing file, else ``None``: empty, an HTML page (an ``html``,
+    ``head`` or ``body`` tag or an HTML doctype in its first :data:`SNIFF_BYTES`, after a comment
+    or an XML prolog too, in UTF-8 or UTF-16), or, for an XML file, a body that does not start
+    with ``<`` (plain text, JSON, compressed bytes). XML that starts as XML but does not parse
+    (a truncated file) is not caught here: that stays ``positions:malformed``."""
+    head = body[:SNIFF_BYTES]
+    for bom in (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff"):
+        if head.startswith(bom):
+            head = head[len(bom):]
+            break
+    head = head.replace(b"\x00", b"").lstrip().lower()  # UTF-16 read as ASCII, for the sniff only
     if not head:
         return "empty body"
-    if head.startswith(_HTML_START):
+    if _HTML_TAG.search(head):
         return "an HTML page"
+    if xml and not head.startswith(b"<"):
+        return "not XML"
     return None
 
 
@@ -427,14 +442,14 @@ def _presentation_documents(names: list[str], inputs: list[str], max_schemas: in
     return ([pre] if pre else []) + _schema_names(names, inputs)[:max_schemas]
 
 
-def _fetch(sec: SecGet, url: str) -> bytes | None:
+def _fetch(sec: SecGet, url: str, *, xml: bool = True) -> bytes | None:
     """The file's bytes; ``None`` for a 404. A 200 body that cannot be the file raises
-    ``SecNotAFile``."""
+    ``SecNotAFile`` (see :func:`_not_the_file`)."""
     try:
         body = sec.get_bytes(url, max_age_s=None)
     except SecNotFound:
         return None
-    why = _not_the_file(body)
+    why = _not_the_file(body, xml=xml)
     if why:
         raise SecNotAFile(url, why)
     return body
@@ -443,7 +458,8 @@ def _fetch(sec: SecGet, url: str) -> bytes | None:
 def filing_positions(ref: FilingRef, sec: SecGet, *, counters: Counter | None = None,
                      max_schemas: int = MAX_SCHEMAS) -> list[dict]:
     """FSDS-shaped statement rows of one filing (see the module docstring); ``[]`` with one
-    ``positions:<reason>`` count when its files are missing or unreadable. ``max_schemas`` bounds
+    ``positions:<reason>`` count when its files are missing or malformed; ``SecNotAFile`` when
+    the SEC answers 200 with a body that is not the file. ``max_schemas`` bounds
     the ``.xsd`` files read for an embedded presentation linkbase (default :data:`MAX_SCHEMAS`)."""
     if max_schemas < 0:
         raise ValueError("max_schemas must be >= 0")
@@ -451,7 +467,7 @@ def filing_positions(ref: FilingRef, sec: SecGet, *, counters: Counter | None = 
     base = ref.url.rstrip("/")
     try:
         index_url = f"{base}/{INDEX_FILE}"
-        index = _fetch(sec, index_url)
+        index = _fetch(sec, index_url, xml=False)
         if index is None:
             counters["positions:no_index"] += 1
             return []
