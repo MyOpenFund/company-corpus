@@ -24,8 +24,10 @@ CONTRACT_VERSION = "1.0.0"
 
 #: How a FilingRecord was obtained (``FilingRecord.provenance``), every value a producer of
 #: this corpus writes on a vault row: the EDGAR full index, full-text search, the
-#: submissions API, a Wayback Machine capture. ``edgar_xbrl`` (F1) is not a vault row.
-SEC_PROVENANCES: tuple[str, ...] = ("edgar_index", "edgar_fts", "edgar_submissions", "wayback")
+#: submissions API, a Wayback Machine capture, the open 10-K dataset (``open10k``).
+#: ``edgar_xbrl`` (F1) is not a vault row.
+SEC_PROVENANCES: tuple[str, ...] = (
+    "edgar_index", "edgar_fts", "edgar_submissions", "wayback", "kl3m_edgar_10k")
 
 
 def build_vocabulary(config: Config | None = None) -> dict:
