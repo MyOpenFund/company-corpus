@@ -71,8 +71,11 @@ values on 100 % of the rows the positions decide:
 Failure mode: a file that is missing (404 or absent from ``index.json``), malformed, or carries a
 DOCTYPE gives no positions (``[]``) and one ``positions:<reason>`` count in ``counters``
 (``no_index``, ``no_filing_summary``, ``no_statement_reports``, ``no_presentation``, ``malformed``,
-``no_rows`` when no statement role is in the linkbase); it never raises. Network errors other than
-404 (``SecUnavailable``, ``SecRefused``, ``SecHttpError``) propagate. XML is parsed by expat (the parser
+``no_rows`` when no statement role is in the linkbase). Network errors other than 404
+(``SecUnavailable``, ``SecRefused``, ``SecHttpError``) propagate, and so does ``SecNotAFile`` (a
+``SecUnavailable``): a 200 answer that cannot be the file (an empty body, an HTML page, an
+``index.json`` that is not EDGAR's folder listing) comes from the SEC or a proxy, never from the
+filer, so it is not counted ``malformed`` (2026-12-23 review, rule 3). XML is parsed by expat (the parser
 ``xml.etree.ElementTree`` uses) into an ``ElementTree``, with handlers that refuse a DOCTYPE or an
 entity declaration as soon as expat reports it, whatever the document's encoding: no entity is ever
 declared, so none is expanded and nothing external is loaded.
@@ -89,7 +92,7 @@ from urllib.parse import urlsplit
 
 from ..opendata.statements import KEPT_STATEMENTS
 from .filings import FilingRef
-from .sec import SecGet, SecNotFound
+from .sec import SecGet, SecNotAFile, SecNotFound
 
 INDEX_FILE = "index.json"
 SUMMARY_FILE = "FilingSummary.xml"
@@ -226,13 +229,29 @@ def _plain_name(name: str) -> bool:
     return bool(name) and "/" not in name and ".." not in name
 
 
-def _index_names(body: bytes) -> list[str]:
-    """The folder's file names; a name holding ``/`` or ``..`` is dropped, never requested."""
+def _index_names(body: bytes, url: str) -> list[str]:
+    """The folder's file names; a name holding ``/`` or ``..`` is dropped, never requested.
+    EDGAR writes ``index.json``, never the filer: a body that is not its folder listing is not
+    the file (``SecNotAFile``), never a property of the filing."""
     try:
         items = json.loads(body)["directory"]["item"]
         return [i["name"] for i in items if isinstance(i.get("name"), str) and _plain_name(i["name"])]
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise _Malformed(f"index.json: {exc}") from exc
+        raise SecNotAFile(url, f"index.json is not EDGAR's folder listing: {exc}") from exc
+
+
+_HTML_START = (b"<!doctype html", b"<html")
+
+
+def _not_the_file(body: bytes) -> str | None:
+    """Why a 200 body cannot be a filing file (empty, or an HTML page), else ``None``. A filer's
+    XML that does not parse is not caught here: that stays ``positions:malformed``."""
+    head = body.removeprefix(b"\xef\xbb\xbf").lstrip()[:16].lower()
+    if not head:
+        return "empty body"
+    if head.startswith(_HTML_START):
+        return "an HTML page"
+    return None
 
 
 def _statement_reports(body: bytes) -> tuple[list[tuple[str, int, str]], list[str]]:
@@ -409,10 +428,16 @@ def _presentation_documents(names: list[str], inputs: list[str], max_schemas: in
 
 
 def _fetch(sec: SecGet, url: str) -> bytes | None:
+    """The file's bytes; ``None`` for a 404. A 200 body that cannot be the file raises
+    ``SecNotAFile``."""
     try:
-        return sec.get_bytes(url, max_age_s=None)
+        body = sec.get_bytes(url, max_age_s=None)
     except SecNotFound:
         return None
+    why = _not_the_file(body)
+    if why:
+        raise SecNotAFile(url, why)
+    return body
 
 
 def filing_positions(ref: FilingRef, sec: SecGet, *, counters: Counter | None = None,
@@ -425,11 +450,12 @@ def filing_positions(ref: FilingRef, sec: SecGet, *, counters: Counter | None = 
     counters = counters if counters is not None else Counter()
     base = ref.url.rstrip("/")
     try:
-        index = _fetch(sec, f"{base}/{INDEX_FILE}")
+        index_url = f"{base}/{INDEX_FILE}"
+        index = _fetch(sec, index_url)
         if index is None:
             counters["positions:no_index"] += 1
             return []
-        names = _index_names(index)
+        names = _index_names(index, index_url)
         summary = _fetch(sec, f"{base}/{SUMMARY_FILE}") if SUMMARY_FILE in names else None
         if summary is None:
             counters["positions:no_filing_summary"] += 1

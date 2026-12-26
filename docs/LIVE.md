@@ -62,6 +62,7 @@ Every error is a `SecError`, and each keeps a built-in base:
 | `SecContactMissing` | `ValueError` | blank contact, at construction | — | — |
 | `SecRefused` | `RuntimeError` | 403 "undeclared automated tool" page | propagates (every request would fail) | propagates |
 | `SecUnavailable` | `RuntimeError` | connection errors, timeouts, 429, 5xx after the retries; `Retry-After` above the cap | per filing: `positions:fetch_failed`, the filing borrows earlier positions | propagates, with `exc.accession` |
+| `SecNotAFile` | `SecUnavailable` | a 200 answer for a positions file that cannot be it: an empty body, an HTML page (from the SEC or a proxy in between), an `index.json` that is not EDGAR's folder listing; `.url` holds the URL | per filing: `positions:fetch_failed`, blind reason `positions:fetch_failed SecNotAFile` | propagates, with `exc.accession` |
 | `SecNotFound` | `LookupError` | 404 | a positions file: `positions:no_index` / `no_filing_summary`... (`filing_positions` maps it to "no file"); companyfacts 404 propagates (no XBRL facts) | same |
 | `SecHttpError` | `RuntimeError` | any other non-2xx (400, 401, another 403, 410...), after one request; `.status` holds it | per filing: `positions:fetch_failed` | 410 (gone): `positions:fetch_failed`, the filing stays blind; any other status propagates, with `exc.accession` |
 
@@ -71,8 +72,12 @@ Every error is a `SecError`, and each keeps a built-in base:
 (accession -> reason): a fetch failure, a missing positions file (`positions:no_index`...), or
 rows that `statement_rows` drops entirely (`statements_dropped:bad_period`...).
 
-`filing_positions` never raises on a missing or malformed file: it returns `[]` and counts one
-`positions:<reason>` (see its module docstring). `filing_document` raises
+`filing_positions` never raises on a missing file or on a filer's malformed XML: it returns `[]`
+and counts one `positions:<reason>` (see its module docstring). A 200 answer that is not a filing
+file raises `SecNotAFile`: `index.json` and `FilingSummary.xml` are written by EDGAR and no
+accepted XBRL file is empty or an HTML page, so such a body is never a property of the filing.
+`on_sec_down` decides what follows, as for any `SecUnavailable`: `"raise"` (the default) fails,
+`"blind"` leaves the filing blind and says why. `filing_document` raises
 `PrimaryDocumentNotFound`, `UnsupportedDocument` (not HTML, or a `primary_document` holding `/`
 or `..`) and `DocumentTooLarge`.
 

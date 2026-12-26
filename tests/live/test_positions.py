@@ -12,7 +12,7 @@ from company_corpus.live.filings import FilingRef
 from company_corpus.live.positions import (
     MAX_SCHEMAS, _tag_version, _walk, classify_report, filing_positions,
 )
-from company_corpus.live.sec import SecNotFound
+from company_corpus.live.sec import SecNotAFile, SecNotFound, SecUnavailable, is_sec_down
 from company_corpus.opendata.statements import KEPT_STATEMENTS, statement_rows
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "live"
@@ -259,8 +259,6 @@ def test_missing_index_returns_empty():
 
 
 @pytest.mark.parametrize("name, body", [
-    ("index.json", b"{not json"),
-    ("index.json", b'{"directory": []}'),
     ("FilingSummary.xml", b"<FilingSummary><MyReports>"),
     (PRE, b"<link:linkbase xmlns:link='x'><unclosed>"),
     ("FilingSummary.xml", b'<?xml version="1.0" encoding="shift_jis"?><FilingSummary/>'),
@@ -271,6 +269,28 @@ def test_malformed_files_give_no_positions_and_a_counter(name, body):
     counters = Counter()
     assert filing_positions(REF, FakeSec(_routes(**{name: body})), counters=counters) == []
     assert counters["positions:malformed"] == 1
+
+
+HTML_PAGE = b"\n  <!DOCTYPE html>\n<html><head><title>SEC.gov | Request</title></head><body></body></html>"
+
+
+@pytest.mark.parametrize("name, body", [
+    ("index.json", b""), ("index.json", b"{not json"), ("index.json", b'{"directory": []}'),
+    ("index.json", HTML_PAGE), ("index.json", b"\xef\xbb\xbf<HTML><body>maintenance</body>"),
+    ("FilingSummary.xml", b""), ("FilingSummary.xml", b"  \r\n"),
+    ("FilingSummary.xml", HTML_PAGE), (PRE, b""), (PRE, HTML_PAGE),
+])
+def test_a_200_answer_that_is_not_the_file_is_an_error_not_a_blind_filing(name, body):
+    """index.json and FilingSummary.xml are written by EDGAR, never by the filer, and no accepted
+    XBRL file is empty or an HTML page: such a 200 answer comes from the SEC or a proxy in
+    between, so it raises ``SecNotAFile`` (a ``SecUnavailable``: the SEC is down for this
+    filing) instead of counting ``positions:malformed`` (2026-12-23 review, rule 3)."""
+    counters = Counter()
+    with pytest.raises(SecNotAFile) as info:
+        filing_positions(REF, FakeSec(_routes(**{name: body})), counters=counters)
+    assert isinstance(info.value, SecUnavailable) and is_sec_down(info.value)
+    assert info.value.url == f"{FOLDER}/{name}"
+    assert not counters
 
 
 def test_doctype_is_refused_before_parsing():
