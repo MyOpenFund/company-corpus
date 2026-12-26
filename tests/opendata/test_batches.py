@@ -366,10 +366,13 @@ def test_a_contract_without_sic_gets_none_and_the_same_batches(config, tmp_path,
     set_sic_contract(monkeypatch, batches_mod, present=False)
     _issuer(config, A)
     write_archive(config, A, submissions_main(
-        cik=A, sic="3571", filings=[(K, "2024-07-30T20:06:22.000Z", "10-K")]))
+        cik=A, sic="3571",
+        former=[("OLD ACME", "2004-07-29T00:00:00.000Z", "2021-10-28T00:00:00.000Z")],
+        filings=[(K, "2024-07-30T20:06:22.000Z", "10-K")]))
     rep = store_batches([A], config=config, landing=tmp_path / "l", write=True, run_id="r", now=NOW)
     table = _identity_table(tmp_path / "l", rep)
-    assert "sic" not in table.column_names and table.num_rows == 2
+    # Two names and a ticker: the CIK row that only carries a code (fetch day) is not written.
+    assert "sic" not in table.column_names and table.num_rows == 3
 
 
 def test_a_contract_with_sic_gets_it_from_the_fetch_day(config, tmp_path, monkeypatch):

@@ -40,7 +40,7 @@ be = ["curl_cffi>=0.7"]
 eu-financials = ["arelle-release"]
 # open-data-store producer side (``store-batches``, chantier 8): the writer only, from PyPI,
 # capped below the next breaking 0.x after the last one
-# tested (tests/test_packaging.py, TESTED_THROUGH). The CI job "store" also installs the publisher
+# tested (tests/test_packaging.py, TESTED). The CI job "store" also installs the publisher
 # (requirements-store.txt).
 store = ["myopenfund-open-data-store[writer]>=0.4.0,<0.7"]
 # Live (no-store) mode: the contract schemas only (same range as [store], no writer), and

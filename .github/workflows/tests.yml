@@ -50,6 +50,12 @@ jobs:
         # tests/live too: the issuer-table parity tests need the open-data-store contracts, which
         # only this job installs (the unit job skips them).
         run: pytest -q tests/opendata tests/live
+      - name: Store tests at the floor of the range
+        env:
+          REQUIRE_DUCKLAKE: "1"
+        run: |
+          pip install "myopenfund-open-data-store[publisher]==0.4.0"
+          pytest -q tests/opendata tests/live
 
   package:
     # The same build, `twine check` and smoke install as release.yml, without the tag check and
