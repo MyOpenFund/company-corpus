@@ -558,3 +558,16 @@ def test_a_period_with_only_share_counts_is_still_dated():
     for out in (_f1(facts), _store(facts)):
         fy22 = out[(2022, "annual")]
         assert (fy22.publication_date, fy22.accession) == (date(2023, 3, 1), A22)
+
+
+def test_money_filed_before_the_period_ended_never_decides_who_dates_it():
+    """A report filed before FY2022 ended already gives a FY2022 flow (a declared dividend, say);
+    the only report after the year end gives FY2022 its share count. The earlier report cannot
+    date the period, so the share count does, on both paths (second review of the fix)."""
+    s, e = "2022-01-01", "2022-12-31"
+    facts = _merge(_year("EUR", A21, "2022-03-01", 2021, assets=55, revenue=10),
+                   {"ifrs-full:Revenue": [_pt("EUR", 3, e, A21, "2022-03-01", start=s)]},
+                   _shares(A22, "2023-03-01", 2022))
+    for out in (_f1(facts), _store(facts)):
+        fy22 = out[(2022, "annual")]
+        assert (fy22.publication_date, fy22.accession) == (date(2023, 3, 1), A22)

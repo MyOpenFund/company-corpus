@@ -413,10 +413,12 @@ def build_summaries(facts: dict, *, company: str, company_current: str, name_for
             # with money in its own currency. A point with no currency (a share count) dates it
             # only from such a filing: a filing the guard held back, or whose currency did not
             # settle, never dates the period another filing fills (that would date values first
-            # filed a year later by the earlier report: review 2026-12-23). A period with no
-            # money at all is dated by its points as they are.
+            # filed a year later by the earlier report: review 2026-12-23). Money filed before the
+            # period ended dates nothing, so it does not count either. A period with no money at
+            # all is dated by its points as they are.
             own = {p.accn for k in ((end, freq), (end, "instant"))
-                   for p in points_at.get(k, ()) if row_currency(p.unit) == currency}
+                   for p in points_at.get(k, ())
+                   if p.filed >= end and row_currency(p.unit) == currency}
 
             def mine(p: Point, _cur=currency, _own=own) -> bool:
                 c = row_currency(p.unit)

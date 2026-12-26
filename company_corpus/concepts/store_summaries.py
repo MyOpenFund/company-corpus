@@ -167,7 +167,8 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
             # or unsettled filing never dates it. A period with no money: its values as they are.
             pool = ([*filed_at.get((end, freq), ()), *filed_at.get((end, "instant"), ())]
                     if vintages is not None else list(merged.values()))
-            own = {v["filing_ref"] for v in pool if row_currency(v.get("unit")) == currency}
+            own = {v["filing_ref"] for v in pool
+                   if day(v["known_at"]) >= end and row_currency(v.get("unit")) == currency}
 
             def mine(v: dict, _cur=currency, _own=own) -> bool:
                 c = row_currency(v.get("unit"))

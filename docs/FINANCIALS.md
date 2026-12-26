@@ -71,18 +71,20 @@ mixed, and nothing is converted:
 - **Derived quarters** pair inputs of one unit, and a quarter in each currency is derived from
   inputs in that currency; a quarter first published in another currency than a half-year ending
   the same day never hides that half-year.
-- **Guard**: a filing whose currency differs from the filings before and after it (EUR, USD,
-  EUR) is taken for a convenience translation that won its own vote: its currency is not used to
-  publish a period (`HOLD_BACK_ISOLATED` in `concepts/currency.py`, on; no such filing on the
-  673-issuer corpus), nor to date one: the period takes its values from the first filing not
-  held back that carries it, and is dated by the first filing with money in the period's
-  currency. A value with no currency (a share count) dates a period only from such a filing, so
-  neither a held-back filing nor one whose currency did not settle dates values another filing
-  first published up to a year later. When no other filing carries the period's flows, the
-  held-back filing keeps the period (its currency, values and date). A quarter dated by a
-  held-back 10-Q can thus change currency and move to the next year's date once that 10-Q's
-  comparative arrives. A period's balances are in its own currency: a half-year and a quarter
-  ending the same day in two currencies each get their own.
+- **Guard**: a filing whose currency differs from the filings before and after it (EUR, USD, EUR) is
+  taken for a convenience translation that won its own vote: its currency is not used to publish a
+  period (`HOLD_BACK_ISOLATED` in `concepts/currency.py`, on; no such filing on the 673-issuer
+  corpus), nor to date one: the period takes its values from the filings not held back (their latest
+  vintage in its currency), and is dated by the first filing with money in the period's currency
+  filed once it had ended. A value with no currency (a share count) dates a period only from such a
+  filing (also for a single-currency issuer whose first report gives the period no dictionary
+  money), so neither a held-back filing nor one whose currency did not settle dates values another
+  filing first published up to a year later. When no other filing carries the period's flows, the
+  held-back filing keeps the period (its currency, values and date). A quarter dated by a held-back
+  10-Q can thus change currency and move to the next year's date once that 10-Q's comparative
+  arrives. Known limit: a filing with the period's balances in its currency (a 6-K with the year-end
+  balance sheet) can date flows first filed later. A period's balances are in its own currency: a
+  half-year and a quarter ending the same day in two currencies each get their own.
 - **Known limits.** Around a change, a row is the latest vintage of its tag: a comparative
   re-filed later with the same value is read as known only from the later filing, so a metric
   can stay empty (never wrong). A period whose only restated figures are balances gets no
