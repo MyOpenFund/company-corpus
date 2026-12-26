@@ -39,13 +39,14 @@ be = ["curl_cffi>=0.7"]
 # oim_from_esef_zip; only required to run the Arelle bridge.
 eu-financials = ["arelle-release"]
 # open-data-store producer side (``store-batches``, chantier 8): the writer only, from PyPI,
-# capped below the next breaking 0.x. The CI job "store" also installs the publisher
+# capped below the next breaking 0.x after the last one
+# tested (tests/test_packaging.py, TESTED_THROUGH). The CI job "store" also installs the publisher
 # (requirements-store.txt).
-store = ["myopenfund-open-data-store[writer]>=0.4.0,<0.5"]
+store = ["myopenfund-open-data-store[writer]>=0.4.0,<0.7"]
 # Live (no-store) mode: the contract schemas only (same range as [store], no writer), and
 # MarkItDown for filing documents.
 live = [
-    "myopenfund-open-data-store>=0.4.0,<0.5",
+    "myopenfund-open-data-store>=0.4.0,<0.7",
     "markitdown>=0.1,<1",
 ]
 

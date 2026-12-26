@@ -293,8 +293,8 @@ not one row per identifier;
 `entity_attributes` collapses them.
 
 `sic` (SEC SIC code, from the submissions archive) is filled only when the installed
-open-data-store `entity_observations` contract declares that column (a later MINOR); with
-today's 1.0.0 the batches are unchanged. The submissions JSON gives the current code only, so
+open-data-store `entity_observations` contract declares that column (from open-data-store 0.6.0); with
+the earlier 1.0.0 the batches have none. The submissions JSON gives the current code only, so
 `sic` is stated as of the archive's fetch day, never on an earlier row: an issuer whose current
 name dates from before the fetch gets one more CIK row at the fetch day carrying it. An empty
 code (funds, trusts) counts `sic_missing`; one that is not four digits, or `0000`, counts

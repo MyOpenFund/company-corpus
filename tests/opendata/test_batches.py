@@ -6,9 +6,11 @@ import pytest
 pytest.importorskip("open_data_store")
 pq = pytest.importorskip("pyarrow.parquet")
 
+from company_corpus.opendata import batches as batches_mod  # noqa: E402
 from company_corpus.opendata.batches import store_batches  # noqa: E402
 from company_corpus.opendata.submissions import archive_dir, load_archive  # noqa: E402
 from tests.conftest import FakeFetcher  # noqa: E402
+from tests.opendata.sic_contract import set_sic_contract  # noqa: E402
 from tests.opendata.factories import (  # noqa: E402
     companyfacts, point, submissions_main, write_archive, write_companyfacts)
 
@@ -353,29 +355,6 @@ def test_filings_counters_are_prefixed(config, tmp_path):
     assert "report_date_missing" not in c
 
 
-def _with_sic_contract(monkeypatch):
-    """open-data-store's entity_observations as a later MINOR would declare it: + nullable sic."""
-    import dataclasses
-
-    import pyarrow as pa
-    from open_data_store.contracts.base import Column
-
-    import company_corpus.opendata.batches as batches
-
-    real = batches.contracts_api
-
-    def api(**kw):
-        mod = real(**kw)
-        eo = mod.ENTITY_OBSERVATIONS
-        cols = list(eo.columns)
-        at = next(i for i, c in enumerate(cols) if c.name == "country") + 1
-        cols.insert(at, Column("sic", pa.string(), doc="SEC SIC code"))
-        mod.ENTITY_OBSERVATIONS = dataclasses.replace(eo, version="1.1.0", columns=tuple(cols))
-        return mod
-
-    monkeypatch.setattr(batches, "contracts_api", api)
-
-
 def _identity_table(landing, rep, cik_index=0):
     name = "entity_observations_v1"
     batch_id = rep.issuers[cik_index].batches[name]
@@ -383,7 +362,8 @@ def _identity_table(landing, rep, cik_index=0):
     return pq.read_table(part)
 
 
-def test_todays_contract_gets_no_sic_and_the_same_batches(config, tmp_path):
+def test_a_contract_without_sic_gets_none_and_the_same_batches(config, tmp_path, monkeypatch):
+    set_sic_contract(monkeypatch, batches_mod, present=False)
     _issuer(config, A)
     write_archive(config, A, submissions_main(
         cik=A, sic="3571", filings=[(K, "2024-07-30T20:06:22.000Z", "10-K")]))
@@ -393,7 +373,7 @@ def test_todays_contract_gets_no_sic_and_the_same_batches(config, tmp_path):
 
 
 def test_a_contract_with_sic_gets_it_from_the_fetch_day(config, tmp_path, monkeypatch):
-    _with_sic_contract(monkeypatch)
+    set_sic_contract(monkeypatch, batches_mod, present=True)
     _issuer(config, A)
     write_archive(config, A, submissions_main(
         cik=A, sic="6021", former=[("OLD ACME", "2004-07-29T00:00:00.000Z", "2021-10-28T00:00:00.000Z")],

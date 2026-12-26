@@ -17,6 +17,7 @@ from company_corpus.live.sec import (
     SecRefused,
     SecUnavailable,
 )
+from tests.opendata.sic_contract import set_sic_contract
 from tests.live.test_issuer_tables import (
     CIK,
     K23,
@@ -63,7 +64,9 @@ CASES = {
 
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_issuer_tables_output_is_frozen(config, monkeypatch, case):
-    """Frozen on main before the refactor: tables, schemas, counters and latest filing."""
+    """Frozen on main before the refactor: tables, schemas, counters and latest filing, under the
+    contract of that day (without ``sic``)."""
+    set_sic_contract(monkeypatch, live_issuer, present=False)
     monkeypatch.setattr(live_issuer, "filing_positions", _positions_with(CASES[case]))
     got = _snapshot(_live(config, FakeSec(_corpus(config))))
     if os.environ.get("WRITE_GOLDEN"):
