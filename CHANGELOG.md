@@ -37,7 +37,8 @@ above it.
   dataset row only), `company_corpus.known_at.filing_known_at`, the vocabulary value
   `kl3m_edgar_10k`. Existing rows do not change.
 - `completeness` no longer counts an amended periodic report (`10-K/A`) as the report itself (no
-  such row existed before `open-10k`).- **A SIC code is four ASCII digits.** `entity_observations.sic` and F1's per-filing SIC no longer
+  such row existed before `open-10k`).
+- **A SIC code is four ASCII digits.** `entity_observations.sic` and F1's per-filing SIC no longer
   accept full-width or other Unicode digits (`\d` matched them), which the store's `sic_code`
   check refuses: one such code would have quarantined a whole identity batch. F1's fallback to
   today's code (submissions JSON) is checked the same way (`normalize_sic`): an empty, `0000` or
