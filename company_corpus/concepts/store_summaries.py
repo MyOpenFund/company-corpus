@@ -162,9 +162,11 @@ def summaries_from_rows(rows: Iterable[dict], *, company: str, company_current: 
                 continue  # the filer never restated this period's money
 
             def mine(v: dict, _cur=currency) -> bool:
-                # the published series is dated by its first filing in any currency, as before;
-                # a restated block by its first filing in the restated currency
-                return not restated or row_currency(v.get("unit")) == _cur
+                # as in F1: a restated block is dated by its first filing in the restated
+                # currency, the published series by its first filing in its own currency (or in
+                # no currency: share counts), so a filing the guard held back never dates it
+                c = row_currency(v.get("unit"))
+                return c == _cur if restated else (_cur is None or c in (None, _cur))
 
             # A derived quarter (chantier 12) is a candidate too, dated by the later of its
             # inputs' first filings (their selected rows without vintages), so a derived Q4 is

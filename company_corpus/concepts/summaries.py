@@ -409,9 +409,13 @@ def build_summaries(facts: dict, *, company: str, company_current: str, name_for
                 continue  # the filer never restated this period's money
 
             def mine(p: Point, _cur=currency) -> bool:
-                # the published series is dated by its first filing in any currency, as before;
-                # a restated block by its first filing in the restated currency
-                return not restated or row_currency(p.unit) == _cur
+                # a period is dated by the first filing of what it shows: a restated block by its
+                # first filing in the restated currency, the published series by its first
+                # filing in its own currency (or in no currency: share counts). A filing the
+                # guard held back never dates the period another filing fills: that would date
+                # values first filed a year later by the held-back report (review 2026-12-23).
+                c = row_currency(p.unit)
+                return c == _cur if restated else (_cur is None or c in (None, _cur))
 
             # Filed points first: on a tie the earliest filed point wins, as before chantier 12.
             derived = [first_filing(r, end) for r in per_concept.values() if r.get("derived")]

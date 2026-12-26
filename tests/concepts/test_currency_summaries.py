@@ -463,3 +463,25 @@ def test_ttm_after_a_change_ignores_new_currency_comparatives_filed_later():
         q("USD", 36, "2022-01-01", "2022-09-30", "0000000001-23-000009", "2023-11-01", "10-Q"))
     q2 = both(facts)[(date(2023, 6, 30), "quarterly")]
     assert q2.currency == "USD" and q2.ttm.get("net_margin_ttm", {}).get("value") is None
+
+
+A21 = "0000000001-22-000001"
+
+
+def test_a_held_back_filing_never_dates_the_period_it_does_not_fill():
+    """EUR, one USD annual report, EUR again: the guard holds the USD report back, so FY2022
+    takes the EUR comparative of the 2024 report. That comparative was first filed on
+    2024-03-01, so FY2022 is dated by it, never by the held-back report of 2023-03-01 (a year
+    of look-ahead), on both paths (2026-12-23 review, finding 2)."""
+    facts = _merge(_year("EUR", A21, "2022-03-01", 2021, assets=55, revenue=10),
+                   _year("USD", A22, "2023-03-01", 2022, assets=77, revenue=13),
+                   _year("EUR", A23, "2024-03-01", 2023, assets=70, revenue=12),
+                   _year("EUR", A23, "2024-03-01", 2022, assets=66, revenue=11))  # comparative
+    out = both(facts)
+    fy22 = out[(2022, "annual")]
+    assert (fy22.currency, money(fy22, "assets"), money(fy22, "revenue")) == \
+        ("EUR", (66, "EUR"), (11, "EUR"))
+    assert (fy22.publication_date, fy22.accession) == (date(2024, 3, 1), A23)
+    fy21 = out[(2021, "annual")]
+    assert (fy21.publication_date, fy21.accession) == (date(2022, 3, 1), A21)
+    assert out[(2023, "annual")].publication_date == date(2024, 3, 1)

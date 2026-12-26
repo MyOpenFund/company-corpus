@@ -8,6 +8,13 @@ above it.
 
 ## Unreleased
 
+- **A held-back filing no longer dates a period** (2026-12-23 review, finding 2). When the
+  currency guard holds a filing back (EUR, USD, EUR), the period takes the next filing's values
+  in its own currency but kept the held-back filing's `publication_date` and `accession`: values
+  first filed a year later were dated a year early. The published series is now dated by its
+  first filing in its own currency (or in none), on F1 and the store alike. No filing is held
+  back on the 830 issuers measured (the corpus was not re-run for this change). The migration note now says
+  that `reported` rows of the listed issuers change currency between periods.
 - **A SIC code is four ASCII digits.** `entity_observations.sic` and F1's per-filing SIC no longer
   accept full-width or other Unicode digits (`\d` matched them), which the store's `sic_code`
   check refuses: one such code would have quarantined a whole identity batch. F1's fallback to

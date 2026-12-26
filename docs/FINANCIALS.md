@@ -74,7 +74,9 @@ mixed, and nothing is converted:
 - **Guard**: a filing whose currency differs from the filings before and after it (EUR, USD,
   EUR) is taken for a convenience translation that won its own vote: its currency is not used to
   publish a period (`HOLD_BACK_ISOLATED` in `concepts/currency.py`, on; no such filing on the
-  673-issuer corpus). A period's balances are in its own currency: a half-year and a quarter
+  673-issuer corpus), nor to date one: the period takes its values from the next filing in its
+  own currency and is dated by the first filing in that currency, never by the held-back one
+  (whose date would come up to a year before those values were filed). A period's balances are in its own currency: a half-year and a quarter
   ending the same day in two currencies each get their own.
 - **Known limits.** Around a change, a row is the latest vintage of its tag: a comparative
   re-filed later with the same value is read as known only from the later filing, so a metric

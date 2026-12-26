@@ -15,9 +15,11 @@ currency, and what to do. Rules: [`FINANCIALS.md`](FINANCIALS.md#currency-per-pe
   are unchanged (two derived quarters gain a value from a tie-break fix).
 - **New F1 row kinds**: `restated`, `restated_derived`, `restated_ttm`, for the periods first
   published in another currency than the issuer's latest one. They carry their own `currency`,
-  `accession` and `publication_date` (the first filing with the restated figures). A reader that
-  sums or screens `reported` rows is not affected; one that reads every row of a period must
-  tell the kinds apart.
+  `accession` and `publication_date` (the first filing with the restated figures). A reader of
+  `reported` rows sees no new kind, but for the issuers listed above those rows now change
+  currency from one period to the next (CRH 2019 EUR, 2020 USD): one that compares or sums
+  periods must read `currency` on each row. A reader of every row of a period must tell the
+  kinds apart.
 - **Store (`fundamentals_concepts` Recipe, label 3.0.0)**: the selection returns one row per
   concept, period **and unit**. A reader of the Recipe rows must pick a currency per period, or
   use `summaries_from_rows` and `fundamentals_rows` (the published series, as F1; restated on
