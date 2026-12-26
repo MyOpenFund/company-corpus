@@ -438,10 +438,10 @@ t = issuer_tables("320193", sec, config=Config(), now=datetime.now(timezone.utc)
 
 The contact is mandatory (`SecContactMissing`), sent only in the `User-Agent` and never logged.
 Requests are capped at 5 per second by default (`max_rps`, at most 10). Errors form one taxonomy
-(`SecError`: `SecRefused`, `SecUnavailable`, `SecNotFound`, `SecHttpError`). There is no cache:
-a cold issuer costs one request per submissions page and three per report filing, and a
-document conversion can take seconds (refused above `max_html_bytes`). Details, error handling
-and measured costs: [`docs/LIVE.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/LIVE.md).
+(`SecError`: `SecRefused`, `SecUnavailable` and its `SecNotAFile`, `SecNotFound`,
+`SecHttpError`). There is no cache: a cold issuer costs one request per submissions page and
+three per report filing, and a document conversion can take seconds (refused above
+`max_html_bytes`). Details, error handling and measured costs: [`docs/LIVE.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/LIVE.md).
 
 ## Operations
 
