@@ -36,6 +36,8 @@ def record_for(planned: PlannedFiling, *, config: Config, members: Members, arch
     if prior is not None and prior.provenance != PROVENANCE:
         return prior
     cik, day = planned.cik, planned.filing_date
+    if prior is not None and prior.filing_date != day:
+        prior = None  # its names were those of another day
     company = archive.name(cik, day) or members.name_as_of(
         cik, day, max_age_days=config.open_10k_name_max_age_days) or (
             prior.company if prior is not None else "")  # a name known before stays

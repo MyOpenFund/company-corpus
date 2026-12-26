@@ -12,7 +12,7 @@ from company_corpus.lock import corpus_lock
 from company_corpus.open10k import cli as open10k_cli
 from company_corpus.storage import Storage
 
-from .conftest import GONE, doc
+from .conftest import GONE, KEPT, doc
 from .test_import import A1, two_files
 
 
@@ -77,23 +77,28 @@ def test_a_file_that_cannot_be_read_degrades_the_run(go):
     assert "train-00001" in run["local_refusals"]["samples"][0]
 
 
-def test_a_filing_the_plan_refuses_does_not_degrade_every_run(go, capsys):
+def test_a_filing_the_plan_refuses_is_a_failure_once(go, capsys):
     w = go.world
-    w.set_files([[doc(A1, GONE)], [doc(A1, GONE, seq=2, type_="EX-13"), doc("0000000101-05-000002", GONE)]])
+    w.set_files([[doc(A1, KEPT), doc("0000000101-05-000002", GONE)],
+                 [doc(A1, KEPT, seq=2, type_="EX-13")]])
     (w.config.open_10k_dir / "files.json").unlink()
     for p in (w.config.open_10k_dir / "index").glob("*"):
         p.unlink()
     w.index()
-    code, run = go("import", "--ciks", GONE, "--write")
-    assert (code, run["totals"]["docs_new"], run["totals"]["docs_failed"]) == (0, 1, 1)
-    trail = w.config.discovery_errors_path.read_text()
-    code, run = go("import", "--ciks", GONE, "--write")
-    assert (code, run["outcome"], run["details"]["open_10k"]["plan"]["refused"]) == (0, "ok", 1)
-    assert w.config.discovery_errors_path.read_text() == trail
-    assert f"refused: {GONE} {A1} split_across_files" in capsys.readouterr().out
+    trail = w.config.discovery_errors_path
+    assert go("import", "--ciks", GONE, "--write")[0] == 0 and not trail.exists()
+    code, run = go("import", "--ciks", f"{GONE},{KEPT}", "--write")  # nothing new, one refusal
+    assert (code, run["totals"]["docs_failed"]) == (3, 1)
+    assert json.loads(trail.read_text())["reason"] == "split_across_files"
+    before = trail.read_text()
+    for ciks in (KEPT, f"{GONE},{KEPT}"):
+        code, run = go("import", "--ciks", ciks, "--write")
+        assert (code, run["totals"]["docs_failed"]) == (0, 0) and trail.read_text() == before
+        assert run["details"]["open_10k"]["import"]["refused"] == {"split_across_files": 1}
+        assert f"refused: {KEPT} {A1} split_across_files" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("years", ["2008-1999", "2006,2010", "99", ""])
+@pytest.mark.parametrize("years", ["2008-1999", "2006,2010", "99", "", "0000"])
 def test_years_that_would_mean_other_years_are_refused(years):
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["open-10k", "import", "--ciks", "1", "--years", years])

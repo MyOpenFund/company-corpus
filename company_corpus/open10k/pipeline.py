@@ -40,7 +40,8 @@ class ImportReport:
     planned: int = 0
     written: int = 0
     refused: Counter = field(default_factory=Counter)
-    refused_items: list[dict] = field(default_factory=list)
+    refused_items: list[dict] = field(default_factory=list)  # those of this run
+    refused_before: int = 0  # by the plan, already in the trail: counted in ``refused`` only
     file_errors: list[dict] = field(default_factory=list)
     lost_with_file: int = 0  # filings of a data file that could not be read
     left: int = 0  # by --limit, or after the run stopped
@@ -110,10 +111,13 @@ def import_filings(plan: Plan, *, config: Config, hub: Hub, storage: Storage, me
     does not match its file raises :class:`IndexMismatch`."""
     started = time.monotonic()
     report = ImportReport(planned=len(plan.filings) + len(plan.refused))
-    settled = not plan.filings and plan.counts["up_to_date"] > 0  # a rerun: already in the trail
+    told = _refusals_told(config) if plan.refused else set()
     for planned, reason in plan.refused:
-        _refuse(report, None if settled else storage, planned, reason,
-                reason.replace("_", " "), run_id)
+        if (planned.doc_id, reason) in told:
+            report.refused[reason] += 1
+            report.refused_before += 1
+        else:
+            _refuse(report, storage, planned, reason, reason.replace("_", " "), run_id)
     todo = plan.filings if limit is None else plan.filings[:limit]
     report.left = len(plan.filings) - len(todo)
     if todo:
@@ -227,11 +231,29 @@ def _write(planned: PlannedFiling, texts: dict[int, tuple[str, bool]], *, config
     return rec
 
 
-def _refuse(report: ImportReport, storage: Storage | None, planned: PlannedFiling, reason: str,
+def _refusals_told(config: Config) -> set[tuple[str, str]]:
+    """``(doc_id, reason)`` of the refusals already in the error trail. The index refuses the same
+    filings on every run: each is recorded, and counted as a failure of the run, once."""
+    told = set()
+    if config.discovery_errors_path.is_file():
+        with config.discovery_errors_path.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if SOURCE not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and row.get("source") == SOURCE \
+                        and row.get("status") == "refused":
+                    told.add((row.get("context"), row.get("reason")))
+    return told
+
+
+def _refuse(report: ImportReport, storage: Storage, planned: PlannedFiling, reason: str,
             message: str, run_id: str | None) -> None:
     item = {"source": SOURCE, "context": planned.doc_id, "status": "refused", "reason": reason,
             "cik": planned.cik, "accession": planned.accession, "error": message}
     report.refused[reason] += 1
     report.refused_items.append(item)
-    if storage is not None:
-        storage.record_errors([item], run_id=run_id)
+    storage.record_errors([item], run_id=run_id)

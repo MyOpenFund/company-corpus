@@ -35,7 +35,7 @@ def _numbers(value: str) -> list[int]:
 def _years(value: str) -> tuple[int, int]:
     """``2008`` or ``1999-2008``: a list or a reversed range would select other years than
     those written."""
-    m = re.fullmatch(r"(\d{4})(?:-(\d{4}))?", value.strip())
+    m = re.fullmatch(r"([12]\d{3})(?:-([12]\d{3}))?", value.strip())
     first, last = (int(m.group(1)), int(m.group(2) or m.group(1))) if m else (1, 0)
     if first > last:
         raise argparse.ArgumentTypeError(f"a year or a range such as 1999-2008, got {value!r}")
@@ -126,17 +126,15 @@ def _import(args: argparse.Namespace, config: Config) -> int:
     _print_import(rep, archive)
     if report is not None:
         report.details = {"open_10k": {**details, "import": {
-            "written": rep.written, "refused": dict(rep.refused), "left": rep.left,
+            "written": rep.written, "refused": dict(rep.refused),
+            "refused_before": rep.refused_before, "left": rep.left,
             "lost_with_file": rep.lost_with_file, "files_read": rep.files_read,
             "bytes_downloaded": rep.bytes_downloaded, "markdown_bytes": rep.markdown_bytes,
             "normalised": rep.normalised, "no_items": rep.no_items,
             "hours_known": rep.hours_known, "archives_corrupt": archive.corrupt,
             "aborted": rep.aborted, "wall_seconds": round(rep.wall_seconds, 1)}}}
     _feed_report(report, "sec", seen=plan.counts["found"], new=rep.written)
-    # A filing the index alone refuses is refused by every run: once the rest is up to date, it
-    # must not degrade each of them (it stays in the plan's counts and on screen).
-    if plan.filings or not plan.counts["up_to_date"]:
-        _feed_local_refusals(report, rep.refused_items)
+    _feed_local_refusals(report, rep.refused_items)  # not those a former run already recorded
     _feed_local_refusals(report, rep.file_errors)
     if rep.file_errors and report is not None:
         # The dataset's host is no authority of the registry: the partial run is said here.

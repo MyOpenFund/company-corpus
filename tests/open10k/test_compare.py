@@ -104,6 +104,15 @@ def test_a_text_of_ours_without_words_closes_it(both):
     assert not rep.gate and any("no word" in r for r in rep.reasons)
 
 
+def test_one_dataset_text_without_words_among_others_closes_it(tmp_path):
+    for n in range(1, 4):
+        acc = f"0000000101-05-00000{n}"
+        a = put(tmp_path / "a", ten_k(2005), acc=acc)
+        b = put(tmp_path / "b", "| | |" if n == 1 else ten_k(2005), acc=acc, dataset="d@1")
+    rep = compare_corpora(ours=a, dataset=b)
+    assert not rep.gate and rep.reasons == ["1 filing(s) have no word in a main document"]
+
+
 def test_a_damaged_manifest_is_not_an_absence(tmp_path):
     a = put(tmp_path / "a", ten_k(2005))
     b = put(tmp_path / "b", ten_k(2005), dataset="d@1")

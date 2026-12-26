@@ -76,7 +76,7 @@ A document that cannot be proven refuses its filing: `unknown_token`, `not_utf8`
 plan. Each is in `discovery_errors.jsonl` (`source: open_10k`). Exit codes: 0; 3 when a data file
 could not be read (its filings wait for the next run); 1 when the run stopped (three such files in a
 row, or an index that does not match: delete `index/`). A filing the plan itself refuses is named by
-every run, and is a failure of the run only until the rest is up to date.
+every run, and is a failure of the first one only: once in the error trail, it is just counted.
 
 An hour or a name that arrives later in the SEC archive reaches the rows only with `--overwrite`.
 
