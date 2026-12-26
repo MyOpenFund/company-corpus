@@ -52,6 +52,19 @@ class SecUnavailable(SecError, RuntimeError):
     """The SEC stayed unreachable or throttled after every retry."""
 
 
+class SecNotAFile(SecUnavailable):
+    """The SEC answered 200 for a filing file with a body that cannot be that file: an empty
+    body, an HTML page, or an ``index.json`` that is not EDGAR's folder listing. Such a page comes
+    from the SEC or a proxy in between, never from the filer (EDGAR writes ``index.json`` and
+    ``FilingSummary.xml`` and accepts no empty or HTML XBRL file), so it counts as the SEC being
+    down for that filing: a ``SecUnavailable``, which ``is_sec_down`` and every caller catching
+    ``SecUnavailable`` already treat as such. ``url`` holds the requested URL."""
+
+    def __init__(self, url: str, why: str):
+        super().__init__(f"{url}: 200 answer that is not the file ({why})")
+        self.url = url
+
+
 class SecNotFound(SecError, LookupError):
     """The SEC answered 404 for the requested URL."""
 
@@ -66,7 +79,7 @@ class SecHttpError(SecError, RuntimeError):
 
 def is_sec_down(exc: BaseException) -> bool:
     """True when the SEC refused or could not answer, so a filing left without its positions
-    could change a figure: ``SecUnavailable``, ``SecRefused``, or a ``SecHttpError`` other than
+    could change a figure: ``SecUnavailable`` (``SecNotAFile`` included), ``SecRefused``, or a ``SecHttpError`` other than
     410 (a rate-limit page is a 403 without the "undeclared" words). False for a file that is
     gone (``SecNotFound``, ``SecHttpError`` 410) and for anything that is not an SEC error."""
     if isinstance(exc, (SecUnavailable, SecRefused)):

@@ -8,6 +8,14 @@ above it.
 
 ## Unreleased
 
+- **A 200 answer that is not a filing is an error** (2026-12-23 review, rule 3, Marc's yes on
+  2026-12-26). `filing_positions` raises the new `SecNotAFile` (a `SecUnavailable`) when the SEC,
+  or a proxy in between, answers 200 for a positions file with an empty body, an HTML page, or an
+  `index.json` that is not EDGAR's folder listing. Before, such a filing counted
+  `positions:malformed` and `statement_positions(on_sec_down="raise")` returned normally without
+  its positions; it now fails with `exc.accession` and `exc.url`. `on_sec_down="blind"` and
+  `issuer_tables` leave it blind as `positions:fetch_failed SecNotAFile`. A filer's XML that does
+  not parse stays `positions:malformed`.
 - **A SIC code is four ASCII digits.** `entity_observations.sic` and F1's per-filing SIC no longer
   accept full-width or other Unicode digits (`\d` matched them), which the store's `sic_code`
   check refuses: one such code would have quarantined a whole identity batch. F1's fallback to

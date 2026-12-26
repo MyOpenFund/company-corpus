@@ -54,6 +54,7 @@ and are removed one minor later.
 | `company_corpus.live.sec` | `SecUnavailable` | exception | mapped to `SEC_UNAVAILABLE` | |
 | `company_corpus.live.sec` | `SecHttpError` | exception | mapped to `BACKEND_UNAVAILABLE`; its `status` is read by the filings indexer | |
 | `company_corpus.live.sec` | `SecNotFound` | exception | a 404: unknown CIK, or one filing left blind | |
+| `company_corpus.live.sec` | `SecNotAFile` | exception | a `SecUnavailable` (so mapped to `SEC_UNAVAILABLE`): a 200 answer for a filing file that cannot be it (empty, an HTML page, an `index.json` that is not EDGAR's listing); `url` holds the URL | |
 | `company_corpus.live.sec` | `is_sec_down` | function | the one rule for "the SEC is down, a blind filing could change a figure" (not called by the MCP yet) | |
 | `company_corpus.live.issuer` | `statement_positions` | function | the `filing_statements` table of chosen filings (a window or accessions), failing when the SEC is down (not called by the MCP yet) | |
 | `company_corpus.live.issuer` | `StatementPositions` | class | its result: `table`, `counters`, `selected`, `blind` | |
