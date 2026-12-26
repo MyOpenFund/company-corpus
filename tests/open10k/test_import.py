@@ -324,6 +324,18 @@ def test_a_name_known_before_stays(world, tmp_path):
     assert files_of(w, got)[1]["title"].startswith("Then Corp 10-K")
 
 
+def test_a_name_kept_is_of_the_same_day(world, tmp_path):
+    csv = tmp_path / "m.csv"
+    csv.write_text("quarter,cik,name\n2005-01-31,101,Then Corp\n")
+    w = world([[doc(A1, GONE)]])
+    run(w, load_members(csv))
+    rec = rows(w)[A1]
+    rec.filing_date = date(2009, 1, 1)
+    Storage(w.config).save_records([rec], dry_run=False)
+    run(w, overwrite=True)
+    assert rows(w)[A1].company == ""
+
+
 class NoNetwork:
     thread_safe = True
 

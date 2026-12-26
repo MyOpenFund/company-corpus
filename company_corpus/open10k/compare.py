@@ -143,9 +143,9 @@ def _judge(report: CompareReport, min_recall: float) -> None:
         report.reasons.append("no filing held in both")
     if report.unreadable:
         report.reasons.append(f"{len(report.unreadable)} filing(s) or manifest(s) could not be read")
-    blank = sum(r.ours_found is None for r in rows)
+    blank = sum(not r.ours_words or not r.dataset_words for r in rows)
     if blank:
-        report.reasons.append(f"{blank} filing(s) of ours have no word in their main document")
+        report.reasons.append(f"{blank} filing(s) have no word in a main document")
     differ = sum(r.ours_date != r.dataset_date for r in rows)
     if differ:
         report.reasons.append(f"{differ} filing date(s) differ")
