@@ -165,6 +165,10 @@ skips its issuer (`empty-manifests=`), one that does not parse is an error of th
 (never read as "no record"), and the run goes on. The parameters are validated when
 the `Config` is built. Details, the sidecar schema and `refetch`: `docs/FILINGS_MARKDOWN.md`.
 
+`open-10k` reads annual reports from a free public dataset (KL3M, ALEA Institute, CC BY 4.0) for any
+list of companies, vanished ones included, and marks each text with its origin:
+[`docs/OPEN_10K.md`](https://github.com/MyOpenFund/company-corpus/blob/main/docs/OPEN_10K.md).
+
 There is **no default contact** — without it the `User-Agent` carries only the
 tool name, so cloning the repo never leaks anyone's address. Regulators ask for a
 real contact, so set it before crawling.

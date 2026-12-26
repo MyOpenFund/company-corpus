@@ -29,6 +29,15 @@ above it.
   `on_sec_down="blind"` and `issuer_tables` leave it blind as `positions:fetch_failed
   SecNotAFile`. XML that starts as XML but does not parse stays `positions:malformed`. A caching
   `SecGet` that stored such a body must evict `exc.url`.
+- **`open-10k`: annual reports from an open dataset, vanished companies included** (TASK-198,
+  `docs/OPEN_10K.md`). Reads the KL3M EDGAR 10-K dataset (ALEA Institute, CC BY 4.0), pinned to a
+  commit and checked by hash, and writes each filing as `filings-markdown` does. `index`, `import`
+  (dry run by default) and `compare` (against our own texts, before mixing). An SEC text is never
+  replaced; the hour of filing is never invented. New: `FilingRecord.markdown_source` (shown on a
+  dataset row only), `company_corpus.known_at.filing_known_at`, the vocabulary value
+  `kl3m_edgar_10k`. Existing rows do not change.
+- `completeness` no longer counts an amended periodic report (`10-K/A`) as the report itself (no
+  such row existed before `open-10k`).
 - **A SIC code is four ASCII digits.** `entity_observations.sic` and F1's per-filing SIC no longer
   accept full-width or other Unicode digits (`\d` matched them), which the store's `sic_code`
   check refuses: one such code would have quarantined a whole identity batch. F1's fallback to
