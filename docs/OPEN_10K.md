@@ -35,7 +35,8 @@ plain list. No request goes to the SEC, and requests to Hugging Face carry no co
   figure before it. **Do not read figures from such a text.** `conversion.fraction_slashes` counts
   the `⁄`. About half of the main documents since 2004 are in this case, few before 2001.
 - **Amendments are rows too** (`sec_form` ends in `/A`), often a few pages. The year's annual report
-  is the row whose form does not end in `/A`.
+  is the row whose form does not end in `/A`. A company can have several such rows in one year
+  (a depositor named in the filing of each of its trusts, a late filer): do not assume one.
 - **Exhibit 13 is imported** with the main document (`Config.open_10k_exhibit_types`): until the
   mid-2000s many companies kept their management discussion there, and Item 7 of the main document
   only points to it. The other exhibits are listed in `sources`, not imported. Our SEC conversion
@@ -55,7 +56,8 @@ original bytes, is null because we never saw them, so `refetch` refuses such a r
 
 **Our text always wins.** A filing converted from the SEC is never touched (`held`). A row without
 text is left alone (`held-without-text`), unless `--fill-existing`. `filings-markdown` skips a dataset
-text; `filings-markdown --overwrite` replaces it.
+text; `filings-markdown --overwrite` replaces it. So finish `filings-markdown` before importing into
+a corpus that will convert its own filings.
 
 ## How it works
 
@@ -87,7 +89,8 @@ under `DATA/open_10k/`): share of our words found in the dataset's main
 document and the reverse, Items on each side, filing dates. `compare.csv` has one line per filing,
 `compare.json` the summary by period. The gate is open (exit 0) when every filing could be read and holds words, no
 date differs, and the median share of our words found reaches
-`Config.open_10k_compare_min_recall` (0.98).
+`Config.open_10k_compare_min_recall` (0.98). `gate: open` does not cover the lowest filings: read
+`tenth_lowest_ours_found`, given by period in `compare.json`.
 
 ## Measured (2026-12-26)
 

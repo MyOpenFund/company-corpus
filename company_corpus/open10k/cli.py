@@ -17,7 +17,7 @@ from ..storage import Storage
 from .compare import compare_corpora, write_report
 from .hub import Hub
 from .index import build_index
-from .pipeline import ImportReport, import_filings
+from .pipeline import ImportReport, import_filings, refused_before
 from .plan import Plan, load_members, make_plan, members_of
 from .sec_archive import SecArchive
 
@@ -103,11 +103,12 @@ def _import(args: argparse.Namespace, config: Config) -> int:
     if members.unnumbered:
         print(f"open-10k import — {len(members.unnumbered)} company name(s) of the list have no "
               f"SEC number and are left out: {'; '.join(members.unnumbered[:10])}")
-    _print_plan(plan, hub)
+    before = [f"{p.cik}/{p.accession}" for p in refused_before(plan, config)]
+    _print_plan(plan, hub, before)
     report = getattr(args, "report", None)
     details = {"dataset": config.open_10k_dataset, "revision": config.open_10k_revision,
                "plan": {**dict(sorted(plan.counts.items())), "to_import": len(plan.filings),
-                        "refused": len(plan.refused), "files": len(plan.files()),
+                        "refused": len(plan.refused), "refused_before": before, "files": len(plan.files()),
                         "companies_absent": plan.companies_absent,
                         "companies_without_number": members.unnumbered,
                         "holes": len(plan.holes),
@@ -131,7 +132,8 @@ def _import(args: argparse.Namespace, config: Config) -> int:
             "lost_with_file": rep.lost_with_file, "files_read": rep.files_read,
             "bytes_downloaded": rep.bytes_downloaded, "markdown_bytes": rep.markdown_bytes,
             "normalised": rep.normalised, "no_items": rep.no_items,
-            "hours_known": rep.hours_known, "archives_corrupt": archive.corrupt,
+            "hours_known": rep.hours_known, "without_name": rep.without_name,
+            "archives_corrupt": archive.corrupt,
             "aborted": rep.aborted, "wall_seconds": round(rep.wall_seconds, 1)}}}
     _feed_report(report, "sec", seen=plan.counts["found"], new=rep.written)
     _feed_local_refusals(report, rep.refused_items)  # not those a former run already recorded
@@ -144,7 +146,7 @@ def _import(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
-def _print_plan(plan: Plan, hub: Hub) -> None:
+def _print_plan(plan: Plan, hub: Hub, refused_before: list[str]) -> None:
     c = plan.counts
     print(f"open-10k import — found={c['found']} to-import={len(plan.filings)} held={c['held']} "
           f"held-without-text={c['held_without_text']} up-to-date={c['up_to_date']} "
@@ -157,7 +159,9 @@ def _print_plan(plan: Plan, hub: Hub) -> None:
         print(f"  companies without any filing: {len(plan.companies_absent)}: "
               + " ".join(plan.companies_absent[:20]))
     print(f"  company-years without an annual report in the dataset: {len(plan.holes)}"
-          + (": " + " ".join(f"{k}/{y}" for k, y in plan.holes[:20]) if plan.holes else ""))
+          + (": " + " ".join(f"{k}/{y}" for k, y in plan.holes[:20]) if plan.holes else "")
+          + (f"; refused by earlier runs, still missing: {len(refused_before)}: "
+             + " ".join(refused_before[:20]) if refused_before else ""))
     for p, reason in plan.refused[:20]:
         print(f"  refused: {p.cik} {p.accession} {reason}")
 
@@ -165,7 +169,8 @@ def _print_plan(plan: Plan, hub: Hub) -> None:
 def _print_import(rep: ImportReport, archive: SecArchive) -> None:
     print(f"open-10k import [WROTE] — written={rep.written} refused={rep.refused_total} "
           f"lost-with-file={rep.lost_with_file} left={rep.left} normalised={rep.normalised} "
-          f"no-items={rep.no_items} hours-known={rep.hours_known} files={rep.files_read} "
+          f"no-items={rep.no_items} hours-known={rep.hours_known} "
+          f"without-name={rep.without_name} files={rep.files_read} "
           f"downloaded={rep.bytes_downloaded}B markdown={rep.markdown_bytes}B "
           f"wall={rep.wall_seconds:.1f}s")
     if rep.refused:

@@ -47,6 +47,8 @@ def test_a_clean_import(go, capsys):
     code, run = go("import", "--ciks", GONE, "--write")
     assert (code, run["outcome"], run["totals"]["docs_new"]) == (0, "ok", 3)
     assert run["details"]["open_10k"]["import"]["written"] == 3
+    assert run["details"]["open_10k"]["import"]["without_name"] == 3  # --ciks gives no name
+    assert " without-name=3 " in capsys.readouterr().out
     assert run["details"]["open_10k"]["plan"]["holes"] == 0
     assert go("import", "--ciks", GONE, "--write")[0] == 0  # nothing left to do is no failure
 
@@ -90,12 +92,19 @@ def test_a_filing_the_plan_refuses_is_a_failure_once(go, capsys):
     code, run = go("import", "--ciks", f"{GONE},{KEPT}", "--write")  # nothing new, one refusal
     assert (code, run["totals"]["docs_failed"]) == (3, 1)
     assert json.loads(trail.read_text())["reason"] == "split_across_files"
+    assert run["details"]["open_10k"]["plan"]["refused_before"] == []
+    assert "refused by earlier runs" not in capsys.readouterr().out
     before = trail.read_text()
     for ciks in (KEPT, f"{GONE},{KEPT}"):
         code, run = go("import", "--ciks", ciks, "--write")
         assert (code, run["totals"]["docs_failed"]) == (0, 0) and trail.read_text() == before
         assert run["details"]["open_10k"]["import"]["refused"] == {"split_across_files": 1}
-        assert f"refused: {KEPT} {A1} split_across_files" in capsys.readouterr().out
+        assert run["details"]["open_10k"]["plan"]["refused_before"] == [f"{KEPT}/{A1}"]
+        out = capsys.readouterr().out
+        assert f"refused: {KEPT} {A1} split_across_files" in out
+        assert f"; refused by earlier runs, still missing: 1: {KEPT}/{A1}\n" in out
+    go("import", "--ciks", KEPT)  # the plan alone says it too
+    assert f"; refused by earlier runs, still missing: 1: {KEPT}/{A1}\n" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("years", ["2008-1999", "2006,2010", "99", "", "0000"])
