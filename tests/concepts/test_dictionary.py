@@ -33,7 +33,7 @@ def _second_table() -> dict:
 
 def test_the_packaged_dictionary_has_the_decided_shape():
     d = load_dictionary(("us_gaap",))
-    assert d.version == "3.0.0" and d.conflict_tolerance == 0.01 and d.restatement_tolerance == 0.5
+    assert d.version == "3.1.0" and d.conflict_tolerance == 0.01 and d.restatement_tolerance == 0.5
     assert len(d.concepts) == 71 and d.namespaces == ("us-gaap",)
     us = d.table("us-gaap")
     assert us.position_version_prefix == "us-gaap/" and len(us.entries) == 71
@@ -138,7 +138,7 @@ def test_load_dictionary_rejects_a_bare_string():
 
 def test_only_declared_dividends_keep_a_fact_filed_before_its_period_ended():
     d = load_dictionary()
-    assert d.version == "3.0.0"
+    assert d.version == "3.1.0"
     keep = {k for k, c in d.concepts.items() if c.filed_before_period_end == "keep"}
     assert keep == {"dividends_per_share"}
     assert d.concepts["short_term_debt"].filed_before_period_end == "drop"
@@ -194,4 +194,52 @@ def test_a_stray_top_level_key_is_refused(where):
     concepts, tables = _raw()
     (concepts if where == "concepts.json" else tables[0][1])["conflict_tolerence"] = 0.02
     with pytest.raises(DictionaryError, match=f"{where}: unknown key.*conflict_tolerence"):
+        parse_dictionary(concepts, tables)
+
+
+# TASK-63: a tag broader than its concept answers only as a fallback, and every value it gives is
+# flagged ``broad_definition`` (Marc, 2026-12-27, the IFRS combined capex line).
+@pytest.mark.parametrize("broad, message", [
+    (["PaymentsForCapitalImprovements"], None),
+    (["PaymentsToAcquirePropertyPlantAndEquipment"], "first tag"),
+    (["us-gaap:Revenues"], "not in its chain"),
+    ("PaymentsForCapitalImprovements", "list"),
+])
+def test_broad_tags_are_later_tags_of_the_entry_chain(broad, message):
+    concepts, tables = copy.deepcopy(_raw())
+    tables[0][1]["concepts"]["capex"]["broad_tags"] = broad
+    if message is None:
+        e = parse_dictionary(concepts, tables).table("us-gaap").entries["capex"]
+        assert e.broad_tags == ("us-gaap:PaymentsForCapitalImprovements",)
+    else:
+        with pytest.raises(DictionaryError, match=rf"us_gaap: capex: .*{message}"):
+            parse_dictionary(concepts, tables)
+
+
+def test_broad_tags_need_a_first_entry():
+    concepts, tables = copy.deepcopy(_raw())
+    entry = tables[0][1]["concepts"]["debt_components"]
+    entry["broad_tags"] = [entry["tags"][1]]
+    with pytest.raises(DictionaryError, match="debt_components: broad_tags need on_several first"):
+        parse_dictionary(concepts, tables)
+
+
+def test_an_entry_without_broad_tags_has_none():
+    assert load_dictionary().table("us-gaap").entries["capex"].broad_tags == ()
+
+
+def test_a_broad_tag_listed_twice_is_refused():
+    concepts, tables = copy.deepcopy(_raw())
+    tables[0][1]["concepts"]["capex"]["broad_tags"] = ["PaymentsForCapitalImprovements"] * 2
+    with pytest.raises(DictionaryError, match="capex: broad tag .* listed twice"):
+        parse_dictionary(concepts, tables)
+
+
+def test_a_computed_total_cannot_read_a_concept_with_broad_tags():
+    """A computed total subtracts its base concept's picked value and is never flagged broad,
+    so its base must not have broad tags in the same table."""
+    concepts, tables = copy.deepcopy(_raw())
+    equity = tables[0][1]["concepts"]["equity_total"]
+    equity["broad_tags"] = [equity["tags"][1]]
+    with pytest.raises(DictionaryError, match="liabilities: computed reads equity_total"):
         parse_dictionary(concepts, tables)

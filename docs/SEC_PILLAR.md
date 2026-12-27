@@ -91,7 +91,7 @@ currency and, for the older periods, a `restated` block with its own restated fi
 new one (never converted): see
 [`FINANCIALS.md`](FINANCIALS.md#currency-per-period-and-the-restated-block-sec-dictionary-300).
 The dictionary is two-level (`concepts/concepts.json` for meanings, `concepts/tags/<table>.json` for
-each taxonomy's tags, version 3.0.0) and a concept and period is answered by one taxonomy only: see
+each taxonomy's tags, version 3.1.0) and a concept and period is answered by one taxonomy only: see
 [`FINANCIALS.md`](FINANCIALS.md#curated-concepts).
 
 Facts filed before their period ended: a fact whose filing day (read in New York) is before its

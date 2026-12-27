@@ -128,6 +128,8 @@ def with_derived_quarters(rows: Iterable[dict], dictionary: Dictionary | None = 
     (``derived:`` + the later input's) and ``derived`` (the formula). ``conflict`` is the OR of
     the inputs' and ``on_statement`` the AND: more truthful than the blanket FALSE/TRUE of the
     derived totals (spec §4 reuses their convention for ``location`` and ``original_tag`` only).
+    ``broad_definition`` is the OR of the inputs' (TASK-63; a row without the key reads False): a
+    FY from a broad line less a 9M from the narrow one mixes the two scopes.
     Filed rows carry no ``derived`` key.
     """
     d = dictionary if dictionary is not None else load_dictionary()
@@ -153,7 +155,7 @@ def _candidate_record(cand: tuple[tuple, dict, dict, dict]) -> dict:
 
 
 _INPUT_FIELDS = ("frequency", "period_start", "valid_date", "value", "original_tag",
-                 "filing_ref", "source_doc_id", "known_at")
+                 "filing_ref", "source_doc_id", "known_at", "broad_definition")
 
 
 def _ambiguities(rows: list[dict], d: Dictionary) -> list[tuple[dict, list[dict], dict]]:
@@ -273,7 +275,9 @@ def _candidates(rows: list[dict], d: Dictionary,
                              original_tag=_TAG_PREFIX + later["original_tag"], derived=formula,
                              conflict=bool(earlier.get("conflict")) or bool(later.get("conflict")),
                              on_statement=bool(earlier.get("on_statement"))
-                             and bool(later.get("on_statement")))
+                             and bool(later.get("on_statement")),
+                             broad_definition=bool(earlier.get("broad_definition"))
+                             or bool(later.get("broad_definition")))
                     order = (rank, earlier["valid_date"], earlier["period_start"],
                              str(later.get("filing_ref") or ""),
                              str(later.get("source_doc_id") or ""),
@@ -397,11 +401,22 @@ def metrics_from_derived(summary: PeriodSummary) -> frozenset[str]:
     does not move without it (e.g. a derived component worth 0, or a derived total equal to its
     filed fallback) is not marked. Empty when no value is derived.
     """
-    filed = {k: v for k, v in summary.values.items() if v.get("derived") is None}
-    if len(filed) == len(summary.values):
+    return _moves_without(summary, lambda v: v.get("derived") is None)
+
+
+def metrics_from_broad(summary: PeriodSummary) -> frozenset[str]:
+    """Keys of ``summary.derived`` that rest on a broad-definition value (TASK-63: capex from the
+    IFRS combined line): the metric's value differs, or the metric disappears, without the
+    values whose ``broad_definition`` is true. Same definition as :func:`metrics_from_derived`."""
+    return _moves_without(summary, lambda v: not v.get("broad_definition"))
+
+
+def _moves_without(summary: PeriodSummary, keep) -> frozenset[str]:
+    kept = {k: v for k, v in summary.values.items() if keep(v)}
+    if len(kept) == len(summary.values):
         return frozenset()
     full = summary.derived
-    without = compute_derived(filed, summary.frequency, summary.currency, summary.is_financial,
+    without = compute_derived(kept, summary.frequency, summary.currency, summary.is_financial,
                               summary.debt_rule)
     return frozenset(k for k, m in full.items()
                      if k not in without or without[k].get("value") != m.get("value"))

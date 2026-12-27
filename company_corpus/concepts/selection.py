@@ -12,6 +12,11 @@ positions of the issuer's latest earlier filing that has some (``location = infe
 are read at each run: once the real ones arrive, the value is ``statement`` or ``note``, with no
 change to any stored fact. ``on_statement`` says the value's line is on the concept's statement, in
 the filing's own positions or the borrowed ones.
+``broad_definition`` says the value comes from one of the entry's ``broad_tags``, a line broader
+than the concept (TASK-63: the IFRS combined capex line); FALSE for sums and computed totals. A
+broad candidate is a fallback: any other candidate of the period ranks before it, whatever its
+tier or filing, and ``conflict`` compares a value only with candidates of its own scope (a broad
+line differing from the PP&E-only one is no conflict).
 
 Several taxonomies (one tag table each) share the selection. A position places a fact only when its
 ``tag_version`` starts with the fact's table prefix. For one concept and period, only the taxonomy of
@@ -51,7 +56,7 @@ _PERIOD = "entity_scheme, entity_value, valid_date, frequency, basis, source_cod
 _PERIOD_UNIT = _PERIOD + ", unit"
 _OUT = ("concept, entity_scheme, entity_value, valid_date, frequency, basis, source_code, "
         "period_start, value, unit, original_tag, filing_ref, source_doc_id, known_at, location, "
-        "conflict, review_status, on_statement")
+        "conflict, review_status, on_statement, broad_definition")
 
 
 def _lit(v) -> str:
@@ -120,7 +125,7 @@ computed_{i} AS (
          t.basis, t.source_code, t.period_start, t.value - b.value - coalesce(m.value, 0) AS value,
          t.unit, 'computed:' || t.original_tag AS original_tag, t.filing_ref, t.source_doc_id,
          t.known_at, 'derived' AS location, FALSE AS conflict, {_lit(e.status)} AS review_status,
-         TRUE AS on_statement
+         TRUE AS on_statement, FALSE AS broad_definition
   FROM total_{i} t
   JOIN base_{i} b USING ({_PERIOD_UNIT}, filing_ref)
   LEFT JOIN minus_{i} m USING ({_PERIOD_UNIT}, filing_ref)
@@ -146,7 +151,7 @@ def selection_sql(dictionary: Dictionary | None = None, *, facts: str = "facts",
         for e in t.entries.values():
             chain = [(x, False) for x in e.tags] + [(x, True) for x in e.statement_only_tags]
             tags.extend((e.concept, x, rank, only, e.on_several, e.status, t.namespace, rank_t,
-                         t.position_version_prefix, e.rank == "chain_first")
+                         t.position_version_prefix, e.rank == "chain_first", x in e.broad_tags)
                         for rank, (x, only) in enumerate(chain))
     concepts = [(c.key, c.statement, c.filed_before_period_end == "keep")
                 for c in d.concepts.values()]
@@ -160,7 +165,7 @@ def selection_sql(dictionary: Dictionary | None = None, *, facts: str = "facts",
     tol, restated = repr(d.conflict_tolerance), repr(d.restatement_tolerance)
     key = "entity_scheme, entity_value, original_tag, valid_date, frequency, basis, source_code, unit"
     return f"""WITH dict_tags(concept, original_tag, tag_rank, statement_only, on_several, review_status,
-               taxonomy, taxonomy_rank, version_prefix, chain_first) AS (VALUES {_values(tags)}),
+               taxonomy, taxonomy_rank, version_prefix, chain_first, broad) AS (VALUES {_values(tags)}),
 dict_concepts(concept, statement, keep_early) AS (VALUES {_values(concepts)}),
 vintages AS (
   SELECT entity_scheme, entity_value, original_tag, period_start, frequency, basis, value, unit,
@@ -195,7 +200,7 @@ placed AS (
   SELECT f.entity_scheme, f.entity_value, f.valid_date, f.frequency, f.basis, f.source_code,
          f.period_start, f.value, f.unit, f.original_tag, f.filing_ref, f.source_doc_id, f.known_at,
          f.replaced, t.concept, t.tag_rank, t.statement_only, t.on_several, t.review_status,
-         t.taxonomy, t.taxonomy_rank, t.chain_first, c.keep_early, {_early('f', filing_tz)} AS early,
+         t.taxonomy, t.taxonomy_rank, t.chain_first, t.broad, c.keep_early, {_early('f', filing_tz)} AS early,
          CASE WHEN k.filing_ref IS NOT NULL
               THEN (CASE WHEN p.statements IS NULL THEN 'note' ELSE 'statement' END)
               WHEN b.from_filing IS NOT NULL THEN 'inferred' ELSE 'unknown' END AS location,
@@ -226,9 +231,12 @@ cands AS (
   WHERE taxonomy = answering
 ),
 ranked AS (
-  SELECT *, row_number() OVER w AS rn, first_value(value) OVER w AS best
+  SELECT *, row_number() OVER w AS rn, first_value(value) OVER s AS best
   FROM cands WHERE on_several = 'first'
   WINDOW w AS (PARTITION BY concept, {_PERIOD_UNIT}
+               ORDER BY broad, CASE WHEN chain_first THEN tag_rank ELSE 0 END, tier, known_at DESC,
+                        filing_ref DESC, tag_rank),
+         s AS (PARTITION BY concept, {_PERIOD_UNIT}, broad
                ORDER BY CASE WHEN chain_first THEN tag_rank ELSE 0 END, tier, known_at DESC,
                         filing_ref DESC, tag_rank)
 ),
@@ -236,14 +244,14 @@ flagged AS (
   SELECT *, bool_or(CASE WHEN best = 0 THEN value <> 0
                          ELSE abs(value::DOUBLE - best::DOUBLE)
                               > {tol}::DOUBLE * abs(best::DOUBLE) END)
-              OVER (PARTITION BY concept, {_PERIOD_UNIT}) AS conflict
+              OVER (PARTITION BY concept, {_PERIOD_UNIT}, broad) AS conflict
   FROM ranked
 ),
 picked AS (
   SELECT * REPLACE (conflict OR coalesce(CASE WHEN replaced = 0 THEN value <> 0
                     ELSE abs(value::DOUBLE - replaced::DOUBLE)
                               > {restated}::DOUBLE * abs(replaced::DOUBLE) END, FALSE) AS conflict),
-         tier = 0 AS on_statement
+         tier = 0 AS on_statement, broad AS broad_definition
   FROM flagged WHERE rn = 1
 ),
 summed AS (
@@ -251,7 +259,8 @@ summed AS (
          coalesce(string_agg(original_tag, '+' ORDER BY tag_rank) FILTER (WHERE value <> 0),
                   string_agg(original_tag, '+' ORDER BY tag_rank)) AS original_tag,
          filing_ref, any_value(source_doc_id) AS source_doc_id, known_at, 'derived' AS location,
-         FALSE AS conflict, any_value(review_status) AS review_status, TRUE AS on_statement
+         FALSE AS conflict, any_value(review_status) AS review_status, TRUE AS on_statement,
+         FALSE AS broad_definition
   FROM (SELECT *, dense_rank() OVER (PARTITION BY concept, {_PERIOD_UNIT}
                                      ORDER BY has_line DESC, known_at DESC, filing_ref DESC)
                   AS filing_rank

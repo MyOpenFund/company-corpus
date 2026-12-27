@@ -806,6 +806,9 @@ class PeriodSummary:
     # Keys of ``ttm`` whose value moves or disappears without the derived quarters (spec 13 R3,
     # set by ``_attach_ttm`` when given the filed flow series; empty otherwise).
     ttm_from_derived: frozenset[str] = field(default_factory=frozenset)
+    # TASK-63: keys of ``ttm`` whose value moves or disappears without the broad-definition flows
+    # (set by ``_attach_ttm`` when given the narrow flow series; empty otherwise).
+    ttm_from_broad: frozenset[str] = field(default_factory=frozenset)
     # TTM key -> the ambiguous quarters ``(concept, period_end)`` it needs (spec 14 §5.3): the key
     # is absent from ``ttm`` (a gap, never a pick) and would have a value with some candidate.
     ttm_ambiguous: dict[str, tuple[tuple[str, date], ...]] = field(default_factory=dict)
@@ -1267,11 +1270,14 @@ def _ttm_gaps(series: FlowSeries, s: "PeriodSummary", ttm: dict[str, dict], ttm_
 
 def _attach_ttm(series: FlowSeries, summaries, *, ttm_keys, q4_rule: Q4Rule = "ytd9",
                 filed_series: FlowSeries | None = None,
-                ambiguous: Mapping[tuple[str, date], Sequence[float]] | None = None) -> None:
+                ambiguous: Mapping[tuple[str, date], Sequence[float]] | None = None,
+                narrow_series: FlowSeries | None = None) -> None:
     """TTM metrics on each summary from ``series``. With ``filed_series`` (the same flows without
     the derived quarters), ``ttm_from_derived`` holds the TTM keys whose value moves or
     disappears without them (spec 13 R3, the definition of ``metrics_from_derived``); without
-    it, the marks stay empty.
+    it, the marks stay empty. With ``narrow_series`` (the flows without the broad-definition
+    ones, TASK-63), ``ttm_from_broad`` holds the TTM keys whose value moves or disappears
+    without them, by the same definition.
 
     ``ambiguous`` maps each ambiguous quarter ``(concept, period_end)`` to its candidate values
     (spec 14 §5.3). Such a quarter is blocked in every series: no TTM reads it, directly or as
@@ -1318,6 +1324,11 @@ def _attach_ttm(series: FlowSeries, summaries, *, ttm_keys, q4_rule: Q4Rule = "y
             s.ttm_from_derived = frozenset(
                 k for k, m in s.ttm.items()
                 if k not in filed or filed[k].get("value") != m.get("value"))
+        if narrow_series is not None:
+            narrow = ttm_from(narrow_series)
+            s.ttm_from_broad = frozenset(
+                k for k, m in s.ttm.items()
+                if k not in narrow or narrow[k].get("value") != m.get("value"))
 
 
 def attach_ttm_from_flat(flat, summaries, *, concepts_by_key, ttm_keys=_TTM_FLOW_KEYS) -> None:
@@ -1360,7 +1371,8 @@ def _metric_table(items, caption: str) -> str:
     rows = "\n".join(
         f"<tr><td>{html.escape(v['label'])}</td>"
         f"<td style='text-align:right'>{_fmt(v['value'], v['unit'])}"
-        f"{html.escape(_derived_suffix(v))}</td>"
+        f"{html.escape(_derived_suffix(v))}"
+        f"{' (broad definition)' if v.get('broad_definition') else ''}</td>"
         f"<td>{html.escape(v['unit'])}</td></tr>"
         for v in items
     )
@@ -1387,6 +1399,12 @@ def _metric_marks(summary: PeriodSummary) -> frozenset[str]:
     return metrics_from_derived(summary)
 
 
+def _broad_marks(summary: PeriodSummary) -> frozenset[str]:
+    from .concepts.quarters import metrics_from_broad  # concepts imports this module
+
+    return metrics_from_broad(summary)
+
+
 def render_summary_html(summary: PeriodSummary) -> str:
     """Render a period summary as a small standalone HTML document.
 
@@ -1394,7 +1412,8 @@ def render_summary_html(summary: PeriodSummary) -> str:
     EBITDA, leverage and other ratios computed from them). A derived quarter's value
     (chantier 12) shows its formula, e.g. ``14,276,000,000 (derived: FY - 9M)``, a metric
     resting on one ``(from derived values)``, and the caption then says that derived values are
-    computed from filed year-to-date values: never presented as reported.
+    computed from filed year-to-date values: never presented as reported. A broad-definition
+    value (TASK-63), or a metric resting on one, shows ``(broad definition)``.
     """
     pub = summary.publication_date.isoformat() if summary.publication_date else "n/a"
     end = summary.period_end.isoformat() if summary.period_end else "n/a"
@@ -1404,10 +1423,11 @@ def render_summary_html(summary: PeriodSummary) -> str:
         summary.values.values(),
         f"Reported figures ({DERIVED_NOTE})" if any_derived else "Reported figures")
     derived = summary.derived
-    marks = _metric_marks(summary)
+    marks, broad = _metric_marks(summary), _broad_marks(summary)
     derived_tbl = (
         _metric_table(
-            ({**derived[k], "derived": DERIVED_INPUT if k in marks else None}
+            ({**derived[k], "derived": DERIVED_INPUT if k in marks else None,
+              "broad_definition": k in broad}
              for k in DERIVED_BY_KEY if k in derived),
             "Derived metrics (computed)",
         )
@@ -1416,7 +1436,8 @@ def render_summary_html(summary: PeriodSummary) -> str:
     ttm_marks = summary.ttm_from_derived
     ttm_tbl = (
         _metric_table(
-            ({**summary.ttm[k], "derived": DERIVED_INPUT if k in ttm_marks else None}
+            ({**summary.ttm[k], "derived": DERIVED_INPUT if k in ttm_marks else None,
+              "broad_definition": k in summary.ttm_from_broad}
              for k in DERIVED_TTM_BY_KEY if k in summary.ttm),
             "Trailing-twelve-month metrics (Bloomberg-style)",
         )
@@ -1446,12 +1467,14 @@ def _restated_html(r: PeriodSummary) -> str:
     parts = [_metric_table(r.values.values(), f"Restated by the filer in {r.currency}"),
              f"<p>The filer's own figures for this period in {cur}, first filed {pub} "
              f"(accession {html.escape(r.accession)}); not a currency conversion.</p>"]
-    derived = r.derived
+    derived, broad = r.derived, _broad_marks(r)
     if derived:
-        parts.append(_metric_table((derived[k] for k in DERIVED_BY_KEY if k in derived),
+        parts.append(_metric_table(({**derived[k], "broad_definition": k in broad}
+                                    for k in DERIVED_BY_KEY if k in derived),
                                    f"Derived metrics in {cur} (computed)"))
     if r.ttm:
-        parts.append(_metric_table((r.ttm[k] for k in DERIVED_TTM_BY_KEY if k in r.ttm),
+        parts.append(_metric_table(({**r.ttm[k], "broad_definition": k in r.ttm_from_broad}
+                                    for k in DERIVED_TTM_BY_KEY if k in r.ttm),
                                    f"Trailing-twelve-month metrics in {cur}"))
     return "".join(parts)
 
@@ -1471,22 +1494,28 @@ def rows_from_base(base: dict, summary: PeriodSummary) -> list[dict]:
     carry ``derived`` = :data:`DERIVED_INPUT` when the metric rests on a derived quarter (spec
     rule 8, ``metrics_from_derived``), else None. TTM rows carry ``derived`` = :data:`DERIVED_INPUT`
     when their value moves or disappears without the derived Q2/Q3 of their window (spec 13 R3,
-    ``PeriodSummary.ttm_from_derived``), else None."""
+    ``PeriodSummary.ttm_from_derived``), else None. Every row carries ``broad_definition``
+    (TASK-63): a reported value from a line broader than its concept, or a metric / TTM value
+    that moves or disappears without such values (``metrics_from_broad``,
+    ``PeriodSummary.ttm_from_broad``)."""
     rows = [{**base, "kind": "reported", "concept": key,
              "label": CONCEPT_LABELS.get(key) or v.get("label") or key,
              "value": v["value"], "unit": v["unit"], "tag": v.get("tag"),
-             "derived": v.get("derived")}
+             "derived": v.get("derived"), "broad_definition": bool(v.get("broad_definition"))}
             for key, v in summary.values.items()]
-    marks = _metric_marks(summary)
+    marks, broad = _metric_marks(summary), _broad_marks(summary)
     rows += [{**base, "kind": "derived", "concept": key, "label": v["label"],
               "value": v["value"], "unit": v["unit"],
               "sector_relevant": v.get("sector_relevant", True),
-              "derived": DERIVED_INPUT if key in marks else None}
+              "derived": DERIVED_INPUT if key in marks else None,
+              "broad_definition": key in broad}
              for key, v in summary.derived.items()]
+    ttm_broad = getattr(summary, "ttm_from_broad", frozenset())
     rows += [{**base, "kind": "derived_ttm", "concept": key, "label": v["label"],
               "value": v["value"], "unit": v["unit"],
               "sector_relevant": v.get("sector_relevant", True),
-              "derived": DERIVED_INPUT if key in summary.ttm_from_derived else None}
+              "derived": DERIVED_INPUT if key in summary.ttm_from_derived else None,
+              "broad_definition": key in ttm_broad}
              for key, v in summary.ttm.items()]
     r = summary.restated
     if r is not None:

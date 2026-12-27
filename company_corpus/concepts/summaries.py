@@ -121,13 +121,16 @@ def _plain(value: Decimal) -> int | float:
 def _value(row: dict, d: Dictionary, namespaces: Sequence[str]) -> dict:
     """One summary value. A derived quarter (chantier 12) reports its later input's filed tag,
     without the ``derived:`` prefix (the formula is in ``derived``): the engine compares tags by
-    equality (e.g. the mixed equity base gate of ``compute_derived``)."""
+    equality (e.g. the mixed equity base gate of ``compute_derived``). ``broad_definition``
+    (TASK-63): the value comes from a line broader than the concept (a row without the key, as
+    written before dictionary 3.1.0, reads False)."""
     tag = row["original_tag"].removeprefix("derived:")
     for ns in namespaces:
         tag = tag.replace(f"{ns}:", "")
     return {"value": _plain(row["value"]), "unit": row["unit"],
             "label": d.concepts[row["concept"]].label, "tag": tag, "location": row["location"],
             "conflict": row["conflict"], "on_statement": row["on_statement"],
+            "broad_definition": bool(row.get("broad_definition")),
             "derived": derived_formula(row)}
 
 
@@ -535,7 +538,9 @@ def attach_ttm_per_currency(selected_rows: Sequence[dict], summaries: Sequence[P
             _attach_ttm(_flow_series(ttm_rows(rows_c)), [*ttm_on, *comparatives],
                         ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule,
                         filed_series=_flow_series(filed_ttm_rows(rows_c)),
-                        ambiguous=_ambiguous_flows(pre_c, d))
+                        ambiguous=_ambiguous_flows(pre_c, d),
+                        narrow_series=_flow_series(r for r in ttm_rows(rows_c)
+                                                   if not r.get("broad_definition")))
 
         crossing = [s for s in mine if s.period_end and s.publication_date and any(
             e != s.period_end and 0 < (s.period_end - e).days <= _CROSSING_DAYS for e in foreign)]

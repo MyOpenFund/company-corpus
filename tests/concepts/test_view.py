@@ -127,7 +127,7 @@ def test_metric_rows_marks():
                for k in q2.ttm_from_derived)
     m = ttm["net_margin_ttm"]
     assert set(m) == {"kind", "entity_scheme", "entity_value", "period_end", "frequency", "key",
-                      "label", "value", "unit", "ttm", "sector_relevant", "derived"}
+                      "label", "value", "unit", "ttm", "sector_relevant", "derived", "broad_definition"}
     assert (m["entity_scheme"], m["entity_value"]) == ("sec_cik", "0001652044")
     assert m["value"] == q2.ttm["net_margin_ttm"]["value"]
     annual = _metrics(out, "2024-12-31", "annual")
@@ -215,6 +215,7 @@ def test_concept_gap_row_in_place_with_candidates():
     assert len(gap["candidates"]) == 2
     assert [c["value"] for c in gap["candidates"]] == [250, 206]
     assert gap["conflict"] is False and gap["on_statement"] is True
+    assert gap["broad_definition"] is False
     assert (gap["entity_scheme"], gap["entity_value"], gap["basis"], gap["source_code"],
             gap["unit"]) == ("cik", "1", "consolidated", "sec", "USD")
     assert gap["known_at"] is not None and gap["filing_ref"] is not None
@@ -244,7 +245,7 @@ def test_metric_gap_rows_point_to_the_ambiguous_quarter():
         assert g["ambiguous_inputs"] == pointer
         assert set(g) == {"kind", "entity_scheme", "entity_value", "period_end", "frequency",
                           "key", "label", "value", "unit", "ttm", "sector_relevant", "derived",
-                          "ambiguous_inputs"}
+                          "ambiguous_inputs", "broad_definition"}
         assert (g["entity_scheme"], g["entity_value"]) == ("cik", "1")
         block = s.ttm if is_ttm else s.derived
         assert key not in block or block[key].get("value") is None
@@ -299,7 +300,7 @@ def test_concept_gap_row_has_every_key_of_a_filed_row():
     its inputs. Only ``candidates`` is its own; ``value`` and ``period_start`` are None."""
     from .test_derived_quarters import _fiscal_year_change
 
-    rows = [{**r, "dictionary_version": "9.9",
+    rows = [{**r, "dictionary_version": "9.9", "broad_definition": False,
              "review_status": "pending" if r["filing_ref"] == "FY-old" else "reviewed"}
             for r in _fiscal_year_change(fy_value=59931, filed_q1=True)]
     out = fundamentals_rows(rows, _summaries(rows))
@@ -315,3 +316,14 @@ def test_view_rejects_rows_of_two_entities():
     other = [{**r, "entity_value": "0000000002"} for r in rows]
     with pytest.raises(ValueError, match="one entity"):
         fundamentals_rows(rows + other, _summaries(rows))
+
+
+def test_a_concept_gap_row_is_broad_when_any_candidate_input_is():
+    """TASK-63: ``broad_definition`` of a gap row is the OR of its candidates' inputs."""
+    rows = _ambiguous_q4_rows()
+    for r in rows:
+        if r["concept"] == "revenue" and r["frequency"] == "ytd9" and r["period_start"] == date(
+                2024, 4, 1):
+            r["broad_definition"] = True
+    (gap,) = _gap(fundamentals_rows(rows, _summaries(rows)))
+    assert gap["broad_definition"] is True
