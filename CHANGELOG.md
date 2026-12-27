@@ -32,8 +32,8 @@ a wider open-data-store range. A minor version because readers of F1 rows and of
   group by unit, or call `summaries_from_rows` or `fundamentals_rows`, which already choose.
 - **IFRS filers: empty capex values are filled** by a broader line (PP&E with intangibles, investment
   property and other non-current assets), and so are the metrics built on it: free cash flow and its
-  margin, capex intensity, total payout, cash conversion, FCF to debt. Values already there do not
-  change, nor does any US figure. Each filled value and each such metric has
+  margin, capex intensity, total payout, cash conversion, FCF to debt. No value already there
+  changed on the 47 filers measured, and US figures are not concerned. Each filled value and each such metric has
   `broad_definition: true`. To keep PP&E-only capex, drop those rows: `not row.get("broad_definition")`
   (a row written before has no such field). `docs/FINANCIALS.md`, "Curated concepts".
 - **Callers of `live.positions.filing_positions`** can meet `SecNotAFile`, a 200 answer that is not the
