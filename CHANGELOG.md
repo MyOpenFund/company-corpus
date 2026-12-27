@@ -8,6 +8,41 @@ above it.
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-27
+
+Annual reports of vanished companies, figures dated and labelled as they were first published, and
+open-data-store 0.6. A minor version because readers of F1 rows and of the
+`fundamentals_concepts` Recipe may have to change something.
+
+**Upgrading from 0.6.2.**
+
+- **open-data-store 0.6 is required** by `[store]` and `[live]` (`>=0.6.0,<0.7`; 0.6.2 took 0.4.x).
+  Its `entity_observations` has a `sic` column, which every identity batch now declares. **Upgrade
+  the store to 0.6.0 first**, after publishing what waits in `landing/` with the version that wrote
+  it. An older store quarantines the identity batches of this version, and with them the
+  `fundamentals` and `filings` batches of an issuer it does not know yet;
+  a 0.6.0 store does the same to batches of an older producer. The first publish that states the
+  codes is `store-batches --refresh-submissions --write`.
+- **Regenerate F1**: `statements --write`, then `xbrl --write`, over the same issuers. Values change
+  for issuers that changed currency (`docs/MIGRATION_CURRENCY_PER_PERIOD.md`), whose SIC changed,
+  or touched by the debt, lease, SG&A and return on equity fixes below; IFRS filers gain capex.
+- **Read `sic`, `is_financial` and `sector_relevant` as possibly null.** A period without a valid SIC
+  has an unknown sector; it used to read as "not financial".
+- **Direct readers of the Recipe** (dictionary 3.1.0) get one row per concept, period **and unit**:
+  group by unit, or call `summaries_from_rows` or `fundamentals_rows`, which already choose.
+- **IFRS filers: empty capex values are filled** by a broader line (PP&E with intangibles, investment
+  property and other non-current assets), and so are the metrics built on it: free cash flow and its
+  margin, capex intensity, total payout, cash conversion, FCF to debt. No value already there
+  changed on the 47 filers measured, and US figures are not concerned. Each filled value and each such metric has
+  `broad_definition: true`. To keep PP&E-only capex, drop those rows: `not row.get("broad_definition")`
+  (a row written before has no such field). `docs/FINANCIALS.md`, "Curated concepts".
+- **Callers of `live.positions.filing_positions`** can meet `SecNotAFile`, a 200 answer that is not the
+  file asked for; `live.sec.is_sec_down` counts it as the SEC being down.
+- **Rebuild** `sp500.jsonl` and universes made from decimal CIKs or European ISINs (see below).
+- Files next to the manifests may appear as `<file>.corrupt`: lines set aside, reported by `verify`.
+
+**Changes.**
+
 - **IFRS capex takes the combined purchase line, flagged as a broad definition** (TASK-63,
   dictionary 3.1.0). `capex` (ifrs-full) falls back on the PP&E, intangibles, investment property
   and other non-current assets line when no PP&E-only line answers, whatever the position or
@@ -64,13 +99,11 @@ above it.
   change** for issuers whose SIC changed (9% of a five-year sample, 55 of 5,054 crossing the
   financial range): run `statements --write` over the F1 run's issuers to rebuild their statements
   files, then regenerate F1 (docs/FINANCIALS.md § Financial-sector flagging).
-- **`sic` for `entity_observations`** (TASK-6), ready for the store contract's next MINOR:
-  filled only when the installed contract declares a `sic` column, so today's batches are
-  unchanged. Stated as of the submissions archive's fetch day (EDGAR gives the current code
-  only), with one more CIK row at that day when the current name is older (also stating an
-  absent code, so a code that disappears ends); counters `sic_missing`, `sic_malformed`,
-  `sic_undatable`. After the store MINOR, publish with `--refresh-submissions --write`: a replay
-  of published archives would not fill the new column on rows the store already holds.
+- **`sic` for `entity_observations`** (TASK-6), the column open-data-store 0.6.0 declares. Stated
+  as of the submissions archive's fetch day (EDGAR gives the current code only), with one more CIK
+  row at that day when the current name is older (also stating an absent code, so a code that
+  disappears ends); counters `sic_missing`, `sic_malformed`, `sic_undatable`. A replay of published
+  archives would not fill the new column on rows the store already holds: refresh them once.
 
 **Breaking for direct readers of the `fundamentals_concepts` Recipe (dictionary 3.0.0).** F1
 currency per period (TASK-62; docs/FINANCIALS.md, migration note
@@ -170,6 +203,29 @@ Chantier 9 leftovers (dictionary 2.2.0; docs/FINANCIALS.md).
 - **`debt_components` adds `ConvertibleDebt`** (BXP FY2025 total debt 15,812 m instead of
   14,836 m).
 - The dictionary version is 2.2.0: the `fundamentals_concepts` Recipe label changes with it.
+
+Fixes of the December reviews that had no entry here (#38 to #41).
+
+- **S&P 500 history is read from the page it moved to.** `build-universe --equity-index sp500` found
+  no change table, wrote today's members as if they were the history, and exited 0. A missing
+  table is now an error and the file stays as it was. A removed member takes the CIK of its
+  ticker only when today's holder has the same name, and a build without removed members no longer
+  replaces a file that has some. A company that changed ticker stays in the file as current (META, CB,
+  BKR and WTW were lost).
+- **Return on equity takes preferred dividends off once** (Truist FY2025: 7.63 %, not 7.12 %).
+- **A CIK read as a decimal is itself**: `320193.0` gave `0003201930`. Other decimals and more than ten
+  digits are refused.
+- **A European ISIN is not read as an American CUSIP**; such rows were grouped on their first digits
+  (TotalEnergies and Air Liquide became one).
+- **`requests_per_second` must be finite and within (0, 10].** 0, a negative value or NaN switched the SEC
+  throttle off.
+- **`filings-markdown --write` checks MarkItDown before its first request.**
+- **European pillar (experimental).** A source that failed reads `source-error` in the coverage file,
+  no longer `no-documents`; expect more such rows. Italian issuers are matched without their legal
+  form, unless both names state one and they differ; German ones on a whole word; an issuer's own tag no longer replaces the IFRS figure; a
+  Danish group with minority interests passes the balance check, and a filing it drops counts as
+  `unbalanced`, no longer `no-financials`; the UK current period keeps the
+  longest duration; a partly downloaded document is kept, with its error.
 
 ## 0.6.2 — 2026-12-04
 

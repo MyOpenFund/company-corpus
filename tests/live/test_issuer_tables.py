@@ -15,6 +15,7 @@ from company_corpus.opendata.batches import store_batches  # noqa: E402
 from company_corpus.opendata.statements import statements_path  # noqa: E402
 from company_corpus.sources.edgar_submissions import SUBMISSIONS_URL  # noqa: E402
 from company_corpus.sources.edgar_xbrl import COMPANYFACTS_URL  # noqa: E402
+from tests.opendata.sic_contract import set_sic_contract  # noqa: E402
 from tests.opendata.factories import (  # noqa: E402
     companyfacts, point, submissions_main, write_archive, write_companyfacts)
 
@@ -225,21 +226,7 @@ def test_an_issuer_without_filings_gives_empty_typed_tables(config, fake_positio
 
 
 def test_the_live_tables_get_sic_when_the_contract_has_it(config, monkeypatch, fake_positions):
-    import dataclasses
-
-    import pyarrow as pa
-    from open_data_store.contracts.base import Column
-
-    real = live_issuer.contracts_api
-
-    def api(**kw):
-        mod = real(**kw)
-        eo = mod.ENTITY_OBSERVATIONS
-        mod.ENTITY_OBSERVATIONS = dataclasses.replace(
-            eo, version="1.1.0", columns=(*eo.columns, Column("sic", pa.string())))
-        return mod
-
-    monkeypatch.setattr(live_issuer, "contracts_api", api)
+    set_sic_contract(monkeypatch, live_issuer, present=True)
     routes = _corpus(config)
     main = json.loads(routes[SUBMISSIONS_URL.format(cik=CIK)])
     routes[SUBMISSIONS_URL.format(cik=CIK)] = json.dumps({**main, "sic": "3571"}).encode()
@@ -248,5 +235,6 @@ def test_the_live_tables_get_sic_when_the_contract_has_it(config, monkeypatch, f
     assert all(r["sic"] is None for r in rows if r["id_scheme"] == "ticker")
 
 
-def test_the_live_tables_have_no_sic_with_todays_contract(config, fake_positions):
+def test_the_live_tables_have_no_sic_with_a_contract_without_it(config, monkeypatch, fake_positions):
+    set_sic_contract(monkeypatch, live_issuer, present=False)
     assert "sic" not in _live(config, FakeSec(_corpus(config))).entity_observations.column_names
