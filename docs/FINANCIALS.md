@@ -136,7 +136,8 @@ owner's choice of 2026-12-27).**
   period ranks before it (a PP&E-only line in a note beats the combined line on the face; a later
   filing re-reporting the year only as the combined line does not replace an earlier PP&E-only
   value). `conflict` compares a value only with candidates of its own scope, so a combined line
-  that differs from the PP&E-only one is no conflict.
+  that differs from the PP&E-only one is no conflict. A PP&E-only line filed as 0 therefore beats
+  a non-zero combined line, unflagged.
 - Every value it gives carries `broad_definition: true`: on the selection row, the Recipe, the
   view's concept rows, the summary value and the corpus rows (`normalized_rows`, kind
   `reported`).
@@ -146,7 +147,9 @@ owner's choice of 2026-12-27).**
   - A metric (`metrics_from_broad`) or TTM value (`PeriodSummary.ttm_from_broad`) is marked when
     its value moves or disappears without the broad values, as for derived inputs: corpus rows of
     kinds `derived` and `derived_ttm` and the view's metric rows carry `broad_definition`, and
-    the HTML summary shows `(broad definition)`.
+    the HTML summary shows `(broad definition)`. The mark can be conservative: a quarterly TTM
+    whose broad parts cancel out (interims on the combined line, FY on the PP&E-only one) is
+    marked although its value equals the narrow FY. Metric gap rows (no value) carry `false`.
   - A reader that wants PP&E-only capex and the metrics built on it drops every row flagged so.
 - Dictionary rules: a broad tag is a later tag of its own chain, listed once; only a `first`
   entry takes one; a computed total cannot read a concept with broad tags in the same table (it
@@ -884,7 +887,7 @@ reported rows have it, null outside the SEC path); derived rows also carry `deri
 (`"derived input"` when the metric rests on a derived quarter, else null); derived_ttm rows also
 carry `derived` since 0.4.0 (`"derived input"` when the TTM value moves or disappears without the
 derived Q2/Q3 of its window, else null); derived/TTM rows also carry `sector_relevant`. Reported,
-derived and derived_ttm rows carry `broad_definition` (dictionary 3.1.0): the value comes from a
+derived and derived_ttm rows (and their restated kinds) carry `broad_definition` (dictionary 3.1.0): the value comes from a
 line broader than its concept, or the metric rests on one (see [Curated concepts](#curated-concepts)). All three pillars (SEC, EU/ESEF, register) share this
 identity/provenance schema; reported-row `label` values are canonical per concept
 across all pillars. `render_summary_html` renders the reported, derived, and TTM
