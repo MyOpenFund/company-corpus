@@ -915,7 +915,7 @@ def test_ambiguous_record_carries_both_candidates():
         assert c["period_start"] is not None and len(c["inputs"]) == 2
         for i in c["inputs"]:
             assert set(i) == {"frequency", "period_start", "valid_date", "value", "original_tag",
-                              "filing_ref", "source_doc_id", "known_at"}
+                              "filing_ref", "source_doc_id", "known_at", "broad_definition"}
     first = rec["candidates"][0]["inputs"]
     assert [i["frequency"] for i in first] == ["ytd9", "semiannual"]
     assert "2013-12-31" not in by_end(with_derived_quarters(rows))
@@ -1154,3 +1154,97 @@ def test_the_summary_value_carries_the_broad_flag():
     assert _value(r, d, ["us-gaap"])["broad_definition"] is True
     plain = row("capex", "annual", "2024-01-01", "2024-12-31", 5, "2025-02-05", "FY")
     assert _value(plain, d, ["us-gaap"])["broad_definition"] is False
+
+
+def test_metrics_from_broad_marks_what_moves_without_the_broad_values():
+    from company_corpus.concepts.quarters import metrics_from_broad
+
+    s = _summary({"cfo": _v(50000), "capex": {**_v(13186), "broad_definition": True},
+                  "revenue": _v(200000), "net_income": _v(30000)})
+    marks = metrics_from_broad(s)
+    assert {"free_cash_flow", "fcf_margin", "capex_intensity"} <= marks
+    assert "net_margin" not in marks and "net_margin" in s.derived
+    plain = _summary({"cfo": _v(50000), "capex": _v(13186), "revenue": _v(200000)})
+    assert metrics_from_broad(plain) == frozenset()
+
+
+def test_published_rows_carry_the_broad_flag():
+    """Review 1 of the rework, finding 1: the corpus rows (``normalized_rows``) a reader filters."""
+    from company_corpus.financials import rows_from_base
+
+    s = _summary({"cfo": _v(50000), "capex": {**_v(13186), "broad_definition": True},
+                  "revenue": _v(200000), "net_income": _v(30000)})
+    s.ttm = {"fcf_margin_ttm": {"value": 1.0, "unit": "%", "label": "FCF margin TTM"},
+             "net_margin_ttm": {"value": 2.0, "unit": "%", "label": "Net margin TTM"}}
+    s.ttm_from_broad = frozenset({"fcf_margin_ttm"})
+    rows = rows_from_base({}, s)
+    rep = {r["concept"]: r for r in rows if r["kind"] == "reported"}
+    assert rep["capex"]["broad_definition"] is True and rep["cfo"]["broad_definition"] is False
+    met = {r["concept"]: r for r in rows if r["kind"] == "derived"}
+    assert met["free_cash_flow"]["broad_definition"] is True
+    assert met["net_margin"]["broad_definition"] is False
+    ttm = {r["concept"]: r for r in rows if r["kind"] == "derived_ttm"}
+    assert ttm["fcf_margin_ttm"]["broad_definition"] is True
+    assert ttm["net_margin_ttm"]["broad_definition"] is False
+
+
+def test_the_html_summary_says_broad_definition():
+    from company_corpus.financials import render_summary_html
+
+    s = _summary({"cfo": _v(50000), "capex": {**_v(13186), "broad_definition": True}})
+    html = render_summary_html(s)
+    assert html.count("(broad definition)") >= 2     # capex and free cash flow
+    assert "(broad definition)" not in render_summary_html(
+        _summary({"cfo": _v(50000), "capex": _v(13186)}))
+
+
+def test_an_ambiguity_candidate_input_says_whether_it_is_broad():
+    from company_corpus.concepts.quarters import _INPUT_FIELDS
+
+    assert "broad_definition" in _INPUT_FIELDS
+
+
+def _broad_annual_capex(years):
+    """Interims on the PP&E-only line, fiscal years on the broad combined line (review 1 of the
+    rework, finding 3)."""
+    return [{**r, "broad_definition": r["concept"] == "capex" and r["frequency"] == "annual"}
+            for r in _ttm_rows_for(years)]
+
+
+def test_ttm_resting_on_a_broad_capex_is_marked():
+    got = _summaries(_broad_annual_capex((2023, 2024)))
+    q1 = got[("2024-03-31", "quarterly")]          # TTM = FY2023 (broad) - Q1 2023 + Q1 2024
+    assert q1.values["capex"]["broad_definition"] is False
+    assert "fcf_margin_ttm" in q1.ttm and "fcf_margin_ttm" in q1.ttm_from_broad
+    assert "net_margin_ttm" in q1.ttm and "net_margin_ttm" not in q1.ttm_from_broad
+    q4 = got[("2024-12-31", "quarterly")]          # FY (broad) - 9M (narrow): mixed scopes
+    assert q4.values["capex"]["broad_definition"] is True
+    plain = _summaries(_ttm_rows_for((2023, 2024)))
+    assert all(s.ttm_from_broad == frozenset() for s in plain.values())
+
+
+def test_the_view_metric_rows_carry_the_broad_flag():
+    from company_corpus.concepts.store_summaries import summaries_from_rows
+    from company_corpus.concepts.view import KIND_CONCEPT, KIND_METRIC, fundamentals_rows
+
+    rows = _broad_annual_capex((2023, 2024))
+    out = fundamentals_rows(rows, summaries_from_rows(rows, company="X"))
+    metric = {(r["key"], r["ttm"]): r for r in out if r["kind"] == KIND_METRIC
+              and r["period_end"] == date(2024, 3, 31) and r["frequency"] == "quarterly"}
+    assert metric[("fcf_margin_ttm", True)]["broad_definition"] is True
+    assert metric[("net_margin_ttm", True)]["broad_definition"] is False
+    annual = {(r["key"], r["ttm"]): r for r in out if r["kind"] == KIND_METRIC
+              and r["period_end"] == date(2024, 12, 31) and r["frequency"] == "annual"}
+    assert annual[("free_cash_flow", False)]["broad_definition"] is True
+    concepts = [r for r in out if r["kind"] == KIND_CONCEPT]
+    assert all(isinstance(r["broad_definition"], bool) for r in concepts)
+
+
+def test_view_rows_without_the_key_read_false():
+    """Review finding 5: filed rows written before 3.1.0 get the key too (False)."""
+    from company_corpus.concepts.store_summaries import summaries_from_rows
+    from company_corpus.concepts.view import KIND_CONCEPT, fundamentals_rows
+
+    rows = _ttm_rows_for((2024,))
+    out = fundamentals_rows(rows, summaries_from_rows(rows, company="X"))
+    assert all(r["broad_definition"] is False for r in out if r["kind"] == KIND_CONCEPT)

@@ -129,18 +129,29 @@ parent+NCI equity.
 owner's choice of 2026-12-27).**
 - `capex` (ifrs-full) takes
   `PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets`
-  after the PP&E-only line. That line may include investment property and other non-current
-  assets, so it is broader than the concept (and than the US `PaymentsToAcquireProductiveAssets`).
-  It is listed in the entry's `broad_tags`: every value it gives carries `broad_definition: true`
-  on the selection row, the view's concept row and the summary value; a derived quarter is broad
-  when either input is (a FY from the combined line less a 9M from the PP&E-only one mixes the two
-  scopes), a concept gap row when any candidate is. A reader that wants PP&E-only capex drops those
-  values.
-- A broad tag is never the first of its chain, and only a `first` entry takes one. The chain order
-  decides only within one filing and statement tier, as for any tag: the combined line on the face
-  of a later filing would still beat a PP&E-only line in a note, flagged.
-- Not flagged: metrics computed from a broad capex (free cash flow, FCF margin, capex intensity)
-  and the TTM block. A reader filters them through the period's `capex` value.
+  only as a fallback for the PP&E-only line. That line may include investment property and other
+  non-current assets, so it is broader than the concept (and than the US
+  `PaymentsToAcquireProductiveAssets`). It is listed in the entry's `broad_tags`.
+- A broad tag is a fallback whatever the position or the filing: any narrow candidate of the
+  period ranks before it (a PP&E-only line in a note beats the combined line on the face; a later
+  filing re-reporting the year only as the combined line does not replace an earlier PP&E-only
+  value). `conflict` compares a value only with candidates of its own scope, so a combined line
+  that differs from the PP&E-only one is no conflict.
+- Every value it gives carries `broad_definition: true`: on the selection row, the Recipe, the
+  view's concept rows, the summary value and the corpus rows (`normalized_rows`, kind
+  `reported`).
+  - A derived quarter is broad when either input is: a FY from the combined line less a 9M from
+    the PP&E-only one mixes the two scopes.
+  - A concept gap row is broad when any candidate is.
+  - A metric (`metrics_from_broad`) or TTM value (`PeriodSummary.ttm_from_broad`) is marked when
+    its value moves or disappears without the broad values, as for derived inputs: corpus rows of
+    kinds `derived` and `derived_ttm` and the view's metric rows carry `broad_definition`, and
+    the HTML summary shows `(broad definition)`.
+  - A reader that wants PP&E-only capex and the metrics built on it drops every row flagged so.
+- Dictionary rules: a broad tag is a later tag of its own chain, listed once; only a `first`
+  entry takes one; a computed total cannot read a concept with broad tags in the same table (it
+  is never flagged). Sums and computed totals are `false`; a row written before 3.1.0 (no key)
+  reads `false`.
 - `cfo` stays the reported total: the IFRS continuing-operations line
   (`CashFlowsFromUsedInOperatingActivitiesContinuingOperations`) is not mapped (IFRS 5: the
   cash-flow total includes discontinued operations; a separate concept later, TASK-201).
@@ -148,8 +159,9 @@ owner's choice of 2026-12-27).**
   truth values filled, 20 within 1% and 2 differing from the reader (Telefónica: a net face line
   under a company tag against the standard tag's gross payments); all 22 flagged. Across all 851
   summaries: 160 capex values added (12 issuers, every one flagged), none changed or removed, no
-  summary re-dated, 29 TTM FCF margins added; 3 summaries newly flagged `conflict` where both lines
-  are filed with different values (BAT half-years 2023-2025; the PP&E-only value still answers).
+  summary re-dated, no `conflict` changed; 29 TTM FCF margins added, all marked; the
+  point-in-time metrics resting on them are marked (free cash flow 160, total payout 143, cash
+  conversion 125, FCF to debt 100, FCF margin and capex intensity 35 each).
 
 Of the 48 concepts reviewed for US GAAP, 41 are reviewed in the `ifrs_full` table (as reviewed on
 NatWest, AstraZeneca and JBS) and 7 are absent from it or `not_reviewed` there (`short_term_debt` is
@@ -871,7 +883,9 @@ the 15-key unified identity/provenance base shared across all three pillars:
 reported rows have it, null outside the SEC path); derived rows also carry `derived`
 (`"derived input"` when the metric rests on a derived quarter, else null); derived_ttm rows also
 carry `derived` since 0.4.0 (`"derived input"` when the TTM value moves or disappears without the
-derived Q2/Q3 of its window, else null); derived/TTM rows also carry `sector_relevant`. All three pillars (SEC, EU/ESEF, register) share this
+derived Q2/Q3 of its window, else null); derived/TTM rows also carry `sector_relevant`. Reported,
+derived and derived_ttm rows carry `broad_definition` (dictionary 3.1.0): the value comes from a
+line broader than its concept, or the metric rests on one (see [Curated concepts](#curated-concepts)). All three pillars (SEC, EU/ESEF, register) share this
 identity/provenance schema; reported-row `label` values are canonical per concept
 across all pillars. `render_summary_html` renders the reported, derived, and TTM
 tables as a standalone HTML document.

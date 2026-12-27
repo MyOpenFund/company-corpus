@@ -279,3 +279,52 @@ def test_rio_tinto_summary_publishes_the_broad_flag():
     assert fy and fy[0].values["capex"]["broad_definition"] is True
     others = [v for s in out for k, v in s.values.items() if k != "capex"]
     assert others and not any(v["broad_definition"] for v in others)
+
+
+def _ifrs_filings(facts, positions):
+    """Like ``_ifrs_run`` with one filing per fact: ``facts`` are (tag, value, filing, known
+    day); ``positions`` (tag, statement, filing)."""
+    from datetime import date, datetime, timezone
+    from decimal import Decimal as D
+
+    import pyarrow as pa
+
+    from company_corpus.concepts.selection import run_selection
+    from company_corpus.concepts.summaries import FACT_SCHEMA, POSITION_SCHEMA
+
+    def at(day):
+        return datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
+
+    known = {f: at(day) for _, _, f, day in facts}
+    rows = [{"entity_scheme": "cik", "entity_value": "1", "original_tag": f"ifrs-full:{tag}",
+             "period_start": date(2024, 1, 1), "frequency": "annual", "basis": "consolidated",
+             "value": D(value), "unit": "USD", "filing_ref": f, "source_doc_id": None,
+             "known_at": known[f], "valid_date": date(2024, 12, 31), "source_code": "sec"}
+            for tag, value, f, _ in facts]
+    pos = [{"entity_scheme": "cik", "entity_value": "1", "filing_ref": f, "statement": stmt,
+            "tag": tag, "tag_version": "ifrs/2025", "known_at": known[f]}
+           for tag, stmt, f in positions]
+    return {r["concept"]: r for r in run_selection(pa.Table.from_pylist(rows, schema=FACT_SCHEMA),
+                                                   pa.Table.from_pylist(pos, schema=POSITION_SCHEMA))}
+
+
+def test_the_combined_line_on_the_face_never_beats_ppe_in_a_note():
+    """Review 1 of the rework, finding 2(a): the broad line is a fallback whatever the tier."""
+    r = _ifrs_filings([(PPE, 11000, "F", "2025-03-01"), (COMBINED, 12335, "F", "2025-03-01")],
+                      [(COMBINED, "CF", "F"), (PPE, "IS", "F")])["capex"]
+    assert (r["value"], r["broad_definition"]) == (11000, False)
+
+
+def test_a_later_filing_with_only_the_combined_line_does_not_replace_ppe():
+    """Finding 2(b): FY2024 PP&E-only in its own 20-F, re-reported next year as the combined
+    line: the PP&E-only value stays."""
+    r = _ifrs_filings([(PPE, 11000, "F1", "2025-03-01"), (COMBINED, 12335, "F2", "2026-03-01")],
+                      [(PPE, "CF", "F1"), (COMBINED, "CF", "F2")])["capex"]
+    assert (r["value"], r["broad_definition"], r["filing_ref"]) == (11000, False, "F1")
+
+
+def test_a_broad_line_is_no_conflict_for_the_ppe_value():
+    """Finding 4: two scopes are not two candidates for one figure."""
+    r = _ifrs_filings([(PPE, 11000, "F", "2025-03-01"), (COMBINED, 12335, "F", "2025-03-01")],
+                      [(PPE, "CF", "F"), (COMBINED, "CF", "F")])["capex"]
+    assert (r["value"], r["conflict"]) == (11000, False)

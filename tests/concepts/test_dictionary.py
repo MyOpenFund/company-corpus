@@ -226,3 +226,20 @@ def test_broad_tags_need_a_first_entry():
 
 def test_an_entry_without_broad_tags_has_none():
     assert load_dictionary().table("us-gaap").entries["capex"].broad_tags == ()
+
+
+def test_a_broad_tag_listed_twice_is_refused():
+    concepts, tables = copy.deepcopy(_raw())
+    tables[0][1]["concepts"]["capex"]["broad_tags"] = ["PaymentsForCapitalImprovements"] * 2
+    with pytest.raises(DictionaryError, match="capex: broad tag .* listed twice"):
+        parse_dictionary(concepts, tables)
+
+
+def test_a_computed_total_cannot_read_a_concept_with_broad_tags():
+    """A computed total subtracts its base concept's picked value and is never flagged broad,
+    so its base must not have broad tags in the same table."""
+    concepts, tables = copy.deepcopy(_raw())
+    equity = tables[0][1]["concepts"]["equity_total"]
+    equity["broad_tags"] = [equity["tags"][1]]
+    with pytest.raises(DictionaryError, match="liabilities: computed reads equity_total"):
+        parse_dictionary(concepts, tables)

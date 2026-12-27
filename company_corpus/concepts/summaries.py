@@ -538,7 +538,9 @@ def attach_ttm_per_currency(selected_rows: Sequence[dict], summaries: Sequence[P
             _attach_ttm(_flow_series(ttm_rows(rows_c)), [*ttm_on, *comparatives],
                         ttm_keys=_TTM_FLOW_KEYS, q4_rule=q4_rule,
                         filed_series=_flow_series(filed_ttm_rows(rows_c)),
-                        ambiguous=_ambiguous_flows(pre_c, d))
+                        ambiguous=_ambiguous_flows(pre_c, d),
+                        narrow_series=_flow_series(r for r in ttm_rows(rows_c)
+                                                   if not r.get("broad_definition")))
 
         crossing = [s for s in mine if s.period_end and s.publication_date and any(
             e != s.period_end and 0 < (s.period_end - e).days <= _CROSSING_DAYS for e in foreign)]

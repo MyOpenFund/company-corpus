@@ -39,7 +39,7 @@ from ..financials import (DERIVED_BY_KEY, DERIVED_INPUT, DERIVED_TTM_BY_KEY, Per
 from .currency import hiding_rows, row_currency
 from .dictionary import Dictionary, load_dictionary
 from .quarters import (AMBIGUOUS, _ambiguities, _derived_order, hidden_semiannual,
-                       metrics_from_ambiguous, metrics_from_derived)
+                       metrics_from_ambiguous, metrics_from_broad, metrics_from_derived)
 from .summaries import _value, derived_formula, with_quarters
 
 __all__ = ["AMBIGUOUS", "AMBIGUOUS_INPUT", "DERIVED_INPUT", "KIND_CONCEPT", "KIND_METRIC",
@@ -94,6 +94,7 @@ def _concept_rows(rows: list[dict], summaries: list[PeriodSummary],
         period = (by_end.get(r["valid_date"]) if freq == "instant"
                   else by_period.get((r["valid_date"], freq)))
         out.append({**r, "kind": KIND_CONCEPT, "derived": derived_formula(r),
+                    "broad_definition": bool(r.get("broad_definition")),
                     "period_published": period.publication_date if period else None,
                     "period_accession": (period.accession or None) if period else None})
     return out
@@ -148,6 +149,7 @@ def _metric_rows(summaries: list[PeriodSummary], hidden: set[date],
         if s.period_end is None or (freq == "semiannual" and s.period_end in hidden):
             continue
         marks = (metrics_from_derived(s), getattr(s, "ttm_from_derived", frozenset()))
+        broad = (metrics_from_broad(s), getattr(s, "ttm_from_broad", frozenset()))
         alt = alternatives.get(s.period_end) if freq == "quarterly" else None
         pit_gaps = ({k: [(c, s.period_end) for c in cs]
                      for k, cs in metrics_from_ambiguous(s, alt).items()} if alt else {})
@@ -161,7 +163,8 @@ def _metric_rows(summaries: list[PeriodSummary], hidden: set[date],
                 out.append({**base, "key": key, "label": m.get("label"), "value": m["value"],
                             "unit": m.get("unit"), "ttm": is_ttm,
                             "sector_relevant": m.get("sector_relevant"),
-                            "derived": DERIVED_INPUT if key in marks[is_ttm] else None})
+                            "derived": DERIVED_INPUT if key in marks[is_ttm] else None,
+                            "broad_definition": key in broad[is_ttm]})
             for key, inputs in sorted(gaps[is_ttm].items()):
                 if block.get(key, {}).get("value") is not None:
                     continue  # a metric with a value is never also a gap
@@ -170,6 +173,7 @@ def _metric_rows(summaries: list[PeriodSummary], hidden: set[date],
                             "ttm": is_ttm,
                             "sector_relevant": _sector_relevant(s.is_financial, key),
                             "derived": AMBIGUOUS_INPUT,
+                            "broad_definition": False,
                             "ambiguous_inputs": [{"concept": c, "period_end": end}
                                                  for c, end in inputs]})
     return out

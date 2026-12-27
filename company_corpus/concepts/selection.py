@@ -13,7 +13,10 @@ are read at each run: once the real ones arrive, the value is ``statement`` or `
 change to any stored fact. ``on_statement`` says the value's line is on the concept's statement, in
 the filing's own positions or the borrowed ones.
 ``broad_definition`` says the value comes from one of the entry's ``broad_tags``, a line broader
-than the concept (TASK-63: the IFRS combined capex line); FALSE for sums and computed totals.
+than the concept (TASK-63: the IFRS combined capex line); FALSE for sums and computed totals. A
+broad candidate is a fallback: any other candidate of the period ranks before it, whatever its
+tier or filing, and ``conflict`` compares a value only with candidates of its own scope (a broad
+line differing from the PP&E-only one is no conflict).
 
 Several taxonomies (one tag table each) share the selection. A position places a fact only when its
 ``tag_version`` starts with the fact's table prefix. For one concept and period, only the taxonomy of
@@ -228,9 +231,12 @@ cands AS (
   WHERE taxonomy = answering
 ),
 ranked AS (
-  SELECT *, row_number() OVER w AS rn, first_value(value) OVER w AS best
+  SELECT *, row_number() OVER w AS rn, first_value(value) OVER s AS best
   FROM cands WHERE on_several = 'first'
   WINDOW w AS (PARTITION BY concept, {_PERIOD_UNIT}
+               ORDER BY broad, CASE WHEN chain_first THEN tag_rank ELSE 0 END, tier, known_at DESC,
+                        filing_ref DESC, tag_rank),
+         s AS (PARTITION BY concept, {_PERIOD_UNIT}, broad
                ORDER BY CASE WHEN chain_first THEN tag_rank ELSE 0 END, tier, known_at DESC,
                         filing_ref DESC, tag_rank)
 ),
@@ -238,7 +244,7 @@ flagged AS (
   SELECT *, bool_or(CASE WHEN best = 0 THEN value <> 0
                          ELSE abs(value::DOUBLE - best::DOUBLE)
                               > {tol}::DOUBLE * abs(best::DOUBLE) END)
-              OVER (PARTITION BY concept, {_PERIOD_UNIT}) AS conflict
+              OVER (PARTITION BY concept, {_PERIOD_UNIT}, broad) AS conflict
   FROM ranked
 ),
 picked AS (

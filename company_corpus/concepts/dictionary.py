@@ -191,6 +191,8 @@ def _broad_tags(e: dict, where: str, namespace: str, chain: tuple[str, ...]) -> 
         raise DictionaryError(f"{where}: broad_tags need on_several first")
     out = tuple(_full(t, namespace) for t in raw)
     for full in out:
+        if out.count(full) > 1:
+            raise DictionaryError(f"{where}: broad tag {full} listed twice")
         if full not in chain:
             raise DictionaryError(f"{where}: broad tag {full} is not in its chain")
         if full == chain[0]:
@@ -270,6 +272,11 @@ def _parse_table(name: str, raw: dict, concepts: dict[str, ConceptDef],
         broad = _broad_tags(e, where, namespace, (*tags, *only))
         entries[key] = TagEntry(key, e["status"], e["on_several"], tags, only, computed, rank,
                                 broad)
+    for key, e in entries.items():
+        for ref in (e.computed.minus_first_of if e.computed else ()):
+            if ref in entries and entries[ref].broad_tags:
+                # a computed total subtracts the base's picked value and is never flagged broad
+                raise DictionaryError(f"{name}: {key}: computed reads {ref}, which has broad_tags")
     return TagTable(name, raw.get("taxonomy") or namespace, namespace, prefix, entries)
 
 

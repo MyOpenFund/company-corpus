@@ -127,7 +127,7 @@ def test_metric_rows_marks():
                for k in q2.ttm_from_derived)
     m = ttm["net_margin_ttm"]
     assert set(m) == {"kind", "entity_scheme", "entity_value", "period_end", "frequency", "key",
-                      "label", "value", "unit", "ttm", "sector_relevant", "derived"}
+                      "label", "value", "unit", "ttm", "sector_relevant", "derived", "broad_definition"}
     assert (m["entity_scheme"], m["entity_value"]) == ("sec_cik", "0001652044")
     assert m["value"] == q2.ttm["net_margin_ttm"]["value"]
     annual = _metrics(out, "2024-12-31", "annual")
@@ -245,7 +245,7 @@ def test_metric_gap_rows_point_to_the_ambiguous_quarter():
         assert g["ambiguous_inputs"] == pointer
         assert set(g) == {"kind", "entity_scheme", "entity_value", "period_end", "frequency",
                           "key", "label", "value", "unit", "ttm", "sector_relevant", "derived",
-                          "ambiguous_inputs"}
+                          "ambiguous_inputs", "broad_definition"}
         assert (g["entity_scheme"], g["entity_value"]) == ("cik", "1")
         block = s.ttm if is_ttm else s.derived
         assert key not in block or block[key].get("value") is None
