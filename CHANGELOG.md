@@ -11,18 +11,18 @@ above it.
 ## 0.7.0 — 2026-12-27
 
 Annual reports of vanished companies, figures dated and labelled as they were first published, and
-a wider open-data-store range. A minor version because readers of F1 rows and of the
+open-data-store 0.6. A minor version because readers of F1 rows and of the
 `fundamentals_concepts` Recipe may have to change something.
 
 **Upgrading from 0.6.2.**
 
-- **Choose the open-data-store version yourself.** `[store]` and `[live]` now accept
-  `>=0.4.0,<0.7`. From 0.6.0 on, `entity_observations` has a `sic` column, and a store refuses
-  (quarantines) batches written under another definition of a contract. Install the version your
-  store runs, for example `"myopenfund-open-data-store==0.5.0"`, and move producer and store
-  together; without a pin, pip takes the newest. With a mismatched pair, either way round, the
-  identity batch is quarantined, and so are the `fundamentals` and `filings` batches of an issuer
-  the store does not know yet.
+- **open-data-store 0.6 is required** by `[store]` and `[live]` (`>=0.6.0,<0.7`; 0.6.2 took 0.4.x).
+  Its `entity_observations` has a `sic` column, which every identity batch now declares. **Upgrade
+  the store to 0.6.0 first**, after publishing what waits in `landing/` with the version that wrote
+  it. An older store quarantines the identity batches of this version, and with them the
+  `fundamentals` and `filings` batches of an issuer it does not know yet;
+  a 0.6.0 store does the same to batches of an older producer. The first publish that states the
+  codes is `store-batches --refresh-submissions --write`.
 - **Regenerate F1**: `statements --write`, then `xbrl --write`, over the same issuers. Values change
   for issuers that changed currency (`docs/MIGRATION_CURRENCY_PER_PERIOD.md`), whose SIC changed,
   or touched by the debt, lease, SG&A and return on equity fixes below; IFRS filers gain capex.
@@ -99,13 +99,11 @@ a wider open-data-store range. A minor version because readers of F1 rows and of
   change** for issuers whose SIC changed (9% of a five-year sample, 55 of 5,054 crossing the
   financial range): run `statements --write` over the F1 run's issuers to rebuild their statements
   files, then regenerate F1 (docs/FINANCIALS.md § Financial-sector flagging).
-- **`sic` for `entity_observations`** (TASK-6), the column open-data-store 0.6.0 declares:
-  filled only when the installed contract declares a `sic` column, so batches
-  for a 0.4.0 or 0.5.0 store are unchanged. Stated as of the submissions archive's fetch day (EDGAR gives the current code
-  only), with one more CIK row at that day when the current name is older (also stating an
-  absent code, so a code that disappears ends); counters `sic_missing`, `sic_malformed`,
-  `sic_undatable`. With the store at 0.6.0, publish with `--refresh-submissions --write`: a replay
-  of published archives would not fill the new column on rows the store already holds.
+- **`sic` for `entity_observations`** (TASK-6), the column open-data-store 0.6.0 declares. Stated
+  as of the submissions archive's fetch day (EDGAR gives the current code only), with one more CIK
+  row at that day when the current name is older (also stating an absent code, so a code that
+  disappears ends); counters `sic_missing`, `sic_malformed`, `sic_undatable`. A replay of published
+  archives would not fill the new column on rows the store already holds: refresh them once.
 
 **Breaking for direct readers of the `fundamentals_concepts` Recipe (dictionary 3.0.0).** F1
 currency per period (TASK-62; docs/FINANCIALS.md, migration note

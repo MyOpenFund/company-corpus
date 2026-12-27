@@ -170,22 +170,11 @@ def _next_breaking(floor: str) -> Version:
     return Version(f"0.{v.minor + 1}") if v.major == 0 else Version(str(v.major + 1))
 
 
-#: A sibling whose range spans several breaking 0.x versions: the lowest and the last version tested
-#: (every minor between too). Move either only after running tests/opendata and tests/live
-#: against that version. open-data-store 0.6 (tested 2026-12-27 on its `main`, 78c5cd1, before the
-#: release) adds `entity_observations.sic`, which the
-#: producer fills only when the installed contract declares it.
-TESTED = {"myopenfund-open-data-store": ("0.4.0", "0.6.0")}
-
-
 def _assert_floor_and_cap(r: Requirement) -> None:
-    """Exactly `>=X.Y.Z` and, as cap, the next breaking version after the floor; for a sibling of
-    `TESTED`, after the last version tested, with a floor not below the lowest one."""
+    """Exactly `>=X.Y.Z` and the next breaking version as cap, consistent with the floor."""
     ops = {s.operator: Version(s.version) for s in r.specifier}
     assert len(r.specifier) == 2 and set(ops) == {">=", "<"}, r
-    lowest, last = TESTED.get(r.name, (str(ops[">="]), str(ops[">="])))
-    assert Version(lowest) <= ops[">="] <= Version(last), r
-    assert ops["<"] == _next_breaking(last), r
+    assert ops["<"] == _next_breaking(str(ops[">="])), r
 
 
 def test_cap_rule_accepts_the_next_breaking_version_only():
@@ -196,16 +185,6 @@ def test_cap_rule_accepts_the_next_breaking_version_only():
     for bad in ("x>=0.1.0", "x>=0.1.0,<0.3", "x>=1.1.0,<1.2", "x==0.1.0", "x>=0.1.0,<0.2,!=0.1.5"):
         with pytest.raises(AssertionError):
             _assert_floor_and_cap(Requirement(bad))
-
-
-def test_a_wider_range_stops_at_the_last_version_tested():
-    import pytest
-
-    name = "myopenfund-open-data-store"
-    _assert_floor_and_cap(Requirement(f"{name}>=0.4.0,<0.7"))
-    for bad in (">=0.4.0,<0.5", ">=0.4.0,<0.8", ">=0.4.0", ">=0.7.0,<0.7", ">=0,<0.7", ">=0.3.0,<0.7"):
-        with pytest.raises(AssertionError):
-            _assert_floor_and_cap(Requirement(name + bad))
 
 
 def test_store_extra_is_capped_and_published():
@@ -569,14 +548,6 @@ def test_gate_fails_closed_when_the_api_call_fails(tmp_path):
 
 
 # ---- live mode (no store) ---------------------------------------------------
-
-
-def test_store_job_also_tests_the_floor_of_the_range():
-    extra = Requirement(_pyproject()["project"]["optional-dependencies"]["store"][0])
-    floor = next(s.version for s in extra.specifier if s.operator == ">=")
-    runs = [s.get("run", "") for s in _workflow(TESTS)["jobs"]["store"]["steps"]]
-    (step,) = [r for r in runs if f"myopenfund-open-data-store[publisher]=={floor}" in r]
-    assert "pytest -q tests/opendata tests/live" in step
 
 
 def test_store_job_runs_the_live_tests_too():
