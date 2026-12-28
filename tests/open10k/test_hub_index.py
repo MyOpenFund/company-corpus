@@ -34,7 +34,10 @@ def test_only_a_full_commit_is_a_revision(name, value):
 
 
 @pytest.mark.parametrize("kw", [
-    {"open_10k_forms": ("20-F",)}, {"open_10k_forms": ()}, {"open_10k_exhibit_types": ("EX-",)},
+    {"open_10k_forms": ("20-F",)}, {"open_10k_forms": ()},
+    {"open_10k_restore_max_tries": -1}, {"open_10k_restore_max_tries": True},
+    {"open_10k_compare_min_share": 1.1}, {"open_10k_compare_min_share": "0.9"},
+    {"open_10k_compare_min_recall": -0.1}, {"open_10k_exhibit_types": ("EX-",)},
     {"open_10k_acceptance_hours": ("22:00", "06:00")}, {"open_10k_acceptance_hours": ("x", "y")},
     {"open_10k_name_max_age_days": -1}, {"open_10k_max_consecutive_errors": 0}, {"open_10k_compare_min_recall": 1.5},
     {"open_10k_tokenizer_sha256": "abc"}])

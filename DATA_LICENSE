@@ -27,7 +27,8 @@ license — see [LICENSE](LICENSE).
 
 `open-10k import` writes texts taken from the KL3M EDGAR 10-K dataset, KL3M Data Project, ALEA
 Institute (https://huggingface.co/datasets/alea-institute/kl3m-data-edgar-10-k), licensed CC BY 4.0
-(https://creativecommons.org/licenses/by/4.0/). Changes made: tokens decoded, line breaks
+(https://creativecommons.org/licenses/by/4.0/). Changes made: tokens decoded, characters of the
+original put back, line breaks
 normalised, sections located. The filings remain the filers' own. No such text is part of this
 repository.
 

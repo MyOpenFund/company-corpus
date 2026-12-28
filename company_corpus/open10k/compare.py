@@ -67,6 +67,7 @@ class CompareReport:
     only_dataset: int = 0
     unreadable: list[str] = field(default_factory=list)
     gate: bool = False
+    share_reaching: float | None = None  # filings with enough of our words found, over all
     reasons: list[str] = field(default_factory=list)
     periods: list[dict] = field(default_factory=list)
 
@@ -113,7 +114,8 @@ def compare_corpora(*, ours: Config, dataset: Config, ciks: Iterable[str] | None
     """Every filing whose text is the SEC's in ``ours`` and the dataset's in ``dataset``.
 
     The gate opens when at least one filing was compared, every one could be read, no filing
-    date differs, and the median of ``ours_found`` reaches ``open_10k_compare_min_recall``."""
+    date differs, the median of ``ours_found`` reaches ``open_10k_compare_min_recall``, and so do
+    at least ``open_10k_compare_min_share`` of the filings. The thresholds are ``dataset``'s."""
     mine, other, report = Storage(ours), Storage(dataset), CompareReport()
     for cik in (ciks if ciks is not None
                 else sorted(p.stem for p in dataset.manifest_dir.glob("*.jsonl"))):
@@ -133,11 +135,15 @@ def compare_corpora(*, ours: Config, dataset: Config, ciks: Iterable[str] | None
                                                   dataset_config=dataset))
             except _Unreadable as exc:
                 report.unreadable.append(str(exc))
-    _judge(report, dataset.open_10k_compare_min_recall)
+    _judge(report, dataset.open_10k_compare_min_recall, dataset.open_10k_compare_min_share)
     return report
 
 
-def _judge(report: CompareReport, min_recall: float) -> None:
+def _reaching(rows: list[Compared], min_recall: float) -> int:
+    return sum(r.ours_found is not None and r.ours_found >= min_recall for r in rows)
+
+
+def _judge(report: CompareReport, min_recall: float, min_share: float) -> None:
     rows = report.rows
     if not rows:
         report.reasons.append("no filing held in both")
@@ -153,6 +159,12 @@ def _judge(report: CompareReport, min_recall: float) -> None:
     if rows and (not found or statistics.median(found) < min_recall):
         median = f"{statistics.median(found):.3f}" if found else "unknown"
         report.reasons.append(f"median share of our words found {median} < {min_recall}")
+    if rows:
+        reaching = _reaching(rows, min_recall)
+        report.share_reaching = reaching / len(rows)
+        if report.share_reaching < min_share:
+            report.reasons.append(f"only {reaching} of {len(rows)} filings have {min_recall} of our "
+                                  f"words found (at least {min_share:.0%} asked)")
     report.gate = not report.reasons
     for n, first in enumerate(PERIODS):
         last = PERIODS[n + 1] - 1 if n + 1 < len(PERIODS) else 9999
@@ -163,6 +175,7 @@ def _judge(report: CompareReport, min_recall: float) -> None:
                 "from": first, "to": None if last == 9999 else last, "filings": len(own),
                 "median_ours_found": statistics.median(shares) if shares else None,
                 "tenth_lowest_ours_found": shares[len(shares) // 10] if shares else None,
+                "share_reaching": _reaching(own, min_recall) / len(own),
                 "same_items": sum(not r.items_only_ours and not r.items_only_dataset for r in own),
                 "dates_differ": sum(r.ours_date != r.dataset_date for r in own)})
 
@@ -177,6 +190,7 @@ def write_report(report: CompareReport, out: Path) -> tuple[Path, Path]:
     _atomic_write_text(out / "compare.csv", text.getvalue())
     summary = {"gate": report.gate, "reasons": report.reasons, "compared": len(report.rows),
                "only_ours": report.only_ours, "only_dataset": report.only_dataset,
-               "unreadable": report.unreadable, "periods": report.periods}
+               "unreadable": report.unreadable, "share_reaching": report.share_reaching,
+               "periods": report.periods}
     _atomic_write_text(out / "compare.json", json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
     return out / "compare.csv", out / "compare.json"

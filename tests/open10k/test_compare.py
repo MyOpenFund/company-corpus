@@ -11,7 +11,8 @@ from company_corpus.filings_md.assemble import assemble_filing
 from company_corpus.filings_md.convert import Converted
 from company_corpus.filings_md.index import SourceDoc
 from company_corpus.models import FilingRecord
-from company_corpus.open10k.compare import compare_corpora, words, write_report
+from company_corpus.open10k.compare import (Compared, CompareReport, _judge, compare_corpora, words,
+                                            write_report)
 from company_corpus.storage import Storage, text_sha256
 
 from .conftest import GONE, ten_k
@@ -110,7 +111,7 @@ def test_one_dataset_text_without_words_among_others_closes_it(tmp_path):
         a = put(tmp_path / "a", ten_k(2005), acc=acc)
         b = put(tmp_path / "b", "| | |" if n == 1 else ten_k(2005), acc=acc, dataset="d@1")
     rep = compare_corpora(ours=a, dataset=b)
-    assert not rep.gate and rep.reasons == ["1 filing(s) have no word in a main document"]
+    assert not rep.gate and rep.reasons[0] == "1 filing(s) have no word in a main document"
 
 
 def test_a_damaged_manifest_is_not_an_absence(tmp_path):
@@ -127,3 +128,41 @@ def test_report_files(both, tmp_path):
     a, b = write_report(rep, tmp_path / "out")
     row, = csv.DictReader(a.open())
     assert row["accession"] == ACC and json.loads(b.read_text())["periods"][0]["filings"] == 1
+
+
+@pytest.mark.parametrize("cut, is_open", [(0, True), (1, True), (2, False), (4, False)])
+def test_nine_filings_in_ten_must_hold_our_words(tmp_path, cut, is_open):
+    whole = ten_k(2005)
+    for n in range(10):
+        acc = f"0000000101-05-00000{n}"
+        a = put(tmp_path / "a", whole, acc=acc)
+        b = put(tmp_path / "b", whole[:len(whole) // 5] if n < cut else whole, acc=acc, dataset="d@1")
+    rep = compare_corpora(ours=a, dataset=b)
+    assert rep.gate is is_open and rep.share_reaching == (10 - cut) / 10
+    assert rep.periods[0]["share_reaching"] == rep.share_reaching
+    assert rep.reasons == ([] if is_open else [
+        f"only {10 - cut} of 10 filings have 0.98 of our words found (at least 90% asked)"])
+    _, summary = write_report(rep, tmp_path / "out")
+    assert json.loads(summary.read_text())["share_reaching"] == rep.share_reaching
+
+
+def test_the_share_asked_is_the_dataset_config_s(tmp_path):
+    whole = ten_k(2005)
+    for n in range(4):
+        acc = f"0000000101-05-00000{n}"
+        a = put(tmp_path / "a", whole, acc=acc)
+        b = put(tmp_path / "b", whole if n else whole[:len(whole) // 5], acc=acc, dataset="d@1")
+    assert not compare_corpora(ours=a, dataset=b).gate
+    b.open_10k_compare_min_share = 0.75
+    assert compare_corpora(ours=a, dataset=b).gate
+
+
+def test_an_unknown_share_of_words_does_not_reach_it():
+    rows = [Compared(cik=GONE, accession=ACC, form="10-K", ours_date="2005-03-01",
+                     dataset_date="2005-03-01", text_exact=True, ours_words=10, dataset_words=10,
+                     ours_found=found, dataset_found=1.0, items_both=1, items_only_ours="",
+                     items_only_dataset="", lowest_item="", lowest_item_found=None)
+            for found in (1.0, 1.0, 1.0, None)]
+    report = CompareReport(rows=rows)
+    _judge(report, 0.98, 0.9)
+    assert not report.gate and report.share_reaching == 0.75
