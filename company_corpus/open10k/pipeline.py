@@ -212,7 +212,7 @@ def _decode(table: TokenTable, d: Document, ids: list[int], *, max_tries: int) -
         original = None if exact else restore_text(text, text_sha256=d.text_sha256,
                                                    max_tries=max_tries)
         return Text(text if original is None else original, exact or original is not None,
-                    original is not None)
+                    None if not exact and max_tries < 1 else original is not None)
     except DecodeError as exc:
         return exc
 

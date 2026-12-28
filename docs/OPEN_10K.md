@@ -89,8 +89,8 @@ could not be read (its filings wait for the next run); 1 when the run stopped (t
 row, or an index that does not match: delete `index/`). A filing the plan itself refuses is named by
 every run, and is a failure of the first one only: once in the error trail, it is just counted.
 
-A text left normalised by a version before the search for the original is read again once, by an
-ordinary run. An hour or a name that arrives later in the SEC archive reaches the rows only with `--overwrite`.
+A dataset row written before the search for the original existed, or a text left normalised while it was
+turned off, is read again once, by an ordinary run. An hour or a name that arrives later in the SEC archive reaches the rows only with `--overwrite`.
 
 ## Compare before mixing
 
@@ -106,7 +106,7 @@ the filings reach it too. `gate: open` still lets one filing in ten be bad: read
 
 ## Measured
 
-2026-12-28, 1,122 main documents of 922 companies from 100 row groups drawn at random, all periods:
+2026-12-28, 1,122 main documents of our companies from 100 row groups drawn at random, all periods:
 
 | Filed | Texts | Exact as stored | Exact after the search |
 |---|---|---|---|

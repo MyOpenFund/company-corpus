@@ -158,25 +158,35 @@ def test_a_normalised_text_is_put_back_and_proven(world):
     assert verify(w.config, check_hashes=True) == []
 
 
-def test_the_search_can_be_turned_off(world):
+def test_the_search_can_be_turned_off_and_on_again(world):
     w = world([[normalised(ten_k(2005) + "5½%")]])
     w.config.open_10k_restore_max_tries = 0
     assert (run(w).normalised, rows(w)[A1].text_exact) == (1, False)
+    assert rows(w)[A1].sources[0]["text_restored"] is None
+    assert run(w).planned == 0  # still off: nothing new to learn
+    w.config.open_10k_restore_max_tries = 40
+    assert (run(w).restored, rows(w)[A1].text_exact) == (1, True)
+    assert run(w).planned == 0
 
 
-def test_a_text_of_a_version_that_did_not_search_is_read_again_once(world):
-    w = world([[normalised(ten_k(2005) + "5½%"), normalised(ten_k(2005) + "3 m²", acc=A2)]])
+def test_the_rows_of_a_version_that_did_not_search_are_read_again_once(world):
+    w = world([[normalised(ten_k(2005) + "5½%"), normalised(ten_k(2005) + "3 m²", acc=A2),
+                doc(A3, GONE)]])
     w.config.open_10k_restore_max_tries = 0
     run(w)
-    storage = Storage(w.config)
-    old = list(rows(w).values())
-    for r in old:
-        for s in r.sources:
+    path = w.config.manifest_file(GONE)
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    for row in lines:  # as the former version wrote them
+        del row["text_exact"], row["attribution"]
+        for s in row["sources"]:
             del s["text_restored"]
-    storage.save_records(old, dry_run=False)
+    path.write_text("".join(json.dumps(row) + "\n" for row in lines))
     w.config.open_10k_restore_max_tries = 40
     rep = run(w)
-    assert (rep.written, rep.restored, rep.normalised) == (2, 1, 1)
+    assert (rep.written, rep.restored, rep.normalised) == (3, 1, 1)
+    written = {r["accession"]: r for r in map(json.loads, path.read_text().splitlines())}
+    assert {k: r["text_exact"] for k, r in written.items()} == {A1: True, A2: False, A3: True}
+    assert all(r["attribution"] for r in written.values())
     assert run(w).planned == 0
 
 

@@ -19,10 +19,10 @@ _Rule = Callable[[str], str]
 
 class Text(NamedTuple):
     """A document's text. ``exact``: its hash is the published one. ``restored``: it is so after
-    :func:`restore_text`."""
+    :func:`restore_text`; None when it is not exact and no search was made."""
     text: str
     exact: bool
-    restored: bool
+    restored: bool | None
 
 
 def _nfkc(c: str) -> str:
