@@ -8,6 +8,16 @@ above it.
 
 ## Unreleased
 
+- **`open-10k import` puts back the original of a text the dataset holds normalised** (`½`, `™`, the
+  empty check box, the non-breaking hyphen...), and keeps it only when its hash is the published one:
+  9 main documents in 10 are now exact, against 5 in 10. New: `text_restored` in `sources` and the
+  sidecar, `restored` in the summary, `Config.open_10k_restore_max_tries` (40). A corpus imported
+  before is completed by an ordinary run.
+- **The manifest row of a dataset text says whether it is proven and whom to credit**: `text_exact` and
+  `attribution`, beside `markdown_source`. Rows of our own conversion do not change.
+- **`open-10k compare` is stricter**: at least 9 filings in 10 must hold 98 % of our words
+  (`Config.open_10k_compare_min_share`), where a median alone opened the gate. `share_reaching` in
+  `compare.json`, in total and by period.
 - **`open-10k import` counts the rows it writes without a company name** (`without-name` in the
   summary, `without_name` in the run report), next to `hours-known`.
 - **The plan of `open-10k import` names the filings refused by earlier runs** next to the

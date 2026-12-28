@@ -7,18 +7,17 @@ from ..config import Config
 from ..filings_md.assemble import assemble_filing, filing_title
 from ..filings_md.convert import Converted
 from ..filings_md.index import SourceDoc
-from ..models import EDGAR_ARCHIVES, FilingRecord
+from ..models import EDGAR_ARCHIVES, KL3M_CREDIT, KL3M_LICENSE, FilingRecord
 from ..taxonomy import FormType
 from .plan import Members, PlannedFiling, dataset_id
 from .sec_archive import SecArchive
+from .restore import Text
 from .tokens import fraction_slashes
 
 PROVENANCE = "kl3m_edgar_10k"
-LICENSE = "CC BY 4.0"
 #: Said of a text whose hash is not the published one. The dataset's card gives the cause; from the
 #: stored tokens alone it cannot be proven.
 NORMALIZATION = "NFKC (per the dataset's card, not verified)"
-CREDIT = "KL3M Data Project, ALEA Institute"
 #: Forms cut with the 10-K's Items. The 10-KSB numbers its Items otherwise (Item 6 is the
 #: management discussion, Item 7 the accounts): under these rules they would be mislabelled.
 _TEN_K_ITEMS = ("10-K", "10-K405", "10-KT", "10KT405")
@@ -53,9 +52,9 @@ def record_for(planned: PlannedFiling, *, config: Config, members: Members, arch
         submission_url=f"{folder}/{planned.accession}.txt")
 
 
-def build_filing(planned: PlannedFiling, texts: dict[int, tuple[str, bool]], *, config: Config,
+def build_filing(planned: PlannedFiling, texts: dict[int, Text], *, config: Config,
                  members: Members, archive: SecArchive) -> tuple[FilingRecord, str, dict]:
-    """``texts``: per sequence, the decoded text and whether it is exactly the published one.
+    """``texts``: per sequence, the text and what is proven of it.
     Returns the record (``accepted_at`` and ``sources`` set), the Markdown and the sidecar."""
     rec = record_for(planned, config=config, members=members, archive=archive)
     # The hour known from the archive, else the one a former import wrote in the row: the merge
@@ -68,7 +67,7 @@ def build_filing(planned: PlannedFiling, texts: dict[int, tuple[str, bool]], *, 
 
     docs = []
     for d in planned.wanted:
-        text = texts[d.sequence][0].replace("\r\n", "\n").replace("\r", "\n")
+        text = texts[d.sequence].text.replace("\r\n", "\n").replace("\r", "\n")
         docs.append((SourceDoc(d.name, d.type, "", "", d.sequence), Converted(text, 0, 0, 1.0), b""))
     title = filing_title(rec.company or f"CIK {rec.cik}", planned.form, rec.period_of_report,
                          rec.filing_date or planned.filing_date)
@@ -82,22 +81,25 @@ def build_filing(planned: PlannedFiling, texts: dict[int, tuple[str, bool]], *, 
          "url": f"{folder}/{d.filename}" if d.filename and folder else "",
          "sha256": None, "bytes": None, "kept": "markdown" if d.sequence in kept else "skipped",
          "reason": None, "dataset": source, "text_sha256": d.text_sha256,
-         "text_exact": texts[d.sequence][1] if d.sequence in kept else None}
+         "text_exact": texts[d.sequence].exact if d.sequence in kept else None,
+         "text_restored": texts[d.sequence].restored if d.sequence in kept else None}
         for d in planned.documents]
     by_seq = {s["seq"]: s for s in rec.sources}
     sidecar["form"] = planned.form
     sidecar["sources"] = [
         {"name": d.name, "type": d.type, "description": "", "url": by_seq[d.sequence]["url"],
          "sha256": None, "bytes": None, "dataset": source, "text_sha256": d.text_sha256,
-         "text_exact": texts[d.sequence][1]} for d in planned.wanted]
-    exact = all(texts[d.sequence][1] for d in planned.wanted)
+         "text_exact": texts[d.sequence].exact, "text_restored": texts[d.sequence].restored}
+        for d in planned.wanted]
+    exact = all(texts[d.sequence].exact for d in planned.wanted)
     sidecar["conversion"] = {
         "package_version": __version__, "dataset": config.open_10k_dataset,
         "revision": config.open_10k_revision, "tokenizer": config.open_10k_tokenizer,
-        "license": LICENSE, "credit": CREDIT, "text_exact": exact,
+        "license": KL3M_LICENSE, "credit": KL3M_CREDIT, "text_exact": exact,
+        "text_restored": any(texts[d.sequence].restored for d in planned.wanted),
         "normalization": None if exact else NORMALIZATION,
-        "fraction_slashes": sum(fraction_slashes(texts[d.sequence][0]) for d in planned.wanted
-                                if not texts[d.sequence][1])}
+        "fraction_slashes": sum(fraction_slashes(texts[d.sequence].text) for d in planned.wanted
+                                if not texts[d.sequence].exact)}
     sidecar["ciks"] = list(planned.ciks)
     sidecar["accepted_at"] = rec.accepted_at
     return rec, markdown, sidecar

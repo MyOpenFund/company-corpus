@@ -28,6 +28,7 @@ from .build import build_filing
 from .hub import DataFile, DataFileError, Hub
 from .index import IndexMismatch
 from .plan import Document, Members, Plan, PlannedFiling
+from .restore import Text, restore_text
 from .sec_archive import SecArchive
 from .tokens import DecodeError, TokenTable, check_text
 
@@ -49,7 +50,8 @@ class ImportReport:
     files_read: int = 0
     bytes_downloaded: int = 0
     markdown_bytes: int = 0
-    normalised: int = 0  # filings whose text is the normalised form, not the exact one
+    normalised: int = 0  # filings with a text left in its normalised form, not proven exact
+    restored: int = 0  # filings with a text put back to the original, proven by its hash
     no_items: int = 0
     hours_known: int = 0
     without_name: int = 0  # rows whose ``company`` is empty
@@ -175,11 +177,11 @@ def _import_file(path: Path, filings: list[PlannedFiling], table: TokenTable, *,
     waiting: dict[int, list[PlannedFiling]] = {}  # last wanted row -> filings complete there
     for p in filings:
         waiting.setdefault(max(d.row for d in p.wanted), []).append(p)
-    texts: dict[int, tuple[str, bool] | DecodeError] = {}
+    texts: dict[int, Text | DecodeError] = {}
     records: list[FilingRecord] = []
     try:
         for d, ids in _read_texts(path, filings):
-            texts[d.row] = _decode(table, d, ids)
+            texts[d.row] = _decode(table, d, ids, max_tries=config.open_10k_restore_max_tries)
             for p in waiting.pop(d.row, ()):
                 failed = next(((x, texts[x.row]) for x in p.wanted
                                if isinstance(texts[x.row], DecodeError)), None)
@@ -201,18 +203,21 @@ def _import_file(path: Path, filings: list[PlannedFiling], table: TokenTable, *,
             report.written += len(records)
 
 
-def _decode(table: TokenTable, d: Document, ids: list[int]) -> tuple[str, bool] | DecodeError:
+def _decode(table: TokenTable, d: Document, ids: list[int], *, max_tries: int) -> Text | DecodeError:
     try:
         text = table.decode(ids, n_tokens=d.n_tokens)
         exact = check_text(text, text_sha256=d.text_sha256)
         if not text.strip():
             raise DecodeError("empty", "no text")
-        return text, exact
+        original = None if exact else restore_text(text, text_sha256=d.text_sha256,
+                                                   max_tries=max_tries)
+        return Text(text if original is None else original, exact or original is not None,
+                    None if not exact and max_tries < 1 else original is not None)
     except DecodeError as exc:
         return exc
 
 
-def _write(planned: PlannedFiling, texts: dict[int, tuple[str, bool]], *, config: Config,
+def _write(planned: PlannedFiling, texts: dict[int, Text], *, config: Config,
            storage: Storage, members: Members, archive: SecArchive,
            report: ImportReport) -> FilingRecord:
     rec, markdown, sidecar = build_filing(planned, texts, config=config, members=members,
@@ -227,6 +232,7 @@ def _write(planned: PlannedFiling, texts: dict[int, tuple[str, bool]], *, config
     rec.sections_sha256 = text_sha256(sidecar_text)
     report.markdown_bytes += len(markdown.encode("utf-8"))
     report.normalised += not sidecar["conversion"]["text_exact"]
+    report.restored += sidecar["conversion"]["text_restored"]
     report.no_items += not any(s["kind"] == "item" for s in sidecar["sections"])
     report.hours_known += rec.accepted_at is not None
     report.without_name += not rec.company

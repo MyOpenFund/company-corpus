@@ -308,6 +308,12 @@ class Config:
     #: ``open-10k compare``: the gate asks that the median share of our words found in the
     #: dataset's text reaches this.
     open_10k_compare_min_recall: float = 0.98
+    #: ... and that at least this share of the filings reaches it: a median says nothing of the
+    #: lower half.
+    open_10k_compare_min_share: float = 0.9
+    #: A text the dataset holds normalised is searched back from at most this many guesses, each
+    #: proven by the published hash (``open10k.restore``). 0: no search.
+    open_10k_restore_max_tries: int = 40
 
     edgar_country_codes: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_EDGAR_COUNTRY_CODES))
@@ -446,11 +452,16 @@ class Config:
             days = getattr(self, name)
             if isinstance(days, bool) or not isinstance(days, int) or days < 0:
                 raise ValueError(f"{name} must be an int >= 0, got {days!r}")
+        for name in ("open_10k_compare_min_recall", "open_10k_compare_min_share"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+                raise ValueError(f"{name} must be a number within [0, 1], got {value!r}")
+        tries = self.open_10k_restore_max_tries
+        if isinstance(tries, bool) or not isinstance(tries, int) or tries < 0:
+            raise ValueError(f"open_10k_restore_max_tries must be an int >= 0, got {tries!r}")
         n = self.open_10k_max_consecutive_errors
         if isinstance(n, bool) or not isinstance(n, int) or n < 1:
             raise ValueError(f"open_10k_max_consecutive_errors must be an int >= 1, got {n!r}")
-        if not 0.0 <= self.open_10k_compare_min_recall <= 1.0:
-            raise ValueError("open_10k_compare_min_recall must be within [0, 1]")
 
     @property
     def open_10k_dir(self) -> Path:

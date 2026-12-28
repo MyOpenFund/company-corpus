@@ -124,14 +124,70 @@ def test_line_breaks_are_the_corpus_s(world):
 
 
 def test_a_normalised_text_is_flagged(world):
-    original = ten_k(2005) + "Notes at 5½ %."
+    original = ten_k(2005) + "Notes at 5½ %, 3 m²."
     ids = ids_of(unicodedata.normalize("NFKC", original))
     w = world([[doc(A1, GONE, text=original, ids=ids)]])
-    assert run(w).normalised == 1
+    rep = run(w)
+    assert (rep.normalised, rep.restored) == (1, 0)
     rec = rows(w)[A1]
     conv = files_of(w, rec)[1]["conversion"]
     assert (conv["text_exact"], conv["normalization"], conv["fraction_slashes"]) == (False, NORMALIZATION, 1)
-    assert rec.sources[0]["text_exact"] is False
+    assert (rec.sources[0]["text_exact"], rec.sources[0]["text_restored"]) == (False, False)
+    assert rec.to_row()["text_exact"] is False
+
+
+def normalised(original, acc=A1, **kw):
+    return doc(acc, GONE, text=original, ids=ids_of(unicodedata.normalize("NFKC", original)), **kw)
+
+
+def test_a_normalised_text_is_put_back_and_proven(world):
+    body = ten_k(2005).replace("Item 1A. Risk Factors", "Item 1A. Risk Factors…")
+    original = body + "¨ Yes\r\nThe 5½% Notes of Acme™, a non\u2011bank.\r\n"
+    w = world([[normalised(original)]])
+    rep = run(w)
+    assert (rep.restored, rep.normalised) == (1, 0)
+    rec = rows(w)[A1]
+    md, side = files_of(w, rec)
+    assert md == original.replace("\r\n", "\n")
+    assert "".join(md[s["start"]:s["end"]] for s in side["sections"]) == md
+    assert "Item 1A" in [s["name"] for s in side["sections"]]
+    conv = side["conversion"]
+    assert (conv["text_exact"], conv["text_restored"], conv["normalization"]) == (True, True, None)
+    assert (rec.sources[0]["text_exact"], rec.sources[0]["text_restored"]) == (True, True)
+    assert rec.to_row()["text_exact"] is True
+    assert verify(w.config, check_hashes=True) == []
+
+
+def test_the_search_can_be_turned_off_and_on_again(world):
+    w = world([[normalised(ten_k(2005) + "5½%")]])
+    w.config.open_10k_restore_max_tries = 0
+    assert (run(w).normalised, rows(w)[A1].text_exact) == (1, False)
+    assert rows(w)[A1].sources[0]["text_restored"] is None
+    assert run(w).planned == 0  # still off: nothing new to learn
+    w.config.open_10k_restore_max_tries = 40
+    assert (run(w).restored, rows(w)[A1].text_exact) == (1, True)
+    assert run(w).planned == 0
+
+
+def test_the_rows_of_a_version_that_did_not_search_are_read_again_once(world):
+    w = world([[normalised(ten_k(2005) + "5½%"), normalised(ten_k(2005) + "3 m²", acc=A2),
+                doc(A3, GONE)]])
+    w.config.open_10k_restore_max_tries = 0
+    run(w)
+    path = w.config.manifest_file(GONE)
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    for row in lines:  # as the former version wrote them
+        del row["text_exact"], row["attribution"]
+        for s in row["sources"]:
+            del s["text_restored"]
+    path.write_text("".join(json.dumps(row) + "\n" for row in lines))
+    w.config.open_10k_restore_max_tries = 40
+    rep = run(w)
+    assert (rep.written, rep.restored, rep.normalised) == (3, 1, 1)
+    written = {r["accession"]: r for r in map(json.loads, path.read_text().splitlines())}
+    assert {k: r["text_exact"] for k, r in written.items()} == {A1: True, A2: False, A3: True}
+    assert all(r["attribution"] for r in written.values())
+    assert run(w).planned == 0
 
 
 @pytest.mark.parametrize("bad, reason", [
@@ -377,7 +433,8 @@ def test_the_sec_text_replaces_it_without_a_trace(tmp_path):
                             overwrite=True, workers=1)
     assert rep.converted == 1
     got, = storage.load_manifest(CIK).values()
-    assert got.markdown_source == "sec" and "markdown_source" not in got.to_row()
+    assert got.markdown_source == "sec"
+    assert not {"markdown_source", "text_exact", "attribution"} & got.to_row().keys()
 
 
 def test_a_later_discovery_keeps_the_origin(world):

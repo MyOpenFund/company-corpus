@@ -10,7 +10,7 @@ import pytest
 from company_corpus.completeness import build_matrix
 from company_corpus.config import Config
 from company_corpus.known_at import filing_known_at
-from company_corpus.models import FilingRecord
+from company_corpus.models import DATASET_ATTRIBUTIONS, FilingRecord
 from company_corpus.open10k.sec_archive import SecArchive
 from company_corpus.source_codes import is_local_source
 from company_corpus.storage import Storage
@@ -145,3 +145,38 @@ def test_an_amendment_is_not_the_annual_report(tmp_path):
     storage.save_records([rec(accession="0000000101-05-000002")], dry_run=False)
     row, = build_matrix([CIK], [2005], [FormType.A1], storage=storage)
     assert row["discovered"] == 1
+
+
+DATASET = "kl3m-data-edgar-10-k@" + "a" * 40
+
+
+def document(seq, kept="markdown", **kw):
+    return {"seq": seq, "kept": kept, "dataset": DATASET, **kw}
+
+
+@pytest.mark.parametrize("sources, exact", [
+    ([document(1, text_exact=True), document(2, kept="skipped", text_exact=None)], True),
+    ([document(1, text_exact=True), document(2, text_exact=False)], False),
+    ([document(1, text_exact=True), document(2)], False),  # not said: not proven
+    ([document(1, text_exact="true")], False)])
+def test_the_row_says_if_the_text_is_proven_and_whom_to_credit(sources, exact):
+    row = rec(markdown_path="x.md", markdown_sha256="0" * 64, sources=sources).to_row()
+    assert (row["markdown_source"], row["text_exact"]) == (DATASET, exact)
+    assert row["attribution"] == "KL3M Data Project, ALEA Institute, CC BY 4.0"
+    assert FilingRecord.from_row(row).to_row() == row
+
+
+def test_our_own_text_says_nothing_of_a_dataset():
+    ours = rec(markdown_path="x.md", markdown_sha256="0" * 64, sources=[{"seq": 1, "kept": "markdown"}])
+    for r in (ours, rec()):
+        assert not {"markdown_source", "text_exact", "attribution"} & r.to_row().keys()
+
+
+def test_a_dataset_without_a_known_credit_is_named_all_the_same():
+    row = rec(markdown_path="x.md", markdown_sha256="0" * 64,
+              sources=[{"seq": 1, "kept": "markdown", "dataset": "other@1"}]).to_row()
+    assert (row["markdown_source"], row["text_exact"]) == ("other@1", False) and "attribution" not in row
+
+
+def test_every_dataset_that_can_be_imported_has_its_credit():
+    assert Config().open_10k_dataset.rpartition("/")[2] in DATASET_ATTRIBUTIONS

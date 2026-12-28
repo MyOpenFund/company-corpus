@@ -41,6 +41,12 @@ VAULT_ARTIFACTS: dict[str, tuple[str, str]] = {
 }
 
 EDGAR_ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
+
+#: The credit of the open dataset ``open10k`` imports (CC BY asks for it wherever its text goes).
+KL3M_CREDIT = "KL3M Data Project, ALEA Institute"
+KL3M_LICENSE = "CC BY 4.0"
+#: Dataset, without its revision -> the credit shown with its texts.
+DATASET_ATTRIBUTIONS = {"kl3m-data-edgar-10-k": f"{KL3M_CREDIT}, {KL3M_LICENSE}"}
 _ACCESSION = re.compile(r"\A[0-9]{10}-[0-9]{2}-[0-9]{6}\Z")
 
 
@@ -213,6 +219,21 @@ class FilingRecord:
         return next((s["dataset"] for s in self.sources or ()
                      if s.get("kept") == "markdown" and s.get("dataset")), "sec")
 
+    @property
+    def text_exact(self) -> bool | None:
+        """For a Markdown made from an open dataset: True when every document in it is proven to
+        be the dataset's published text, by its hash. None otherwise."""
+        if self.markdown_source in (None, "sec"):
+            return None
+        return all(s.get("text_exact") is True for s in self.sources or ()
+                   if s.get("kept") == "markdown")
+
+    @property
+    def attribution(self) -> str | None:
+        """The credit the licence of the Markdown's dataset asks for; None for our conversion."""
+        source = self.markdown_source
+        return None if source is None else DATASET_ATTRIBUTIONS.get(source.partition("@")[0])
+
     def to_row(self, *, artifact_preference: Sequence[str] = DEFAULT_VAULT_ARTIFACT_PREFERENCE
                ) -> dict:
         """Serialize to one manifest line: a row of the vault ``documents`` contract.
@@ -284,6 +305,9 @@ class FilingRecord:
                 row[name] = value
         if self.markdown_source not in (None, "sec"):
             row["markdown_source"] = self.markdown_source
+            row["text_exact"] = self.text_exact
+            if self.attribution:
+                row["attribution"] = self.attribution
         return row
 
     @classmethod

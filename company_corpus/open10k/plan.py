@@ -251,8 +251,14 @@ def _held(config: Config, prior: FilingRecord, wanted: tuple[Document, ...], ove
         return "held"
     if source is None:
         return None if fill_existing else "held_without_text"
-    kept = {s["seq"] for s in prior.sources or () if s.get("kept") == "markdown"}
-    same = source == dataset_id(config) and kept == {d.sequence for d in wanted}
+    imported = [s for s in prior.sources or () if s.get("kept") == "markdown"]
+    # Read again, once: a row of a version that did not search for the original (its line does not
+    # say what is proven either), and a text whose search was turned off and now is on.
+    searched = all("text_restored" in s and (s["text_restored"] is not None
+                                             or config.open_10k_restore_max_tries < 1)
+                   for s in imported)
+    same = (source == dataset_id(config) and searched
+            and {s["seq"] for s in imported} == {d.sequence for d in wanted})
     return "up_to_date" if same and not overwrite and _up_to_date(config, prior) else None
 
 

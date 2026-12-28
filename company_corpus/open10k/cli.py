@@ -131,7 +131,7 @@ def _import(args: argparse.Namespace, config: Config) -> int:
             "refused_before": rep.refused_before, "left": rep.left,
             "lost_with_file": rep.lost_with_file, "files_read": rep.files_read,
             "bytes_downloaded": rep.bytes_downloaded, "markdown_bytes": rep.markdown_bytes,
-            "normalised": rep.normalised, "no_items": rep.no_items,
+            "restored": rep.restored, "normalised": rep.normalised, "no_items": rep.no_items,
             "hours_known": rep.hours_known, "without_name": rep.without_name,
             "archives_corrupt": archive.corrupt,
             "aborted": rep.aborted, "wall_seconds": round(rep.wall_seconds, 1)}}}
@@ -168,7 +168,7 @@ def _print_plan(plan: Plan, hub: Hub, refused_before: list[str]) -> None:
 
 def _print_import(rep: ImportReport, archive: SecArchive) -> None:
     print(f"open-10k import [WROTE] — written={rep.written} refused={rep.refused_total} "
-          f"lost-with-file={rep.lost_with_file} left={rep.left} normalised={rep.normalised} "
+          f"lost-with-file={rep.lost_with_file} left={rep.left} restored={rep.restored} normalised={rep.normalised} "
           f"no-items={rep.no_items} hours-known={rep.hours_known} "
           f"without-name={rep.without_name} files={rep.files_read} "
           f"downloaded={rep.bytes_downloaded}B markdown={rep.markdown_bytes}B "
@@ -187,7 +187,9 @@ def _compare(args: argparse.Namespace, config: Config) -> int:
     found = [r.ours_found for r in rep.rows if r.ours_found is not None]
     print(f"open-10k compare — compared={len(rep.rows)} only-ours={rep.only_ours} "
           f"only-dataset={rep.only_dataset} unreadable={len(rep.unreadable)} "
-          f"median-ours-found={statistics.median(found) if found else float('nan'):.4f}")
+          f"median-ours-found={statistics.median(found) if found else float('nan'):.4f} "
+          f"share-reaching-{config.open_10k_compare_min_recall}="
+          f"{rep.share_reaching if rep.share_reaching is not None else float('nan'):.4f}")
     print(f"  {csv_path}\n  {json_path}")
     print("  gate: open" if rep.gate else f"  gate: closed ({'; '.join(rep.reasons)})")
     return 0 if rep.gate else 1
