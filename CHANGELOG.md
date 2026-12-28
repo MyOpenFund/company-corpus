@@ -8,6 +8,14 @@ above it.
 
 ## Unreleased
 
+- **`open-10k import` counts the rows it writes without a company name** (`without-name` in the
+  summary, `without_name` in the run report), next to `hours-known`.
+- **The plan of `open-10k import` names the filings refused by earlier runs** next to the
+  company-years without an annual report, and the run report lists them all (`refused_before`).
+- `docs/OPEN_10K.md`: a company can have several original reports in one year; finish
+  `filings-markdown` before importing into the same corpus; `gate: open` does not cover the lowest
+  filings.
+
 ## 0.7.0 — 2026-12-27
 
 Annual reports of vanished companies, figures dated and labelled as they were first published, and

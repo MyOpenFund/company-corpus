@@ -148,6 +148,16 @@ def test_a_bad_document_refuses_its_filing_only(world, bad, reason):
     assert verify(w.config, check_hashes=True) == []
 
 
+def test_rows_without_a_company_name_are_counted(world, tmp_path):
+    path = tmp_path / "m.csv"
+    path.write_text("cik,name,quarter\n101,Vanished Co,2006-01-31\n202,,2007-04-30\n")
+    w = world(two_files())
+    rep = run(w, load_members(path))
+    named = {(cik, r.accession): r.company for cik in (GONE, KEPT) for r in rows(w, cik).values()}
+    assert named == {(GONE, A1): "", (GONE, A2): "Vanished Co", (GONE, A3): "", (KEPT, A3): ""}
+    assert (rep.written, rep.without_name) == (4, 3)
+
+
 def test_a_second_run_downloads_nothing(world):
     w = world(two_files())
     run(w)

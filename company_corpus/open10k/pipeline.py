@@ -52,6 +52,7 @@ class ImportReport:
     normalised: int = 0  # filings whose text is the normalised form, not the exact one
     no_items: int = 0
     hours_known: int = 0
+    without_name: int = 0  # rows whose ``company`` is empty
     wall_seconds: float = 0.0
 
     @property
@@ -111,9 +112,9 @@ def import_filings(plan: Plan, *, config: Config, hub: Hub, storage: Storage, me
     does not match its file raises :class:`IndexMismatch`."""
     started = time.monotonic()
     report = ImportReport(planned=len(plan.filings) + len(plan.refused))
-    told = _refusals_told(config) if plan.refused else set()
+    told = {planned.doc_id for planned in refused_before(plan, config)}
     for planned, reason in plan.refused:
-        if (planned.doc_id, reason) in told:
+        if planned.doc_id in told:
             report.refused[reason] += 1
             report.refused_before += 1
         else:
@@ -228,7 +229,15 @@ def _write(planned: PlannedFiling, texts: dict[int, tuple[str, bool]], *, config
     report.normalised += not sidecar["conversion"]["text_exact"]
     report.no_items += not any(s["kind"] == "item" for s in sidecar["sections"])
     report.hours_known += rec.accepted_at is not None
+    report.without_name += not rec.company
     return rec
+
+
+def refused_before(plan: Plan, config: Config) -> list[PlannedFiling]:
+    """The filings ``plan`` refuses that an earlier run already refused for the same reason: every
+    run leaves them out."""
+    told = _refusals_told(config) if plan.refused else set()
+    return [planned for planned, reason in plan.refused if (planned.doc_id, reason) in told]
 
 
 def _refusals_told(config: Config) -> set[tuple[str, str]]:
